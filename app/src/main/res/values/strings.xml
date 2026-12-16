@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CommaAuto</string>
+    <string name="car_app_name">CommaAuto</string>
+    <string name="subtitle_honda">openpilot Live View for Android Auto (Accord / CR-V Hybrid)</string>
+</resources>

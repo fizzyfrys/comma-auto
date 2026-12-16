@@ -1,0 +1,45 @@
+package ai.comma.auto.car
+
+import ai.comma.auto.CommaAutoApp
+import androidx.car.app.model.ListTemplate
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.testing.TestCarContext
+import androidx.car.app.validation.HostValidator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CommaCarScreenTest {
+
+    @Test
+    fun serviceAllowsHostsAndTemplatesPassCarAppValidation() {
+        val service = CommaCarAppService()
+        assertEquals(HostValidator.ALLOW_ALL_HOSTS_VALIDATOR, service.createHostValidator())
+
+        val appContext = RuntimeEnvironment.getApplication()
+        val testCarContext = TestCarContext.createCarContext(appContext)
+        val orchestrator = CommaAutoApp.orchestrator(appContext)
+
+        val mainScreen = CommaCarScreen(testCarContext, orchestrator)
+        val navTemplate = mainScreen.onGetTemplate()
+        assertTrue(navTemplate is NavigationTemplate)
+        val nav = navTemplate as NavigationTemplate
+        assertNotNull(nav.actionStrip)
+        assertEquals(3, nav.actionStrip!!.actions.size)
+        assertNotNull(nav.mapActionStrip)
+        assertEquals(2, nav.mapActionStrip!!.actions.size)
+
+        val settingsScreen = CommaCarSettingsScreen(testCarContext, orchestrator)
+        val listTemplate = settingsScreen.onGetTemplate()
+        assertTrue(listTemplate is ListTemplate)
+        val list = listTemplate as ListTemplate
+        assertEquals(6, list.singleList!!.items.size)
+    }
+}

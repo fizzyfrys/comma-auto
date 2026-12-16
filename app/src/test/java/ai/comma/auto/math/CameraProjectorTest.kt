@@ -1,0 +1,91 @@
+package ai.comma.auto.math
+
+import ai.comma.auto.model.CameraStreamType
+import ai.comma.auto.model.OpenpilotUiState
+import android.graphics.PointF
+import android.graphics.RectF
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CameraProjectorTest {
+
+    @Test
+    fun rotationMatrixIdentityForZeroEuler() {
+        val rot = CameraProjector.rotFromEuler(doubleArrayOf(0.0, 0.0, 0.0))
+        for (i in 0 until 3) {
+            for (j in 0 until 3) {
+                val expected = if (i == j) 1.0 else 0.0
+                assertEquals(expected, rot[i][j], 1e-9)
+            }
+        }
+    }
+
+    @Test
+    fun calcFrameMatrixProjectsForwardRoadPointsNearScreenCenter() {
+        val state = OpenpilotUiState()
+        state.applyDeviceState("tizi", 50.0)
+        state.applyRoadCameraState("ox03c10")
+        state.applyLiveCalibration(
+            rpyCalib = doubleArrayOf(0.0, 0.0, 0.0),
+            wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
+            calStatus = "calibrated",
+            calibHeight = doubleArrayOf(1.22),
+        )
+
+        val snap = state.snapshot()
+        val matrix = CameraProjector.calcFrameMatrix(800f, 480f, snap)
+        assertFalse(CameraProjector.isZeroTransform(matrix))
+
+        val clip = RectF(-500f, -500f, 1300f, 980f)
+        val centerPt = CameraProjector.mapToScreen(matrix, clip, 30.0, 0.0, 0.0)
+        assertNotNull(centerPt)
+        assertEquals(400f, centerPt!!.x, 1f)
+        assertEquals(240f, centerPt.y, 1f)
+
+        // Wide road uses lower focal length with zoom=2.0
+        state.setStreamType(CameraStreamType.WIDE_ROAD)
+        val wideSnap = state.snapshot()
+        val wideMatrix = CameraProjector.calcFrameMatrix(800f, 480f, wideSnap)
+        assertTrue(wideMatrix[0][1] < matrix[0][1])
+        assertTrue(wideMatrix[1][2] < matrix[1][2])
+    }
+
+    @Test
+    fun mapLineToPolygonPreventsHillInversionAndBuildsLeadChevron() {
+        val state = OpenpilotUiState()
+        state.applyLiveCalibration(doubleArrayOf(0.0, 0.0, 0.0), DoubleArray(0), "calibrated", doubleArrayOf(1.22))
+        val matrix = CameraProjector.calcFrameMatrix(800f, 480f, state.snapshot())
+        val clip = RectF(-500f, -500f, 1300f, 980f)
+
+        val x = doubleArrayOf(5.0, 15.0, 30.0, 60.0)
+        val y = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+        val z = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
+
+        val poly = CameraProjector.mapLineToPolygon(
+            transform = matrix,
+            clipRegion = clip,
+            xList = x,
+            yList = y,
+            zList = z,
+            yOff = 0.9,
+            zOff = 1.22,
+            maxIdx = 3,
+            maxDistance = 60.0,
+            allowInvert = false,
+        )
+        assertEquals(8, poly.size)
+
+        val lead = CameraProjector.buildLeadVehicle(dRel = 20.0, vRel = -2.0, point = PointF(400f, 250f), contentHeight = 480f)
+        assertEquals(3, lead.glow.size)
+        assertEquals(3, lead.chevron.size)
+        assertTrue(lead.fillAlpha > 100)
+    }
+}

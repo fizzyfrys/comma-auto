@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CommaAuto" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:colorBackground">@color/comma_bg</item>
+        <item name="colorSurface">@color/comma_surface</item>
+        <item name="colorPrimary">@color/comma_green_muted</item>
+        <item name="colorSecondary">@color/comma_cyan</item>
+        <item name="android:statusBarColor">@color/comma_bg</item>
+        <item name="android:navigationBarColor">@color/comma_bg</item>
+    </style>
+</resources>

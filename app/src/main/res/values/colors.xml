@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="comma_bg">#FF0B0E14</color>
+    <color name="comma_surface">#FF141923</color>
+    <color name="comma_surface_elevated">#FF1D2432</color>
+    <color name="comma_border">#FF2B3548</color>
+    <color name="comma_green">#FF0DF87A</color>
+    <color name="comma_green_muted">#FF80D8A6</color>
+    <color name="comma_cyan">#FF00E5FF</color>
+    <color name="comma_amber">#FFDA6F25</color>
+    <color name="comma_red">#FFC92231</color>
+    <color name="comma_text_primary">#FFF4F7FB</color>
+    <color name="comma_text_secondary">#FF9BA6B8</color>
+</resources>
