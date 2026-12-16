@@ -4,7 +4,11 @@ import ai.comma.auto.math.CameraProjector
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DrivingPersonality
+import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.LeadVehicleData
+import ai.comma.auto.model.NightMode
+import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
@@ -43,18 +47,31 @@ class ReadmeScreenshotGeneratorTest {
     @Test
     fun generateReadmeScreenshots() {
         val outDir = resolveScreenshotsDir()
-        val renderer = OpenpilotCanvasRenderer()
+        val renderer = OpenpilotCanvasRenderer().apply {
+            timeProvider = { 12 * 3600_000L }
+        }
 
         val liveSnap = buildHighwaySnapshot(
             speedMs = 29.05, // ~65 mph
             cruiseKph = 112.654, // 70 mph
             leadDist = 32.0,
             curve = 0.0007,
+            steeringAngleDeg = -6.0,
             experimental = false,
             streamType = CameraStreamType.ROAD,
-            theme = PathColorTheme.STOCK_GREEN,
+            theme = PathColorTheme.AUTOSPEED,
+            plannedSpeedKph = null,
             vTargetKph = null,
-            planSource = "cruise",
+            planSource = "e2e",
+            personality = DrivingPersonality.STANDARD,
+            aEgo = 0.65,
+            actuatorsAccel = 0.65,
+            dmAwareness = 0.92,
+            dmDistracted = false,
+            leftBlinker = false,
+            rightBlindspot = false,
+            laneChangeState = 0,
+            laneChangeDir = 0,
             alertText1 = "",
             alertText2 = "",
             alertSize = OpenpilotUiState.ALERT_SIZE_NONE,
@@ -62,18 +79,29 @@ class ReadmeScreenshotGeneratorTest {
             tempC = 54.0,
         )
 
-        val experimentalSnap = buildHighwaySnapshot(
+        val autospeedSnap = buildHighwaySnapshot(
             speedMs = 27.27, // ~61 mph
-            cruiseKph = 112.654, // 70 mph
+            cruiseKph = 112.654, // MAX 70 mph
             leadDist = 24.0,
             curve = -0.0021,
-            experimental = true,
+            steeringAngleDeg = -14.0,
+            experimental = false,
             streamType = CameraStreamType.WIDE_ROAD,
-            theme = PathColorTheme.DRAGON_RAINBOW,
-            vTargetKph = 93.34, // 58 mph reduced curve target
-            planSource = "turn",
-            alertText1 = "Experimental Mode Active",
-            alertText2 = "Approaching curve — slowing to 58 mph",
+            theme = PathColorTheme.AUTOSPEED,
+            plannedSpeedKph = 86.904, // AUTO 54 mph
+            vTargetKph = null,
+            planSource = "e2e",
+            personality = DrivingPersonality.STANDARD,
+            aEgo = -1.35,
+            actuatorsAccel = -1.35,
+            dmAwareness = 0.42,
+            dmDistracted = true,
+            leftBlinker = true,
+            rightBlindspot = true,
+            laneChangeState = 1,
+            laneChangeDir = 1,
+            alertText1 = "Autospeed: Slowing for Curve",
+            alertText2 = "Set speed is a maximum — target 54 mph",
             alertSize = OpenpilotUiState.ALERT_SIZE_MID,
             alertStatus = OpenpilotUiState.ALERT_STATUS_USER_PROMPT,
             tempC = 56.0,
@@ -84,23 +112,23 @@ class ReadmeScreenshotGeneratorTest {
         val liveHeadUnit = renderHeadUnitScreenshot(renderer, liveSnap, liveRoadFrame, "Cam: Auto")
         savePng(liveHeadUnit, liveFile)
 
-        val expFile = File(outDir, "head-unit-experimental-alert.png")
-        val expRoadFrame = createSyntheticRoadCameraBitmap(1280, 720, experimentalSnap)
-        val expHeadUnit = renderHeadUnitScreenshot(renderer, experimentalSnap, expRoadFrame, "Cam: Wide")
-        savePng(expHeadUnit, expFile)
+        val autospeedFile = File(outDir, "head-unit-autospeed-alert.png")
+        val autospeedRoadFrame = createSyntheticRoadCameraBitmap(1280, 720, autospeedSnap)
+        val autospeedHeadUnit = renderHeadUnitScreenshot(renderer, autospeedSnap, autospeedRoadFrame, "Cam: Wide")
+        savePng(autospeedHeadUnit, autospeedFile)
 
         val phoneFile = File(outDir, "phone-companion-app.png")
         val phoneBmp = renderPhoneCompanionScreenshot(renderer, liveSnap, liveRoadFrame)
         savePng(phoneBmp, phoneFile)
 
         liveRoadFrame.recycle()
-        expRoadFrame.recycle()
+        autospeedRoadFrame.recycle()
         liveHeadUnit.recycle()
-        expHeadUnit.recycle()
+        autospeedHeadUnit.recycle()
         phoneBmp.recycle()
 
         assertTrue(liveFile.exists() && liveFile.length() > 10_000L)
-        assertTrue(expFile.exists() && expFile.length() > 10_000L)
+        assertTrue(autospeedFile.exists() && autospeedFile.length() > 10_000L)
         assertTrue(phoneFile.exists() && phoneFile.length() > 10_000L)
     }
 
@@ -121,11 +149,22 @@ class ReadmeScreenshotGeneratorTest {
         cruiseKph: Double,
         leadDist: Double,
         curve: Double,
+        steeringAngleDeg: Double,
         experimental: Boolean,
         streamType: CameraStreamType,
         theme: PathColorTheme,
+        plannedSpeedKph: Double?,
         vTargetKph: Double?,
         planSource: String,
+        personality: DrivingPersonality,
+        aEgo: Double,
+        actuatorsAccel: Double,
+        dmAwareness: Double,
+        dmDistracted: Boolean,
+        leftBlinker: Boolean,
+        rightBlindspot: Boolean,
+        laneChangeState: Int,
+        laneChangeDir: Int,
         alertText1: String,
         alertText2: String,
         alertSize: Int,
@@ -134,20 +173,60 @@ class ReadmeScreenshotGeneratorTest {
     ): OpenpilotUiSnapshot {
         val state = OpenpilotUiState()
         state.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.168.43.1", port = 5001)
-        state.setPreferences(isMetric = false, cameraMode = CameraMode.AUTO, pathTheme = theme)
+        state.setPreferences(
+            isMetric = false,
+            cameraMode = CameraMode.AUTO,
+            pathTheme = theme,
+            hudLayout = HudLayout.FULL,
+            nightMode = NightMode.OFF,
+            generation = OpenpilotGeneration.V1_AUTOSPEED,
+        )
         state.setStreamType(streamType)
-        state.applyDeviceState("tizi", tempC)
+        state.applyDeviceState(
+            deviceType = "mici",
+            maxTempC = tempC,
+            thermalStatus = "green",
+            networkType = "wifi",
+            memoryUsagePercent = 44,
+        )
         state.applyRoadCameraState("ox03c10")
         state.applyLiveCalibration(
             rpyCalib = doubleArrayOf(0.0, 0.015, 0.0),
             wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
             calStatus = "calibrated",
             calibHeight = doubleArrayOf(1.22),
+            calPerc = 100,
         )
-        state.applyCarState(vEgo = speedMs, vEgoCluster = speedMs, vCruiseCluster = cruiseKph)
-        state.applyCarControl(longActive = true)
+        state.applyCarState(
+            vEgo = speedMs,
+            vEgoCluster = speedMs,
+            vCruiseCluster = cruiseKph,
+            steeringAngleDeg = steeringAngleDeg,
+            leftBlinker = leftBlinker,
+            rightBlinker = false,
+            leftBlindspot = false,
+            rightBlindspot = rightBlindspot,
+            aEgo = aEgo,
+        )
+        state.applyCarControl(longActive = true, latActive = true, actuatorsAccel = actuatorsAccel)
         state.applyLongitudinalPlanSP(vTargetKph = vTargetKph, source = planSource)
-        state.applyLongitudinalPlan(allowThrottle = !experimental)
+        state.applyLongitudinalPlan(
+            allowThrottle = aEgo >= -0.2,
+            shouldStop = false,
+            aTarget = aEgo,
+            fcw = false,
+            plannedSpeedKph = plannedSpeedKph,
+            source = planSource,
+            personality = personality,
+        )
+        state.applyDriverMonitoring(
+            faceDetected = true,
+            isDistracted = dmDistracted,
+            awareness = dmAwareness,
+            isActiveMode = true,
+            sleepWarning = false,
+        )
+        state.applyModelMeta(laneChangeState = laneChangeState, direction = laneChangeDir)
         state.applySelfdriveState(
             enabled = true,
             experimentalMode = experimental,
@@ -156,6 +235,7 @@ class ReadmeScreenshotGeneratorTest {
             alertSize = alertSize,
             alertStatus = alertStatus,
             openpilotState = "enabled",
+            personality = personality,
         )
 
         val n = 33
@@ -180,7 +260,7 @@ class ReadmeScreenshotGeneratorTest {
             pathX[i] = x
             pathY[i] = latCurve
             pathZ[i] = 0.0
-            accelX[i] = if (experimental) -0.9 * sin(frac * PI) else 0.45
+            accelX[i] = if (aEgo < 0.0) aEgo * sin(frac * PI) else aEgo
             val laneSway = latCurve * 0.94
             for (l in 0 until 4) {
                 laneX[l][i] = x
@@ -215,7 +295,7 @@ class ReadmeScreenshotGeneratorTest {
             roadEdgeStds = doubleArrayOf(0.14, 0.16),
             accelerationX = accelX,
         )
-        state.addConnectionStatus("[08:15:02] Found tizi (192.168.43.1) via mDNS")
+        state.addConnectionStatus("[08:15:02] Found comma 4 (192.168.43.1) via mDNS")
         state.addConnectionStatus("[08:15:03] Signaling http://192.168.43.1:5001/stream...")
         state.addConnectionStatus("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)")
         return state.snapshot()
@@ -330,6 +410,7 @@ class ReadmeScreenshotGeneratorTest {
         canvas.save()
         canvas.translate(railW.toFloat(), 0f)
         val surfaceVisible = Rect(0, 74, w - railW, h)
+        val surfaceStable = Rect(0, 74, w - railW - 88, h)
         renderer.render(
             canvas = canvas,
             width = w - railW,
@@ -338,6 +419,8 @@ class ReadmeScreenshotGeneratorTest {
             snapshot = snapshot,
             videoBitmap = roadFrame,
             showTelemetryBadges = true,
+            stableArea = surfaceStable,
+            systemNightMode = false,
         )
         canvas.restore()
 
@@ -383,7 +466,7 @@ class ReadmeScreenshotGeneratorTest {
         }
 
         // Top NavigationTemplate ActionStrip
-        val pills = listOf(cameraActionLabel, if (snapshot.experimentalMode) "Live" else "Demo", "Setup")
+        val pills = listOf(cameraActionLabel, if (snapshot.legacyExperimental) "Live" else "Demo", "Setup")
         var px = visibleArea.left + 20f
         val py = 16f
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -403,16 +486,40 @@ class ReadmeScreenshotGeneratorTest {
             px += pw + 12f
         }
 
-        // MapActionStrip floating icon buttons (bottom-right)
+        // MapActionStrip floating icon buttons (bottom-right: Theme, HUD Layout, Reconnect)
         val bx = w - 72f
-        for ((idx, by) in listOf(h - 134f, h - 72f).withIndex()) {
+        val iconFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = 0xFFFFD54F.toInt()
+        }
+        for ((idx, by) in listOf(h - 196f, h - 134f, h - 72f).withIndex()) {
             val rect = RectF(bx, by, bx + 48f, by + 48f)
             paint.color = 0xDC141923.toInt()
             canvas.drawRoundRect(rect, 24f, 24f, paint)
             canvas.drawRoundRect(rect, 24f, 24f, strokePaint)
-            textPaint.color = if (idx == 0) 0xFF00E5FF.toInt() else 0xFF80D8A6.toInt()
-            textPaint.textSize = 20f
-            canvas.drawText(if (idx == 0) "◈" else "↻", rect.centerX(), rect.centerY() + 7f, textPaint)
+            when (idx) {
+                0 -> {
+                    textPaint.color = 0xFF00E5FF.toInt()
+                    textPaint.textSize = 20f
+                    canvas.drawText("◈", rect.centerX(), rect.centerY() + 7f, textPaint)
+                }
+                1 -> {
+                    val cx = rect.centerX()
+                    val cy = rect.centerY()
+                    val gap = 2.5f
+                    val cell = 6.5f
+                    canvas.drawRoundRect(RectF(cx - gap - cell, cy - gap - cell, cx - gap, cy - gap), 1.5f, 1.5f, iconFill)
+                    canvas.drawRoundRect(RectF(cx + gap, cy - gap - cell, cx + gap + cell, cy - gap), 1.5f, 1.5f, iconFill)
+                    canvas.drawRoundRect(RectF(cx - gap - cell, cy + gap, cx - gap, cy + gap + cell), 1.5f, 1.5f, iconFill)
+                    canvas.drawRoundRect(RectF(cx + gap, cy + gap, cx + gap + cell, cy + gap + cell), 1.5f, 1.5f, iconFill)
+                }
+                else -> {
+                    textPaint.color = 0xFF80D8A6.toInt()
+                    textPaint.textSize = 20f
+                    canvas.drawText("↻", rect.centerX(), rect.centerY() + 7f, textPaint)
+                }
+            }
         }
 
         return out
@@ -424,7 +531,7 @@ class ReadmeScreenshotGeneratorTest {
         roadFrame: Bitmap,
     ): Bitmap {
         val w = 720
-        val h = 1280
+        val h = 1380
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -491,6 +598,7 @@ class ReadmeScreenshotGeneratorTest {
             snapshot = snapshot,
             videoBitmap = roadFrame,
             showTelemetryBadges = true,
+            systemNightMode = false,
         )
         canvas.restore()
 
@@ -519,39 +627,48 @@ class ReadmeScreenshotGeneratorTest {
         canvas.drawText("Auto-Scan LAN", scanBtn.centerX(), scanBtn.centerY() + 6f, text)
         text.textAlign = Paint.Align.LEFT
 
-        // Card 3: HUD Options
-        drawCard(canvas, fill, stroke, 28f, 914f, w - 28f, 1102f)
+        // Card 3: HUD & Projection Options
+        drawCard(canvas, fill, stroke, 28f, 914f, w - 28f, 1206f)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 21f
         canvas.drawText("HUD & Projection Options", 48f, 952f, text)
 
-        val camBtn = RectF(48f, 972f, 352f, 1018f)
-        val themeBtn = RectF(368f, 972f, 672f, 1018f)
+        val camBtn = RectF(48f, 972f, 352f, 1016f)
+        val themeBtn = RectF(368f, 972f, 672f, 1016f)
+        val hudBtn = RectF(48f, 1030f, 352f, 1074f)
+        val nightBtn = RectF(368f, 1030f, 672f, 1074f)
+        val genBtn = RectF(48f, 1088f, 672f, 1132f)
         fill.color = 0xFF1D2432.toInt()
-        canvas.drawRoundRect(camBtn, 23f, 23f, fill)
-        canvas.drawRoundRect(themeBtn, 23f, 23f, fill)
+        canvas.drawRoundRect(camBtn, 22f, 22f, fill)
+        canvas.drawRoundRect(themeBtn, 22f, 22f, fill)
+        canvas.drawRoundRect(hudBtn, 22f, 22f, fill)
+        canvas.drawRoundRect(nightBtn, 22f, 22f, fill)
+        canvas.drawRoundRect(genBtn, 22f, 22f, fill)
         text.color = 0xFFF4F7FB.toInt()
         text.textAlign = Paint.Align.CENTER
         text.textSize = 17f
         canvas.drawText("Cam: Auto", camBtn.centerX(), camBtn.centerY() + 6f, text)
-        canvas.drawText("Theme: Stock Green", themeBtn.centerX(), themeBtn.centerY() + 6f, text)
+        canvas.drawText("Theme: 1.0 Autospeed", themeBtn.centerX(), themeBtn.centerY() + 6f, text)
+        canvas.drawText("HUD: Full", hudBtn.centerX(), hudBtn.centerY() + 6f, text)
+        canvas.drawText("Night: Auto", nightBtn.centerX(), nightBtn.centerY() + 6f, text)
+        canvas.drawText("openpilot: 1.0+ Autospeed", genBtn.centerX(), genBtn.centerY() + 6f, text)
         text.textAlign = Paint.Align.LEFT
 
-        drawSwitchRow(canvas, fill, text, 48f, 1034f, w - 48f, "Use Metric Units (km/h)", false)
+        drawSwitchRow(canvas, fill, text, 48f, 1148f, w - 48f, "Use Metric Units (km/h)", false)
 
         // Card 4: Diagnostics
-        drawCard(canvas, fill, stroke, 28f, 1122f, w - 28f, 1256f)
+        drawCard(canvas, fill, stroke, 28f, 1226f, w - 28f, 1360f)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 20f
-        canvas.drawText("Diagnostics & Connection Log", 48f, 1156f, text)
+        canvas.drawText("Diagnostics & Connection Log", 48f, 1260f, text)
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.color = 0xFF00E5FF.toInt()
-        text.textSize = 15f
-        canvas.drawText("Host: 192.168.43.1:5001 (tizi/ox03c10) | 30 fps | 20 Hz", 48f, 1184f, text)
+        text.textSize = 13.5f
+        canvas.drawText("Host: 192.168.43.1:5001 (comma 4/ox03c10) | 30 fps | 20 Hz | 1.0 Autospeed", 48f, 1288f, text)
         text.color = 0xFF9BA6B8.toInt()
         text.textSize = 14f
-        canvas.drawText("[08:15:02] Found tizi (192.168.43.1) via mDNS", 48f, 1210f, text)
-        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1232f, text)
+        canvas.drawText("[08:15:02] Found comma 4 (192.168.43.1) via mDNS", 48f, 1314f, text)
+        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1336f, text)
 
         return out
     }

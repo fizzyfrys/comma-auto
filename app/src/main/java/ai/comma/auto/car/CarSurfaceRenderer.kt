@@ -42,6 +42,8 @@ class CarSurfaceRenderer(
     private var surfaceHeight: Int = 0
     @Volatile
     private var visibleArea: Rect? = null
+    @Volatile
+    private var stableArea: Rect? = null
 
     private var renderJob: Job? = null
 
@@ -75,6 +77,7 @@ class CarSurfaceRenderer(
     }
 
     override fun onStableAreaChanged(stableArea: Rect) {
+        this.stableArea = Rect(stableArea)
         dirtySignals.trySend(Unit)
     }
 
@@ -149,6 +152,8 @@ class CarSurfaceRenderer(
                     snapshot = snapshot,
                     videoBitmap = bitmap,
                     showTelemetryBadges = showBadges,
+                    stableArea = stableArea,
+                    systemNightMode = carContext.isDarkMode,
                 )
             } finally {
                 try {

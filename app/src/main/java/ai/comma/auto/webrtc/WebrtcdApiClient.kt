@@ -100,6 +100,8 @@ class WebrtcdApiClient(
             "longitudinalPlan",
             "deviceState",
             "roadCameraState",
+            "driverMonitoringState",
+            "carControl",
         )
     }
 }

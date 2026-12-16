@@ -21,9 +21,11 @@ class CommaCarSettingsScreen(
         val settings = orchestrator.currentSettings()
 
         val hostInfo = snap.activeHost?.let { "$it:${snap.activePort}" } ?: "Auto-discovery"
+        val deviceLabel = snap.friendlyDeviceName.takeIf { it.isNotEmpty() }?.let { " | $it" } ?: ""
+        val personalityLabel = snap.personality?.let { " | ${it.label}" } ?: ""
         val statusRow = Row.Builder()
-            .setTitle("Status: ${snap.phase.label}")
-            .addText("Target: $hostInfo | Video: ${snap.videoFps} fps | Data: ${snap.telemetryFps} Hz")
+            .setTitle("Status: ${snap.phase.label}$deviceLabel")
+            .addText("Target: $hostInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz$personalityLabel")
             .build()
 
         val reconnectRow = Row.Builder()
@@ -57,19 +59,19 @@ class CommaCarSettingsScreen(
 
         val cameraRow = Row.Builder()
             .setTitle("Camera Mode: ${settings.cameraMode.displayName}")
-            .addText("Tap to cycle Auto / Road / Wide")
+            .addText("Tap to cycle Auto / Road / Wide / Driver")
             .setOnClickListener {
                 orchestrator.cycleCameraMode()
                 invalidate()
             }
             .build()
 
-        val themeRow = Row.Builder()
-            .setTitle("Path Theme: ${settings.pathTheme.displayName}")
-            .addText("Tap to cycle Stock Green / Sunny Cyan / Dragon Rainbow")
+        val displayOptionsRow = Row.Builder()
+            .setTitle("HUD & Display Options")
+            .addText("${settings.pathTheme.displayName} • ${settings.hudLayout.displayName} • ${settings.generation.displayName}")
+            .setBrowsable(true)
             .setOnClickListener {
-                orchestrator.cyclePathTheme()
-                invalidate()
+                screenManager.push(CommaCarDisplaySettingsScreen(carContext, orchestrator))
             }
             .build()
 
@@ -91,7 +93,7 @@ class CommaCarSettingsScreen(
             .addItem(reconnectRow)
             .addItem(demoToggleRow)
             .addItem(cameraRow)
-            .addItem(themeRow)
+            .addItem(displayOptionsRow)
             .addItem(unitsToggleRow)
             .build()
 

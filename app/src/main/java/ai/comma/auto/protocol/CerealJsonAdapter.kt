@@ -1,5 +1,6 @@
 package ai.comma.auto.protocol
 
+import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.OpenpilotUiState
 import org.json.JSONArray
@@ -78,6 +79,14 @@ class CerealJsonAdapter(
                     vEgoCluster = data.optFiniteDouble("vEgoCluster", 0.0),
                     vCruiseCluster = data.optFiniteDouble("vCruiseCluster", 0.0),
                     steeringAngleDeg = data.optFiniteDouble("steeringAngleDeg", 0.0),
+                    leftBlinker = data.optBoolean("leftBlinker", false),
+                    rightBlinker = data.optBoolean("rightBlinker", false),
+                    leftBlindspot = data.optBoolean("leftBlindspot", false),
+                    rightBlindspot = data.optBoolean("rightBlindspot", false),
+                    aEgo = data.optFiniteDouble("aEgo", 0.0),
+                    standstill = data.optBoolean("standstill", false),
+                    gasPressed = data.optBoolean("gasPressed", false),
+                    brakePressed = data.optBoolean("brakePressed", false),
                 )
                 false
             }
@@ -91,6 +100,20 @@ class CerealJsonAdapter(
                     alertSize = parseAlertSize(data.opt("alertSize")),
                     alertStatus = parseAlertStatus(data.opt("alertStatus")),
                     openpilotState = data.optString("state", ""),
+                    personality = parsePersonality(data.opt("personality")),
+                )
+                false
+            }
+
+            "selfdriveStateSP" -> {
+                val madsObj = data.optJSONObject("mads")
+                val madsEnabled = madsObj?.optBoolean("enabled", false)
+                    ?: data.optBoolean("madsEnabled", false)
+                val madsActive = madsObj?.optBoolean("active", false)
+                    ?: data.optBoolean("madsActive", false)
+                state.applySelfdriveStateSP(
+                    madsEnabled = madsEnabled,
+                    madsActive = madsActive,
                 )
                 false
             }
@@ -137,6 +160,14 @@ class CerealJsonAdapter(
 
                 val accelX = data.optJSONObject("acceleration")?.optJSONArray("x").toDoubleArray()
 
+                val meta = data.optJSONObject("meta")
+                if (meta != null) {
+                    state.applyModelMeta(
+                        laneChangeState = parseLaneChangeState(meta.opt("laneChangeState")),
+                        direction = parseLaneChangeDirection(meta.opt("laneChangeDirection")),
+                    )
+                }
+
                 state.applyModelV2(
                     pathX = pathX,
                     pathY = pathY,
@@ -155,11 +186,15 @@ class CerealJsonAdapter(
             }
 
             "liveCalibration" -> {
+                val calStatus = parseCalStatus(data.opt("calStatus"))
+                val calPerc = data.optInt("calPerc", if (calStatus == "calibrated") 100 else 0)
+                    .coerceIn(0, 100)
                 state.applyLiveCalibration(
                     rpyCalib = data.optJSONArray("rpyCalib").toDoubleArray(),
                     wideFromDeviceEuler = data.optJSONArray("wideFromDeviceEuler").toDoubleArray(),
-                    calStatus = parseCalStatus(data.opt("calStatus")),
+                    calStatus = calStatus,
                     calibHeight = data.optJSONArray("height").toDoubleArray(),
+                    calPerc = calPerc,
                 )
                 false
             }
@@ -173,7 +208,31 @@ class CerealJsonAdapter(
             }
 
             "longitudinalPlan" -> {
-                state.applyLongitudinalPlan(allowThrottle = data.optBoolean("allowThrottle", true))
+                val plannedSpeedKph = minPositiveFiniteSpeedKph(data.optJSONArray("speeds"))
+                state.applyLongitudinalPlan(
+                    allowThrottle = data.optBoolean("allowThrottle", true),
+                    shouldStop = data.optBoolean("shouldStop", false),
+                    aTarget = data.optFiniteDouble("aTarget", 0.0),
+                    fcw = data.optBoolean("fcw", false),
+                    plannedSpeedKph = plannedSpeedKph,
+                    source = data.optString("longitudinalPlanSource", ""),
+                    personality = parsePersonality(data.opt("personality")),
+                )
+                false
+            }
+
+            "driverMonitoringState" -> {
+                val alertLevel = data.optString("alertLevel", "")
+                val sleepWarning = data.optBoolean("isSleeping", false) ||
+                    data.optBoolean("sleepDetected", false) ||
+                    alertLevel.equals("sleep", ignoreCase = true)
+                state.applyDriverMonitoring(
+                    faceDetected = data.optBoolean("faceDetected", true),
+                    isDistracted = data.optBoolean("isDistracted", false),
+                    awareness = data.optFiniteDouble("awarenessStatus", 1.0),
+                    isActiveMode = data.optBoolean("isActiveMode", false),
+                    sleepWarning = sleepWarning,
+                )
                 false
             }
 
@@ -186,7 +245,13 @@ class CerealJsonAdapter(
             }
 
             "carControl" -> {
-                state.applyCarControl(longActive = data.optBoolean("longActive", false))
+                val actuators = data.optJSONObject("actuators")
+                val accel = actuators?.optFiniteDouble("accel", 0.0) ?: 0.0
+                state.applyCarControl(
+                    longActive = data.optBoolean("longActive", false),
+                    latActive = data.optBoolean("latActive", false),
+                    actuatorsAccel = accel,
+                )
                 false
             }
 
@@ -205,7 +270,16 @@ class CerealJsonAdapter(
             "deviceState" -> {
                 val deviceType = data.optString("deviceType", "")
                 val maxTempC = data.optFiniteDouble("maxTempC", 0.0)
-                state.applyDeviceState(deviceType, maxTempC)
+                val thermalStatus = parseThermalStatus(data.opt("thermalStatus"))
+                val networkType = data.optString("networkType", "")
+                val memoryUsagePercent = data.optInt("memoryUsagePercent", 0)
+                state.applyDeviceState(
+                    deviceType = deviceType,
+                    maxTempC = maxTempC,
+                    thermalStatus = thermalStatus,
+                    networkType = networkType,
+                    memoryUsagePercent = memoryUsagePercent,
+                )
                 false
             }
 
@@ -218,9 +292,21 @@ class CerealJsonAdapter(
         }
     }
 
+    private fun minPositiveFiniteSpeedKph(speeds: JSONArray?): Double? {
+        if (speeds == null || speeds.length() == 0) return null
+        var minMs = Double.POSITIVE_INFINITY
+        for (i in 0 until speeds.length()) {
+            val v = speeds.optDouble(i, Double.NaN)
+            if (v.isFinite() && v > 0.0 && v < minMs) {
+                minMs = v
+            }
+        }
+        return if (minMs.isFinite()) minMs * 3.6 else null
+    }
+
     private fun parseLead(obj: JSONObject?): LeadVehicleData? {
         if (obj == null) return null
-        val status = obj.optBoolean("status", false)
+        val status = obj.optBoolean("status", false) || obj.optBoolean("present", false)
         if (!status) return LeadVehicleData(status = false)
         return LeadVehicleData(
             status = true,
@@ -228,6 +314,55 @@ class CerealJsonAdapter(
             vRel = obj.optFiniteDouble("vRel", 0.0),
             yRel = obj.optFiniteDouble("yRel", 0.0),
         )
+    }
+
+    internal fun parsePersonality(value: Any?): DrivingPersonality? = when (value) {
+        is Number -> when (value.toInt()) {
+            0 -> DrivingPersonality.AGGRESSIVE
+            1 -> DrivingPersonality.STANDARD
+            2 -> DrivingPersonality.RELAXED
+            else -> null
+        }
+        is String -> when (value.lowercase()) {
+            "aggressive" -> DrivingPersonality.AGGRESSIVE
+            "standard" -> DrivingPersonality.STANDARD
+            "relaxed" -> DrivingPersonality.RELAXED
+            else -> null
+        }
+        else -> null
+    }
+
+    internal fun parseThermalStatus(value: Any?): String = when (value) {
+        is String -> value.lowercase()
+        is Number -> when (value.toInt()) {
+            0 -> "green"
+            1 -> "yellow"
+            2 -> "red"
+            3 -> "danger"
+            else -> value.toString()
+        }
+        else -> ""
+    }
+
+    internal fun parseLaneChangeState(value: Any?): Int = when (value) {
+        is Number -> value.toInt().coerceIn(0, 3)
+        is String -> when (value) {
+            "preLaneChange" -> 1
+            "laneChangeStarting" -> 2
+            "laneChangeFinishing" -> 3
+            else -> 0
+        }
+        else -> 0
+    }
+
+    internal fun parseLaneChangeDirection(value: Any?): Int = when (value) {
+        is Number -> value.toInt().coerceIn(0, 2)
+        is String -> when (value) {
+            "left" -> 1
+            "right" -> 2
+            else -> 0
+        }
+        else -> 0
     }
 
     private fun parseAlertSize(value: Any?): Int = when (value) {

@@ -88,8 +88,20 @@ class CommaCarScreen(
             }
             .build()
 
+        val layoutAction = Action.Builder()
+            .setIcon(
+                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_hud_layout)).build(),
+            )
+            .setOnClickListener {
+                val next = orchestrator.cycleHudLayout()
+                CarToast.makeText(carContext, "HUD layout: ${next.displayName}", CarToast.LENGTH_SHORT).show()
+                invalidate()
+            }
+            .build()
+
         val mapActionStrip = ActionStrip.Builder()
             .addAction(themeAction)
+            .addAction(layoutAction)
             .addAction(reconnectAction)
             .build()
 

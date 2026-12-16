@@ -115,16 +115,20 @@ You can verify the exact Android Auto head unit UI before plugging into your car
 
 ### 5.3 Head Unit & Companion Controls
 
-On the **Android Auto Head Unit** screen (adapts to `800x480`, `1280x720`, and widescreen displays):
+On the **Android Auto Head Unit** screen (adapts to `800x480`, `1280x720`, and widescreen displays, respecting both `visibleArea` and `stableArea`):
 - **Top `ActionStrip`**:
-  - `Cam: Auto / Road / Wide` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in Experimental Mode, and back to `road` above 34 mph (15 m/s).
+  - `Cam: Auto / Road / Wide / Driver` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s). Selecting `Road`, `Wide`, or `Driver` explicitly streams that camera from `webrtcd`.
   - `Demo / Live` — Switch between Demo Simulation Mode and live comma streaming.
-  - `Setup` — Opens the 6-row driving-safe setup list (Connection status, Reconnect/Scan, Demo toggle, Camera mode, Path theme, Metric/Imperial units).
-- **Side `MapActionStrip`**:
-  - **Palette icon**: Cycles driving path theme (`Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
+  - `Setup` — Opens the 2-level driving-safe setup flow (`CommaCarSettingsScreen` 6 rows -> `CommaCarDisplaySettingsScreen` 5 rows), staying strictly within Android Auto's 6-row per-screen limit:
+    - Primary Setup: Connection status, Reconnect/Scan, Demo toggle, Camera mode, Display & HUD submenu, and Metric/Imperial units.
+    - Display & HUD: Path theme, HUD layout (`Full` / `Minimal`), Night dimming (`Off` / `Auto` / `Always`), openpilot generation (`1.0+ Autospeed` / `Legacy 0.9–0.11`), and telemetry badge visibility.
+- **Side `MapActionStrip`** (bottom-right floating icons):
+  - **Palette icon**: Cycles driving path theme (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
+  - **Layout icon**: Toggles HUD density between `Full` (all overlays + status badges + DM/accel telemetry) and `Minimal` (clean road view + core path/lead/speed).
   - **Refresh icon**: Immediately re-scans Wi-Fi and reconnects to `webrtcd`.
-- **Tap anywhere on the video surface**: Toggles the top-right telemetry pills (`FPS`, comma temperature `°C`, `ROAD/WIDE`), or triggers reconnect when disconnected.
+- **Tap anywhere on the video surface**: Toggles the top-right telemetry pills (`AUTO 1.0` / `MADS` / `STEER` / `ENGAGED`, `FPS`, device name such as `comma 4`, temperature `°C`), or triggers reconnect when disconnected.
 
 On the **Phone Companion App**:
 - Enter a fixed comma IP (e.g., `192.168.43.1`) or leave blank for automatic discovery (cached subnet IP -> gateway/ARP/hotspot probes -> mDNS `_ssh._tcp` -> UDP `5004` -> `/24` subnet scan).
-- Switch preview display profile between **800x480 Standard** and **1280x720 Widescreen** and inspect live FPS, telemetry rate (Hz), and the rolling connection log.
+- Configure **Camera**, **Path Theme**, **HUD Layout (`Full` / `Minimal`)**, **Night Dimming (`Off` / `Auto` / `Always`)**, **openpilot Generation (`1.0+ Autospeed` / `Legacy 0.9–0.11`)**, and **Metric units**.
+- Switch preview display profile between **800x480 Standard** and **1280x720 Widescreen** and inspect live FPS, telemetry rate (Hz), openpilot mode/generation, DM/thermal/network diagnostics, and the rolling connection log.

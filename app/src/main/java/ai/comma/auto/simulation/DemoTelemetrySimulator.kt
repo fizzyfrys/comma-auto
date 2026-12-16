@@ -1,6 +1,7 @@
 package ai.comma.auto.simulation
 
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.OpenpilotUiState
 import kotlinx.coroutines.CoroutineScope
@@ -30,13 +31,14 @@ class DemoTelemetrySimulator(
             port = 5001,
         )
         uiState.addConnectionStatus("Demo simulator active (20 Hz highway scene)")
-        uiState.applyDeviceState(deviceType = "tizi", maxTempC = 54.0)
+        uiState.applyDeviceState(deviceType = "mici", maxTempC = 54.0, thermalStatus = "green")
         uiState.applyRoadCameraState(sensor = "ox03c10")
         uiState.applyLiveCalibration(
             rpyCalib = doubleArrayOf(0.0, 0.015, 0.0),
             wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
             calStatus = "calibrated",
             calibHeight = doubleArrayOf(1.22),
+            calPerc = 100,
         )
 
         simJob = scope.launch {
@@ -72,8 +74,8 @@ class DemoTelemetrySimulator(
                 alertStatus = OpenpilotUiState.ALERT_STATUS_NORMAL
             }
             cycle in 20.0..22.5 -> {
-                alertText1 = "Experimental Mode Active"
-                alertText2 = "Approaching curve — slowing to 58 mph"
+                alertText1 = "Autospeed: Slowing for Curve"
+                alertText2 = "Set speed is a maximum — target 54 mph"
                 alertSize = OpenpilotUiState.ALERT_SIZE_MID
                 alertStatus = OpenpilotUiState.ALERT_STATUS_USER_PROMPT
             }
@@ -85,28 +87,52 @@ class DemoTelemetrySimulator(
             }
         }
 
-        val experimental = cycle in 19.5..23.5
+        val slowingCurve = cycle in 19.5..23.5
+        val stopping = cycle >= 22.5
+        val aEgoVal = if (slowingCurve) -1.2 * sin((cycle - 19.5) / 4.0 * PI) else 0.4 * sin(timeSec * 0.35)
         uiState.applyCarState(
             vEgo = speedMs,
             vEgoCluster = speedMs * 1.015,
             vCruiseCluster = 112.654, // 70 mph in km/h
             steeringAngleDeg = curve * 1400.0,
+            leftBlinker = cycle in 3.0..6.0,
+            rightBlindspot = cycle in 8.0..10.5,
+            aEgo = aEgoVal,
+            standstill = false,
         )
-        uiState.applyCarControl(longActive = true)
-        if (experimental) {
-            uiState.applyLongitudinalPlanSP(vTargetKph = 93.34, source = "turn") // ~58 mph
-        } else {
-            uiState.applyLongitudinalPlanSP(vTargetKph = null, source = "cruise")
-        }
-        uiState.applyLongitudinalPlan(allowThrottle = !experimental)
+        uiState.applyModelMeta(
+            laneChangeState = if (cycle in 3.5..5.5) 2 else 0,
+            direction = if (cycle in 3.5..5.5) 1 else 0,
+        )
+        val distracted = cycle in 12.0..15.0
+        uiState.applyDriverMonitoring(
+            faceDetected = true,
+            isDistracted = distracted,
+            awareness = if (distracted) 0.42 else 1.0,
+        )
+        uiState.applyCarControl(
+            longActive = true,
+            latActive = true,
+            actuatorsAccel = aEgoVal,
+        )
+        uiState.applyLongitudinalPlanSP(vTargetKph = null, source = "")
+        uiState.applyLongitudinalPlan(
+            allowThrottle = !slowingCurve,
+            shouldStop = stopping,
+            aTarget = if (slowingCurve) -1.2 else 0.3,
+            plannedSpeedKph = if (slowingCurve && !stopping) 86.9 else null, // ~54 mph
+            source = "e2e",
+            personality = DrivingPersonality.STANDARD,
+        )
         uiState.applySelfdriveState(
             enabled = true,
-            experimentalMode = experimental,
+            experimentalMode = false,
             alertText1 = alertText1,
             alertText2 = alertText2,
             alertSize = alertSize,
             alertStatus = alertStatus,
             openpilotState = "enabled",
+            personality = DrivingPersonality.STANDARD,
         )
 
         val n = 33
@@ -132,7 +158,7 @@ class DemoTelemetrySimulator(
             pathX[i] = x
             pathY[i] = latCurve
             pathZ[i] = 0.0
-            accelX[i] = if (experimental) -0.8 * sin(frac * PI) else 0.4
+            accelX[i] = if (slowingCurve) -0.8 * sin(frac * PI) else 0.4
 
             val laneSway = latCurve * 0.92
             for (l in 0 until 4) {

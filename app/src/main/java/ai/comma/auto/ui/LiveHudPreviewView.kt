@@ -3,6 +3,7 @@ package ai.comma.auto.ui
 import ai.comma.auto.render.OpenpilotCanvasRenderer
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.util.AttributeSet
 import android.view.View
@@ -42,6 +43,8 @@ class LiveHudPreviewView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val orch = orchestrator ?: return
+        val systemNightMode =
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         renderer.render(
             canvas = canvas,
             width = width,
@@ -50,6 +53,7 @@ class LiveHudPreviewView @JvmOverloads constructor(
             snapshot = orch.uiState.snapshot(),
             videoBitmap = orch.currentVideoBitmap(),
             showTelemetryBadges = orch.currentSettings().showTelemetryBadges,
+            systemNightMode = systemNightMode,
         )
     }
 }

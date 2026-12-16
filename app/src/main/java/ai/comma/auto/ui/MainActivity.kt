@@ -26,6 +26,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnScan: MaterialButton
     private lateinit var btnCameraMode: MaterialButton
     private lateinit var btnPathTheme: MaterialButton
+    private lateinit var btnHudLayout: MaterialButton
+    private lateinit var btnNightMode: MaterialButton
+    private lateinit var btnGeneration: MaterialButton
     private lateinit var switchMetric: MaterialSwitch
     private lateinit var switchBadges: MaterialSwitch
     private lateinit var diagnosticsSummary: TextView
@@ -69,6 +72,9 @@ class MainActivity : AppCompatActivity() {
         btnScan = findViewById(R.id.btnScan)
         btnCameraMode = findViewById(R.id.btnCameraMode)
         btnPathTheme = findViewById(R.id.btnPathTheme)
+        btnHudLayout = findViewById(R.id.btnHudLayout)
+        btnNightMode = findViewById(R.id.btnNightMode)
+        btnGeneration = findViewById(R.id.btnGeneration)
         switchMetric = findViewById(R.id.switchMetric)
         switchBadges = findViewById(R.id.switchBadges)
         diagnosticsSummary = findViewById(R.id.diagnosticsSummary)
@@ -160,6 +166,24 @@ class MainActivity : AppCompatActivity() {
             hudPreview.invalidate()
         }
 
+        btnHudLayout.setOnClickListener {
+            orchestrator.cycleHudLayout()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnNightMode.setOnClickListener {
+            orchestrator.cycleNightMode()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnGeneration.setOnClickListener {
+            orchestrator.cycleGeneration()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
         btnPathTheme.setOnClickListener {
             orchestrator.cyclePathTheme()
             updateButtonLabels(orchestrator.currentSettings())
@@ -170,6 +194,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateButtonLabels(settings: CommaSettings) {
         btnCameraMode.text = "Cam: ${settings.cameraMode.displayName}"
         btnPathTheme.text = "Theme: ${settings.pathTheme.displayName}"
+        btnHudLayout.text = "HUD: ${settings.hudLayout.displayName}"
+        btnNightMode.text = "Night: ${settings.nightMode.displayName}"
+        btnGeneration.text = "openpilot: ${settings.generation.displayName}"
         btnVehicleProfile.text = settings.displayProfile
         previewHeaderLabel.text = "Head Unit Mirror Preview (${settings.displayProfile})"
     }
@@ -178,9 +205,23 @@ class MainActivity : AppCompatActivity() {
         val snap = orchestrator.uiState.snapshot()
         statusBadge.text = snap.phase.label.uppercase()
         val hostStr = snap.activeHost?.let { "$it:${snap.activePort}" } ?: "—"
-        val deviceInfo = if (snap.deviceType.isNotEmpty()) " (${snap.deviceType}/${snap.sensor})" else ""
+        val deviceLabel = snap.friendlyDeviceName.ifEmpty { snap.deviceType }
+        val deviceInfo = if (deviceLabel.isNotEmpty()) {
+            val sensorSuffix = if (snap.sensor.isNotEmpty()) "/${snap.sensor}" else ""
+            " ($deviceLabel$sensorSuffix)"
+        } else {
+            ""
+        }
+        val modeInfo = when {
+            snap.isMadsLatOnly -> "MADS"
+            snap.isStockAccLong -> "Lat-Only"
+            snap.autospeedActive -> "1.0 Autospeed"
+            else -> "openpilot Long"
+        }
+        val personalityStr = snap.personality?.let { " | ${it.label}" } ?: ""
+        val tempStr = if (snap.maxTempC > 0.0) " | ${snap.maxTempC.toInt()}°C" else ""
         diagnosticsSummary.text =
-            "Host: $hostStr$deviceInfo | Video: ${snap.videoFps} fps | Data: ${snap.telemetryFps} Hz"
+            "Host: $hostStr$deviceInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz | $modeInfo$personalityStr$tempStr"
         connectionLogText.text = if (snap.connectionLog.isEmpty()) {
             "Waiting for connection events..."
         } else {

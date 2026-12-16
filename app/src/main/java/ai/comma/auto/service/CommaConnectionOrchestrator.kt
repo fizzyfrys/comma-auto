@@ -3,6 +3,9 @@ package ai.comma.auto.service
 import ai.comma.auto.discovery.CommaDiscoveryManager
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
+import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.NightMode
+import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
@@ -149,8 +152,13 @@ class CommaConnectionOrchestrator(
                 prev.autoDiscover != updated.autoDiscover
             ) {
                 reconnectNow()
-            } else if (prev.cameraMode != updated.cameraMode) {
-                switchStreamCamera(uiState.snapshot().streamType)
+            } else if (prev.cameraMode != updated.cameraMode && !updated.demoMode) {
+                if (updated.cameraMode == CameraMode.AUTO) {
+                    evaluateAutoCameraSwitch()
+                } else {
+                    switchStreamCamera(uiState.snapshot().streamType)
+                    reconnectNow()
+                }
             }
         }
         return updated
@@ -167,6 +175,24 @@ class CommaConnectionOrchestrator(
         val next = activeSettings.pathTheme.next()
         updateSettings { it.copy(pathTheme = next) }
         logStatus("Path theme -> ${next.displayName}")
+        return next
+    }
+
+    fun cycleHudLayout(): HudLayout {
+        val next = activeSettings.hudLayout.next()
+        updateSettings { it.copy(hudLayout = next) }
+        return next
+    }
+
+    fun cycleNightMode(): NightMode {
+        val next = activeSettings.nightMode.next()
+        updateSettings { it.copy(nightMode = next) }
+        return next
+    }
+
+    fun cycleGeneration(): OpenpilotGeneration {
+        val next = activeSettings.generation.next()
+        updateSettings { it.copy(generation = next) }
         return next
     }
 
@@ -209,6 +235,9 @@ class CommaConnectionOrchestrator(
             isMetric = settings.isMetric,
             cameraMode = settings.cameraMode,
             pathTheme = settings.pathTheme,
+            hudLayout = settings.hudLayout,
+            nightMode = settings.nightMode,
+            generation = settings.generation,
         )
     }
 
@@ -318,7 +347,7 @@ class CommaConnectionOrchestrator(
         if (snap.cameraMode != CameraMode.AUTO) return
 
         val desired = when {
-            snap.experimentalMode -> CameraStreamType.WIDE_ROAD
+            snap.legacyExperimental -> CameraStreamType.WIDE_ROAD
             snap.vEgo < WIDE_CAM_MAX_SPEED_MS -> CameraStreamType.WIDE_ROAD
             snap.vEgo > ROAD_CAM_MIN_SPEED_MS -> CameraStreamType.ROAD
             else -> snap.streamType
