@@ -138,12 +138,12 @@ class DemoTelemetrySimulator(
             for (l in 0 until 4) {
                 laneX[l][i] = x
                 laneY[l][i] = laneSway + lateralOffsets[l]
-                laneZ[l][i] = 0.0
+                laneZ[l][i] = ai.comma.auto.math.CameraProjector.HEIGHT_INIT
             }
             for (e in 0 until 2) {
                 edgeX[e][i] = x
                 edgeY[e][i] = laneSway + edgeOffsets[e]
-                edgeZ[e][i] = 0.0
+                edgeZ[e][i] = ai.comma.auto.math.CameraProjector.HEIGHT_INIT
             }
         }
 

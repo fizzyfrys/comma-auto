@@ -91,12 +91,12 @@ class MainActivity : AppCompatActivity() {
     private fun wireInteractions() {
         btnVehicleProfile.setOnClickListener {
             val next = orchestrator.updateSettings { current ->
-                val nextProfile = if (current.vehicleProfile == CommaSettings.VEHICLE_ACCORD_2019) {
-                    CommaSettings.VEHICLE_CRV_2020
+                val nextProfile = if (current.displayProfile == CommaSettings.DISPLAY_STANDARD_800X480) {
+                    CommaSettings.DISPLAY_WIDESCREEN_1280X720
                 } else {
-                    CommaSettings.VEHICLE_ACCORD_2019
+                    CommaSettings.DISPLAY_STANDARD_800X480
                 }
-                current.copy(vehicleProfile = nextProfile)
+                current.copy(displayProfile = nextProfile)
             }
             updateButtonLabels(next)
         }
@@ -170,8 +170,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateButtonLabels(settings: CommaSettings) {
         btnCameraMode.text = "Cam: ${settings.cameraMode.displayName}"
         btnPathTheme.text = "Theme: ${settings.pathTheme.displayName}"
-        btnVehicleProfile.text = settings.vehicleProfile
-        previewHeaderLabel.text = "Head Unit Mirror Preview (800x480 • ${settings.vehicleProfile})"
+        btnVehicleProfile.text = settings.displayProfile
+        previewHeaderLabel.text = "Head Unit Mirror Preview (${settings.displayProfile})"
     }
 
     private fun refreshDiagnostics() {

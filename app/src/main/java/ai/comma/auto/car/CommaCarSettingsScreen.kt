@@ -75,7 +75,7 @@ class CommaCarSettingsScreen(
 
         val unitsToggleRow = Row.Builder()
             .setTitle("Metric Units (km/h)")
-            .addText("Off = mph (US Honda Accord / CR-V Hybrid)")
+            .addText("Off = imperial (mph), On = metric (km/h)")
             .setToggle(
                 Toggle.Builder { checked ->
                     orchestrator.updateSettings { it.copy(isMetric = checked) }

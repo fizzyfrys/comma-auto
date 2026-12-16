@@ -2,7 +2,22 @@
 
 **Native Android Auto head unit UI for openpilot / comma 3 / 3X / 4** — inspired by [CommaView](https://commaview.com) and [RiView / opview](https://github.com/eFiniLan/opview).
 
-CommaAuto turns your Android phone (plugged into USB Android Auto in vehicles like a **2019 Honda Accord Hybrid** or **2020 Honda CR-V Hybrid**) into a live openpilot HUD projection system without replacing the factory head unit or buying an external CarPlay AI box.
+CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) into a live openpilot HUD projection system without modifying your factory head unit or buying an external CarPlay AI box.
+
+---
+
+## Screenshots
+
+### Android Auto Head Unit — Live Road View & HUD
+![Android Auto Head Unit Live HUD](docs/screenshots/head-unit-live-hud.png)
+
+### Android Auto Head Unit — Experimental Mode & Alert Overlay
+![Android Auto Head Unit Experimental Mode](docs/screenshots/head-unit-experimental-alert.png)
+
+### Companion Phone App — Mirror Preview, Discovery & Diagnostics
+<p align="center">
+  <img src="docs/screenshots/phone-companion-app.png" width="360" alt="CommaAuto Companion Phone UI" />
+</p>
 
 ---
 
@@ -16,7 +31,7 @@ CommaAuto turns your Android phone (plugged into USB Android Auto in vehicles li
    - Draws live decoded camera frames and calibrated 3D road overlays directly onto the vehicle's head unit hardware `Surface` while driving (respecting Android Auto's `visibleArea` insets so speed, set-speed, and alerts are never clipped behind buttons).
 3. **Glanceable Automotive HUD**:
    - Calibrated 3D driving path ribbon (Stock Green, Sunny Cyan, Dragon Rainbow, or Experimental Mode acceleration gradient).
-   - 4x lane lines, 2x road edges, lead vehicle yellow glow + red chevron + distance readout (`34m`).
+   - 4x lane lines, 2x road edges, lead vehicle yellow glow + red chevron + distance readout (`32m`).
    - MAX / EXP / TGT cruise set-speed box, centered speed readout (`mph` / `km/h`), engagement border, and severity-colored openpilot alert banners.
    - Built-in **Demo Simulation Mode** (20 Hz synthetic highway telemetry) for indoor previewing and testing without a vehicle.
 
@@ -49,10 +64,11 @@ comma-auto/
 │   │   ├── CommaCarSettingsScreen.kt       # 6-row driving-safe ListTemplate setup screen
 │   │   └── CarSurfaceRenderer.kt           # 30 FPS SurfaceContainer hardware Canvas loop
 │   └── ui/
-│       ├── LiveHudPreviewView.kt           # Companion 800x480 / 16:9 live mirror preview
+│       ├── LiveHudPreviewView.kt           # Companion live head unit mirror preview
 │       └── MainActivity.kt                 # Companion settings, discovery & diagnostics log
 └── docs/
-    └── HONDA_ANDROID_AUTO_SETUP.md         # Full setup, openpilot webrtcd & sideloading guide
+    ├── ANDROID_AUTO_SETUP.md               # Full setup, openpilot webrtcd & sideloading guide
+    └── screenshots/                        # Rendered Android Auto & phone UI screenshots
 ```
 
 ---
@@ -79,9 +95,9 @@ The compiled APK is written to:
 
 ## Setup Guide
 
-See **[docs/HONDA_ANDROID_AUTO_SETUP.md](docs/HONDA_ANDROID_AUTO_SETUP.md)** for complete instructions covering:
+See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for complete instructions covering:
 - Enabling `webrtcd` & `stream_encoderd` onroad in openpilot
 - Fixing the ALSA audio exception in `webrtcd.py`
-- Enabling Android Auto Developer Mode and Play Store installer sideloading (`adb install -i "com.android.vending"`)
+- Enabling Android Auto Developer Mode and Play Store installer sideloading (`adb install -r -i "com.android.vending"`)
 - Testing with Android Auto Desktop Head Unit (DHU)
-- Connecting in a **2019 Honda Accord Hybrid** or **2020 Honda CR-V Hybrid**
+- Connecting over Phone Hotspot or Comma Hotspot in your vehicle

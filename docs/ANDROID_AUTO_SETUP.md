@@ -1,6 +1,6 @@
-# Setup Guide: CommaAuto on 2019 Honda Accord Hybrid & 2020 Honda CR-V Hybrid
+# Setup Guide: CommaAuto on Android Auto Head Units
 
-This guide covers building the APK, configuring `webrtcd` on your comma device, enabling Android Auto sideloading on your phone, testing with Google's Desktop Head Unit (DHU), and running in your Honda vehicle.
+This guide covers building the APK, configuring `webrtcd` on your comma device, enabling Android Auto sideloading on your phone, testing with Google's Desktop Head Unit (DHU), and connecting in your vehicle.
 
 ---
 
@@ -97,25 +97,25 @@ You can verify the exact Android Auto head unit UI before plugging into your car
 
 ---
 
-## 5. Connect in Your 2019 Honda Accord Hybrid or 2020 Honda CR-V Hybrid
+## 5. Connect in Your Vehicle
 
 ### 5.1 Recommended Network Topology: Phone Hotspot
 
 1. Turn on your Android phone's **Mobile Hotspot** (5 GHz or 2.4 GHz; 5 GHz recommended for lowest video latency).
 2. On your comma device (**Settings -> Network -> Wi-Fi**), connect once to your phone's hotspot so it auto-joins whenever you start the car.
-3. Plug your phone into the vehicle's **USB Smartphone / Android Auto port** (front center console USB port with the smartphone icon on both the 2019 Accord Hybrid and 2020 CR-V Hybrid).
+3. Plug your phone into the vehicle's **USB Android Auto port** (or connect via Wireless Android Auto if your vehicle supports it).
 4. Start the vehicle (or enter Accessory/ON mode). Wait ~15–20 seconds for the comma to join your phone's hotspot.
-5. Launch **CommaAuto** on the Honda Display Audio Android Auto screen.
+5. Launch **CommaAuto** on the car's Android Auto screen.
 
 ### 5.2 Alternative Network Topology: Comma Wi-Fi Hotspot
 
 1. Enable the Wi-Fi hotspot on your comma device.
 2. Join the comma hotspot on your Android phone (`192.168.43.1` or `192.168.5.1` gateway).
-3. Plug into the Honda USB Android Auto port. CommaAuto probes the active Wi-Fi gateway and ARP table first, so it typically resolves `webrtcd` on port `5001` in under 1 second.
+3. Connect your phone to Android Auto. CommaAuto probes the active Wi-Fi gateway and ARP table first, so it typically resolves `webrtcd` on port `5001` in under 1 second.
 
 ### 5.3 Head Unit & Companion Controls
 
-On the **Honda Display Audio** screen (`800x480` landscape):
+On the **Android Auto Head Unit** screen (adapts to `800x480`, `1280x720`, and widescreen displays):
 - **Top `ActionStrip`**:
   - `Cam: Auto / Road / Wide` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in Experimental Mode, and back to `road` above 34 mph (15 m/s).
   - `Demo / Live` — Switch between Demo Simulation Mode and live comma streaming.
@@ -127,4 +127,4 @@ On the **Honda Display Audio** screen (`800x480` landscape):
 
 On the **Phone Companion App**:
 - Enter a fixed comma IP (e.g., `192.168.43.1`) or leave blank for automatic discovery (cached subnet IP -> gateway/ARP/hotspot probes -> mDNS `_ssh._tcp` -> UDP `5004` -> `/24` subnet scan).
-- Switch vehicle preview profile between **2019 Honda Accord Hybrid** and **2020 Honda CR-V Hybrid** and inspect live FPS, telemetry rate (Hz), and the rolling connection log.
+- Switch preview display profile between **800x480 Standard** and **1280x720 Widescreen** and inspect live FPS, telemetry rate (Hz), and the rolling connection log.

@@ -37,7 +37,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/subtitle_honda"
+                    android:text="@string/app_subtitle"
                     android:textColor="@color/comma_text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -94,7 +94,7 @@
                         android:layout_height="wrap_content"
                         android:minHeight="32dp"
                         android:paddingHorizontal="8dp"
-                        android:text="2019 Accord Hybrid"
+                        android:text="800x480 Standard"
                         android:textColor="@color/comma_cyan"
                         android:textSize="11sp" />
                 </LinearLayout>

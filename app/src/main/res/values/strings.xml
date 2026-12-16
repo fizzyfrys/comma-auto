@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">CommaAuto</string>
     <string name="car_app_name">CommaAuto</string>
-    <string name="subtitle_honda">openpilot Live View for Android Auto (Accord / CR-V Hybrid)</string>
+    <string name="app_subtitle">openpilot Live View for Android Auto</string>
 </resources>

@@ -16,11 +16,11 @@ data class CommaSettings(
     val cameraMode: CameraMode = CameraMode.AUTO,
     val pathTheme: PathColorTheme = PathColorTheme.STOCK_GREEN,
     val showTelemetryBadges: Boolean = true,
-    val vehicleProfile: String = VEHICLE_ACCORD_2019,
+    val displayProfile: String = DISPLAY_STANDARD_800X480,
 ) {
     companion object {
-        const val VEHICLE_ACCORD_2019 = "2019 Honda Accord Hybrid"
-        const val VEHICLE_CRV_2020 = "2020 Honda CR-V Hybrid"
+        const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
+        const val DISPLAY_WIDESCREEN_1280X720 = "1280x720 Widescreen"
     }
 }
 
@@ -41,8 +41,8 @@ class CommaSettingsRepository(context: Context) {
             cameraMode = runCatching { CameraMode.valueOf(camStr!!) }.getOrDefault(CameraMode.AUTO),
             pathTheme = runCatching { PathColorTheme.valueOf(themeStr!!) }.getOrDefault(PathColorTheme.STOCK_GREEN),
             showTelemetryBadges = prefs.getBoolean(KEY_SHOW_BADGES, true),
-            vehicleProfile = prefs.getString(KEY_VEHICLE_PROFILE, CommaSettings.VEHICLE_ACCORD_2019)
-                ?: CommaSettings.VEHICLE_ACCORD_2019,
+            displayProfile = prefs.getString(KEY_DISPLAY_PROFILE, CommaSettings.DISPLAY_STANDARD_800X480)
+                ?: CommaSettings.DISPLAY_STANDARD_800X480,
         )
     }
 
@@ -58,7 +58,7 @@ class CommaSettingsRepository(context: Context) {
             .putString(KEY_CAMERA_MODE, next.cameraMode.name)
             .putString(KEY_PATH_THEME, next.pathTheme.name)
             .putBoolean(KEY_SHOW_BADGES, next.showTelemetryBadges)
-            .putString(KEY_VEHICLE_PROFILE, next.vehicleProfile)
+            .putString(KEY_DISPLAY_PROFILE, next.displayProfile)
             .apply()
         return next
     }
@@ -73,6 +73,6 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_CAMERA_MODE = "camera_mode"
         private const val KEY_PATH_THEME = "path_theme"
         private const val KEY_SHOW_BADGES = "show_telemetry_badges"
-        private const val KEY_VEHICLE_PROFILE = "vehicle_profile"
+        private const val KEY_DISPLAY_PROFILE = "display_profile"
     }
 }

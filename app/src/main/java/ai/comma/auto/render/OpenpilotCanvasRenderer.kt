@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 /**
  * Pure Android Canvas renderer shared by the Android Auto head unit Surface
  * and the companion phone live preview. Optimized for landscape automotive
- * displays (e.g. 800x480 / 1280x720 Honda Display Audio) with glanceable typography.
+ * displays (e.g. 800x480 / 1280x720 Android Auto head units) with glanceable typography.
  */
 class OpenpilotCanvasRenderer {
     private val bitmapMatrix = Matrix()
@@ -177,7 +177,7 @@ class OpenpilotCanvasRenderer {
                 xList = snapshot.laneLineX[i],
                 yList = snapshot.laneLineY[i],
                 zList = snapshot.laneLineZ[i],
-                yOff = 0.025 * prob.coerceIn(0.0, 1.0),
+                yOff = 0.045 * prob.coerceIn(0.0, 1.0),
                 zOff = 0.0,
                 maxIdx = maxIdx,
                 maxDistance = maxDist,
@@ -196,7 +196,7 @@ class OpenpilotCanvasRenderer {
                 xList = snapshot.roadEdgeX[i],
                 yList = snapshot.roadEdgeY[i],
                 zList = snapshot.roadEdgeZ[i],
-                yOff = 0.025,
+                yOff = 0.045,
                 zOff = 0.0,
                 maxIdx = maxIdx,
                 maxDistance = maxDist,
