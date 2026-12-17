@@ -1,7 +1,13 @@
 package ai.comma.auto.math
 
+import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
+import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.NightMode
+import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.OpenpilotUiState
+import ai.comma.auto.model.PathColorTheme
+import ai.comma.auto.model.VideoScaleMode
 import android.graphics.PointF
 import android.graphics.RectF
 import org.junit.Assert.assertEquals
@@ -87,5 +93,54 @@ class CameraProjectorTest {
         assertEquals(3, lead.glow.size)
         assertEquals(3, lead.chevron.size)
         assertTrue(lead.fillAlpha > 100)
+    }
+
+    @Test
+    fun videoScaleModesAdjustFocalScaleAndBuildLeadBoxScalesWithDistance() {
+        val state = OpenpilotUiState()
+        state.applyDeviceState("mici", 50.0)
+        state.applyRoadCameraState("ox03c10")
+        state.applyLiveCalibration(
+            rpyCalib = doubleArrayOf(0.0, 0.0, 0.0),
+            wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
+            calStatus = "calibrated",
+            calibHeight = doubleArrayOf(1.22),
+        )
+
+        state.setPreferences(
+            isMetric = false,
+            cameraMode = CameraMode.ROAD,
+            pathTheme = PathColorTheme.AUTOSPEED,
+            hudLayout = HudLayout.FULL,
+            nightMode = NightMode.OFF,
+            generation = OpenpilotGeneration.V1_AUTOSPEED,
+            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+        )
+        val fillMatrix = CameraProjector.calcFrameMatrix(1280f, 500f, state.snapshot())
+
+        state.setPreferences(
+            isMetric = false,
+            cameraMode = CameraMode.ROAD,
+            pathTheme = PathColorTheme.AUTOSPEED,
+            hudLayout = HudLayout.FULL,
+            nightMode = NightMode.OFF,
+            generation = OpenpilotGeneration.V1_AUTOSPEED,
+            videoScaleMode = VideoScaleMode.FULL_CAMERA,
+        )
+        val fullCamMatrix = CameraProjector.calcFrameMatrix(1280f, 500f, state.snapshot())
+
+        assertTrue(fillMatrix[0][1] > fullCamMatrix[0][1])
+        val clip = RectF(0f, 0f, 1280f, 500f)
+        val center = CameraProjector.mapToScreen(fullCamMatrix, clip, 30.0, 0.0, 0.0)
+        assertNotNull(center)
+        assertEquals(640f, center!!.x, 1f)
+        assertEquals(250f, center.y, 1f)
+
+        val anchor = PointF(640f, 260f)
+        val nearBox = CameraProjector.buildLeadBox(dRel = 12.0, point = anchor, contentHeight = 720f)
+        val farBox = CameraProjector.buildLeadBox(dRel = 60.0, point = anchor, contentHeight = 720f)
+        assertTrue(nearBox.width() > farBox.width())
+        assertTrue(nearBox.height() > farBox.height())
+        assertEquals(anchor.x, nearBox.centerX(), 0.5f)
     }
 }

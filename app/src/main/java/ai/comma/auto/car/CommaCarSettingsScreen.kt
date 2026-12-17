@@ -23,8 +23,10 @@ class CommaCarSettingsScreen(
         val hostInfo = snap.activeHost?.let { "$it:${snap.activePort}" } ?: "Auto-discovery"
         val deviceLabel = snap.friendlyDeviceName.takeIf { it.isNotEmpty() }?.let { " | $it" } ?: ""
         val personalityLabel = snap.personality?.let { " | ${it.label}" } ?: ""
+        val recLabel = if (snap.isRecording) " | REC ${snap.recordingDurationSec}s" else ""
+        val staleLabel = if (snap.telemetryStale && snap.isConnected) " | STALE" else ""
         val statusRow = Row.Builder()
-            .setTitle("Status: ${snap.phase.label}$deviceLabel")
+            .setTitle("Status: ${snap.phase.label}$deviceLabel$recLabel$staleLabel")
             .addText("Target: $hostInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz$personalityLabel")
             .build()
 

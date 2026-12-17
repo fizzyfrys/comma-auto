@@ -2,7 +2,9 @@ package ai.comma.auto.simulation
 
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.DrivingPersonality
+import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
+import ai.comma.auto.model.NavLaneData
 import ai.comma.auto.model.OpenpilotUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -13,8 +15,8 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Generates realistic 20 Hz openpilot telemetry so the HUD and Android Auto surface
- * can be previewed and verified indoors without a live comma device connected.
+ * Generates realistic 20 Hz openpilot telemetry so the HUD, Details view,
+ * and Android Auto surface can be previewed and verified indoors without a live comma device.
  */
 class DemoTelemetrySimulator(
     private val uiState: OpenpilotUiState,
@@ -31,7 +33,26 @@ class DemoTelemetrySimulator(
             port = 5001,
         )
         uiState.addConnectionStatus("Demo simulator active (20 Hz highway scene)")
-        uiState.applyDeviceState(deviceType = "mici", maxTempC = 54.0, thermalStatus = "green")
+        uiState.applyDeviceState(
+            deviceType = "mici",
+            maxTempC = 54.0,
+            thermalStatus = "green",
+            networkType = "wifi",
+            memoryUsagePercent = 44,
+            cpuTempC = 54.0,
+            freeSpacePercent = 72.0,
+            networkStrength = "great",
+            powerDrawW = 6.8,
+            started = true,
+        )
+        uiState.applyCarParams(brand = "rivian", flags = 2, maxLateralAccel = 2.5)
+        uiState.applyOpviewParams(
+            isMetric = null,
+            speedLimitMode = 2,
+            carBrand = "rivian",
+            carFlags = 2,
+            carMaxLateralAccel = 2.5,
+        )
         uiState.applyRoadCameraState(sensor = "ox03c10")
         uiState.applyLiveCalibration(
             rpyCalib = doubleArrayOf(0.0, 0.015, 0.0),
@@ -90,16 +111,32 @@ class DemoTelemetrySimulator(
         val slowingCurve = cycle in 19.5..23.5
         val stopping = cycle >= 22.5
         val aEgoVal = if (slowingCurve) -1.2 * sin((cycle - 19.5) / 4.0 * PI) else 0.4 * sin(timeSec * 0.35)
+        val steerAngle = curve * 1400.0
+        val desiredCurv = curve * 2.1
+        val actualCurv = curve * 1.92
+
         uiState.applyCarState(
             vEgo = speedMs,
             vEgoCluster = speedMs * 1.015,
             vCruiseCluster = 112.654, // 70 mph in km/h
-            steeringAngleDeg = curve * 1400.0,
+            steeringAngleDeg = steerAngle,
             leftBlinker = cycle in 3.0..6.0,
             rightBlindspot = cycle in 8.0..10.5,
             aEgo = aEgoVal,
             standstill = false,
+            steeringRateDeg = 3.2 * sin(timeSec * 0.9),
+            steeringTorque = 0.25 * sin(timeSec * 0.45),
+            gearShifter = "drive",
+            cruiseEnabled = true,
         )
+        uiState.applyControlsState(
+            vCruiseDeprecated = 112.654,
+            curvature = actualCurv,
+            desiredCurvature = desiredCurv,
+            lateralControlKind = "angleState",
+            lateralSaturated = false,
+        )
+        uiState.applyVehicleParameters(rollRad = 0.012 * sin(timeSec * 0.25))
         uiState.applyModelMeta(
             laneChangeState = if (cycle in 3.5..5.5) 2 else 0,
             direction = if (cycle in 3.5..5.5) 1 else 0,
@@ -109,13 +146,52 @@ class DemoTelemetrySimulator(
             faceDetected = true,
             isDistracted = distracted,
             awareness = if (distracted) 0.42 else 1.0,
+            isActiveMode = true,
+            headPitchRad = 0.04 * sin(timeSec * 0.3),
+            headYawRad = if (distracted) 0.35 else 0.08 * sin(timeSec * 0.5),
+            dmPolicy = "vision",
         )
         uiState.applyCarControl(
             longActive = true,
             latActive = true,
             actuatorsAccel = aEgoVal,
+            targetSteeringAngleDeg = steerAngle + 0.6 * sin(timeSec * 0.8),
         )
-        uiState.applyLongitudinalPlanSP(vTargetKph = null, source = "")
+        uiState.applyCarOutput(torque = 0.0, torqueOutputCan = 0.0)
+        uiState.applyCarControlSP(
+            LaneGuardData(
+                seen = true,
+                enabled = true,
+                active = slowingCurve,
+                pausedReason = "none",
+                curvature = if (slowingCurve) -0.00018 else 0.0,
+                source = if (slowingCurve) "laneLine" else "none",
+                leftLineGuarded = true,
+                rightLineGuarded = true,
+                leftEdgeGuarded = true,
+                rightEdgeGuarded = false,
+                leftGap = 0.65,
+                rightGap = 0.72,
+            ),
+        )
+        uiState.applyLiveMapDataSP(
+            speedLimitAheadValid = true,
+            speedLimitAheadMs = 24.5872, // 55 mph
+            speedLimitAheadDistanceM = 480.0 - ((timeSec * 8.0) % 240.0),
+            roadName = "I-280 North",
+        )
+        uiState.applyLongitudinalPlanSP(
+            vTargetKph = null,
+            source = "",
+            speedLimitMs = 29.0576, // 65 mph
+            speedLimitLastMs = 29.0576,
+            speedLimitOffsetMs = 2.2352, // +5 mph
+            speedLimitValid = true,
+            speedLimitLastValid = true,
+            speedLimitFinalLastMs = 31.2928, // 70 mph
+            speedLimitSource = "osm",
+            speedLimitAssistState = "enabled",
+        )
         uiState.applyLongitudinalPlan(
             allowThrottle = !slowingCurve,
             shouldStop = stopping,
@@ -124,6 +200,33 @@ class DemoTelemetrySimulator(
             source = "e2e",
             personality = DrivingPersonality.STANDARD,
         )
+        uiState.applyGps(
+            hasFix = true,
+            latitude = 37.4190 + timeSec * 0.00008,
+            longitude = -122.1890 - timeSec * 0.00004,
+            speedMs = speedMs,
+            bearingDeg = 328.0,
+        )
+        if (cycle in 13.0..19.0) {
+            val navDist = (220.0 - (cycle - 13.0) * 30.0).coerceAtLeast(35.0)
+            uiState.applyNavInstruction(
+                valid = true,
+                primary = "Exit 24 · Page Mill Rd",
+                secondary = "Keep right toward Palo Alto",
+                maneuverType = "off ramp",
+                maneuverModifier = "slight right",
+                maneuverDistanceM = navDist,
+                distanceRemainingM = 8400.0,
+                timeRemainingS = 420.0,
+                lanes = listOf(
+                    NavLaneData(active = false, directions = listOf("straight")),
+                    NavLaneData(active = false, directions = listOf("straight")),
+                    NavLaneData(active = true, directions = listOf("right")),
+                ),
+            )
+        } else {
+            uiState.applyNavInstruction(valid = false)
+        }
         uiState.applySelfdriveState(
             enabled = true,
             experimentalMode = false,
@@ -176,7 +279,7 @@ class DemoTelemetrySimulator(
         val leadIdx = (n / 2)
         val leadY = -pathY[leadIdx]
         uiState.applyRadarState(
-            leadOne = LeadVehicleData(status = true, dRel = leadDist, vRel = leadRelV, yRel = leadY),
+            leadOne = LeadVehicleData(status = true, dRel = leadDist, vRel = leadRelV, yRel = leadY, radar = true),
             leadTwo = null,
         )
         uiState.updateFps(telemetryFps = 20, videoFps = 30)
@@ -193,6 +296,8 @@ class DemoTelemetrySimulator(
             roadEdgeZ = edgeZ,
             roadEdgeStds = doubleArrayOf(0.15, 0.18),
             accelerationX = accelX,
+            brakeDisengageProb = if (slowingCurve) 0.18 else 0.04,
+            steerOverrideProb = if (distracted) 0.15 else 0.03,
         )
     }
 }

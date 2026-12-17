@@ -164,7 +164,13 @@ class WebRtcStreamClient(
         if (gen != connectGeneration.get()) return@withContext
 
         listener.onStatusLog("Signaling http://$host:$port/stream...")
-        val answer = apiClient.postStream(host = host, port = port, offerSdp = h264Offer.description, camera = camera)
+        val answer = apiClient.postStream(
+            host = host,
+            port = port,
+            offerSdp = h264Offer.description,
+            camera = camera,
+            onServiceFallback = { msg -> listener.onStatusLog(msg) },
+        )
         if (gen != connectGeneration.get()) return@withContext
 
         val remoteType = when (answer.type.lowercase()) {
@@ -176,13 +182,49 @@ class WebRtcStreamClient(
         listener.onStatusLog("WebRTC remote SDP applied, awaiting media...")
     }
 
-    fun switchCamera(camera: String): Boolean {
+    fun isDataChannelOpen(): Boolean {
         val dc = synchronized(lock) { dataChannel } ?: return false
-        if (dc.state() != DataChannel.State.OPEN) return false
+        return dc.state() == DataChannel.State.OPEN
+    }
+
+    fun switchCamera(camera: String): Boolean {
         val payload = JSONObject().apply {
             put("type", "livestreamCameraSwitch")
             put("data", camera)
         }.toString()
+        return sendDataChannelJson(payload)
+    }
+
+    fun sendNavDestination(
+        latitude: Double,
+        longitude: Double,
+        placeName: String,
+        placeDetails: String = "",
+    ): Boolean {
+        val data = JSONObject().apply {
+            put("latitude", latitude)
+            put("longitude", longitude)
+            put("place_name", placeName)
+            put("place_details", placeDetails)
+        }
+        val payload = JSONObject().apply {
+            put("type", "navDestination")
+            put("data", data)
+        }.toString()
+        return sendDataChannelJson(payload)
+    }
+
+    fun clearNavDestination(): Boolean {
+        val payload = JSONObject().apply {
+            put("type", "navDestination")
+            put("data", JSONObject.NULL)
+        }.toString()
+        return sendDataChannelJson(payload)
+    }
+
+    private fun sendDataChannelJson(payload: String): Boolean {
+        val dc = synchronized(lock) { dataChannel } ?: return false
+        if (dc.state() != DataChannel.State.OPEN) return false
         val bytes = payload.toByteArray(StandardCharsets.UTF_8)
         return dc.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
     }

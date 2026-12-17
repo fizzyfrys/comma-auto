@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/liveViewRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true">
+
+    <ai.comma.auto.ui.LiveHudPreviewView
+        android:id="@+id/liveHudView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <ai.comma.auto.ui.DetailsDashboardView
+        android:id="@+id/detailsDashboardView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/txtLiveStatusPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="16dp"
+        android:background="#AA0B0E14"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="6dp"
+        android:text="LIVE HUD"
+        android:textColor="@color/comma_text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <HorizontalScrollView
+        android:id="@+id/controlsOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="18dp"
+        android:background="#CC0E131D"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveCam"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Cam: Auto"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveLayout"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Layout: Full"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveDetails"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Details"
+                android:textColor="@color/comma_cyan"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_cyan" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveRecord"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Record"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLivePip"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="PiP"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveBrowser"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Browser"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveExit"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:text="Exit"
+                android:textColor="@color/comma_amber"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+</FrameLayout>

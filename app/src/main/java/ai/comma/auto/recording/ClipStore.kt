@@ -1,0 +1,160 @@
+package ai.comma.auto.recording
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import org.json.JSONObject
+import java.io.File
+
+data class RecordedClip(
+    val id: String,
+    val filePath: String,
+    val fileName: String,
+    val createdAtMs: Long,
+    val durationSec: Int,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+    val deviceName: String,
+    val starred: Boolean = false,
+)
+
+/**
+ * Manages locally recorded MP4 Live Copy clips and JSON sidecar metadata in [recordingsDir].
+ */
+class ClipStore(
+    val recordingsDir: File,
+) {
+    constructor(context: Context) : this(File(context.filesDir, "recordings"))
+
+    private val lock = Any()
+
+    init {
+        recordingsDir.mkdirs()
+    }
+
+    fun allocateClipFile(id: String): File {
+        recordingsDir.mkdirs()
+        return File(recordingsDir, "$id.mp4")
+    }
+
+    fun listClips(): List<RecordedClip> = synchronized(lock) {
+        if (!recordingsDir.exists()) return emptyList()
+        val files = recordingsDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+            ?: return emptyList()
+
+        return files.mapNotNull { metaFile ->
+            runCatching {
+                val obj = JSONObject(metaFile.readText())
+                val id = obj.getString("id")
+                val mp4Path = obj.optString("filePath", File(recordingsDir, "$id.mp4").absolutePath)
+                val mp4File = File(mp4Path)
+                if (!mp4File.exists()) return@mapNotNull null
+                RecordedClip(
+                    id = id,
+                    filePath = mp4File.absolutePath,
+                    fileName = obj.optString("fileName", mp4File.name),
+                    createdAtMs = obj.optLong("createdAtMs", mp4File.lastModified()),
+                    durationSec = obj.optInt("durationSec", 0),
+                    sizeBytes = mp4File.length().takeIf { it > 0L } ?: obj.optLong("sizeBytes", 0L),
+                    width = obj.optInt("width", 1280),
+                    height = obj.optInt("height", 720),
+                    deviceName = obj.optString("deviceName", "comma"),
+                    starred = obj.optBoolean("starred", false),
+                )
+            }.getOrNull()
+        }.sortedByDescending { it.createdAtMs }
+    }
+
+    fun saveMetadata(clip: RecordedClip): RecordedClip = synchronized(lock) {
+        recordingsDir.mkdirs()
+        val mp4 = File(clip.filePath)
+        val actualSize = if (mp4.exists()) mp4.length() else clip.sizeBytes
+        val updated = clip.copy(sizeBytes = actualSize)
+        val metaFile = File(recordingsDir, "${updated.id}.json")
+        val json = JSONObject().apply {
+            put("id", updated.id)
+            put("filePath", updated.filePath)
+            put("fileName", updated.fileName)
+            put("createdAtMs", updated.createdAtMs)
+            put("durationSec", updated.durationSec)
+            put("sizeBytes", updated.sizeBytes)
+            put("width", updated.width)
+            put("height", updated.height)
+            put("deviceName", updated.deviceName)
+            put("starred", updated.starred)
+        }
+        metaFile.writeText(json.toString(2))
+        updated
+    }
+
+    fun setStarred(id: String, starred: Boolean): RecordedClip? = synchronized(lock) {
+        val current = listClips().firstOrNull { it.id == id } ?: return null
+        return saveMetadata(current.copy(starred = starred))
+    }
+
+    fun deleteClip(id: String): Boolean = synchronized(lock) {
+        val mp4 = File(recordingsDir, "$id.mp4")
+        val meta = File(recordingsDir, "$id.json")
+        val deletedMp4 = if (mp4.exists()) mp4.delete() else true
+        val deletedMeta = if (meta.exists()) meta.delete() else true
+        deletedMp4 && deletedMeta
+    }
+
+    fun totalSizeBytes(): Long = synchronized(lock) {
+        listClips().sumOf { it.sizeBytes }
+    }
+
+    /**
+     * Deletes oldest unstarred clips until total clip size is <= [limitBytes].
+     * Starred clips are never pruned automatically. Returns number of clips deleted.
+     */
+    fun enforceStorageLimit(limitBytes: Long): Int = synchronized(lock) {
+        if (limitBytes <= 0L) return 0
+        var total = totalSizeBytes()
+        if (total <= limitBytes) return 0
+
+        val candidates = listClips()
+            .filter { !it.starred }
+            .sortedBy { it.createdAtMs }
+
+        var deleted = 0
+        for (clip in candidates) {
+            if (total <= limitBytes) break
+            if (deleteClip(clip.id)) {
+                total -= clip.sizeBytes
+                deleted++
+            }
+        }
+        deleted
+    }
+
+    fun exportToPublicMovies(context: Context, clip: RecordedClip): Uri? {
+        val src = File(clip.filePath)
+        if (!src.exists()) return null
+
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, clip.fileName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/CommaAuto")
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values) ?: return null
+        return try {
+            resolver.openOutputStream(uri)?.use { out ->
+                src.inputStream().use { input -> input.copyTo(out) }
+            } ?: return null
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            uri
+        } catch (_: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        }
+    }
+}

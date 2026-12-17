@@ -8,7 +8,6 @@ import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
-import androidx.car.app.model.Toggle
 
 class CommaCarDisplaySettingsScreen(
     carContext: CarContext,
@@ -29,9 +28,27 @@ class CommaCarDisplaySettingsScreen(
 
         val layoutRow = Row.Builder()
             .setTitle("HUD Layout: ${settings.hudLayout.displayName}")
-            .addText("Full = every widget, Minimal = speed, MAX, safety cues & alerts")
+            .addText("Full / Detailed (RiView cards) / Minimal (core safety)")
             .setOnClickListener {
                 orchestrator.cycleHudLayout()
+                invalidate()
+            }
+            .build()
+
+        val speedLimitRow = Row.Builder()
+            .setTitle("Speed Limit Sign: ${settings.speedLimitStyle.displayName}")
+            .addText("Auto / US MUTCD / Canada MAX / EU Vienna / Off")
+            .setOnClickListener {
+                orchestrator.cycleSpeedLimitStyle()
+                invalidate()
+            }
+            .build()
+
+        val framingRow = Row.Builder()
+            .setTitle("Video Framing: ${settings.videoScaleMode.displayName}")
+            .addText("Fill Screen crops edges; Full Camera keeps original FOV")
+            .setOnClickListener {
+                orchestrator.cycleVideoScaleMode()
                 invalidate()
             }
             .build()
@@ -45,34 +62,22 @@ class CommaCarDisplaySettingsScreen(
             }
             .build()
 
-        val generationRow = Row.Builder()
-            .setTitle("openpilot Mode: ${settings.generation.displayName}")
-            .addText("1.0+ = always-on autospeed under MAX; Legacy = EXP toggle")
+        val moreRow = Row.Builder()
+            .setTitle("More HUD & Capture…")
+            .addText("openpilot Mode, Lead Style, Pills, Live Copy REC, Browser View")
+            .setBrowsable(true)
             .setOnClickListener {
-                orchestrator.cycleGeneration()
-                invalidate()
+                screenManager.push(CommaCarMoreSettingsScreen(carContext, orchestrator))
             }
-            .build()
-
-        val badgesToggleRow = Row.Builder()
-            .setTitle("Telemetry Pills")
-            .addText("Show camera stream, FPS, device & thermal status badges")
-            .setToggle(
-                Toggle.Builder { checked ->
-                    orchestrator.updateSettings { it.copy(showTelemetryBadges = checked) }
-                    invalidate()
-                }
-                    .setChecked(settings.showTelemetryBadges)
-                    .build(),
-            )
             .build()
 
         val list = ItemList.Builder()
             .addItem(themeRow)
             .addItem(layoutRow)
+            .addItem(speedLimitRow)
+            .addItem(framingRow)
             .addItem(nightRow)
-            .addItem(generationRow)
-            .addItem(badgesToggleRow)
+            .addItem(moreRow)
             .build()
 
         return ListTemplate.Builder()

@@ -99,9 +99,22 @@ class CommaCarScreen(
             }
             .build()
 
+        val recordAction = Action.Builder()
+            .setIcon(
+                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_record)).build(),
+            )
+            .setOnClickListener {
+                val recording = orchestrator.toggleRecording()
+                val msg = if (recording) "Recording Live Copy MP4" else "Saving Live Copy MP4"
+                CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
+                invalidate()
+            }
+            .build()
+
         val mapActionStrip = ActionStrip.Builder()
             .addAction(themeAction)
             .addAction(layoutAction)
+            .addAction(recordAction)
             .addAction(reconnectAction)
             .build()
 

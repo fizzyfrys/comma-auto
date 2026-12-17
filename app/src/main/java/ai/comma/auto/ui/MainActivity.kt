@@ -2,14 +2,32 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
+import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.service.CommaSettings
+import ai.comma.auto.service.SavedCommaHost
+import ai.comma.auto.service.SavedPlace
+import ai.comma.auto.service.SharedPlaceParser
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -18,23 +36,51 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusBadge: TextView
     private lateinit var previewHeaderLabel: TextView
     private lateinit var btnVehicleProfile: MaterialButton
+
+    private lateinit var btnLiveView: MaterialButton
+    private lateinit var btnDetailsView: MaterialButton
+    private lateinit var btnQuickRecord: MaterialButton
+    private lateinit var btnOpenRecordings: MaterialButton
+    private lateinit var btnToggleBrowserView: MaterialButton
+    private lateinit var btnNavigateDialog: MaterialButton
+
     private lateinit var editHost: TextInputEditText
     private lateinit var editPort: TextInputEditText
     private lateinit var switchAutoDiscover: MaterialSwitch
     private lateinit var switchDemoMode: MaterialSwitch
     private lateinit var btnConnect: MaterialButton
     private lateinit var btnScan: MaterialButton
+    private lateinit var btnSavedHosts: MaterialButton
+    private lateinit var btnSaveCurrentHost: MaterialButton
+    private lateinit var txtTopologySummary: TextView
+
+    private lateinit var txtInsightsSummary: TextView
+    private lateinit var switchVehicleLocation: MaterialSwitch
+    private lateinit var txtParkedSpot: TextView
+    private lateinit var btnOpenParkedSpot: MaterialButton
+    private lateinit var btnClearParkedSpot: MaterialButton
+
     private lateinit var btnCameraMode: MaterialButton
     private lateinit var btnPathTheme: MaterialButton
     private lateinit var btnHudLayout: MaterialButton
     private lateinit var btnNightMode: MaterialButton
     private lateinit var btnGeneration: MaterialButton
+    private lateinit var btnSpeedLimitStyle: MaterialButton
+    private lateinit var btnVideoScale: MaterialButton
+    private lateinit var btnLeadStyle: MaterialButton
+    private lateinit var btnClockMode: MaterialButton
+    private lateinit var btnHudSections: MaterialButton
     private lateinit var switchMetric: MaterialSwitch
     private lateinit var switchBadges: MaterialSwitch
+    private lateinit var switchAutoOpenLive: MaterialSwitch
+    private lateinit var switchSpokenNav: MaterialSwitch
+
     private lateinit var diagnosticsSummary: TextView
+    private lateinit var btnExportBundle: MaterialButton
     private lateinit var connectionLogText: TextView
 
     private var updatingUi = false
+    private var autoOpenedLiveSession = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +90,13 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         loadInitialSettings()
         wireInteractions()
+        handleIncomingNavIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingNavIntent(intent)
     }
 
     override fun onStart() {
@@ -64,20 +117,47 @@ class MainActivity : AppCompatActivity() {
         statusBadge = findViewById(R.id.statusBadge)
         previewHeaderLabel = findViewById(R.id.previewHeaderLabel)
         btnVehicleProfile = findViewById(R.id.btnVehicleProfile)
+
+        btnLiveView = findViewById(R.id.btnLiveView)
+        btnDetailsView = findViewById(R.id.btnDetailsView)
+        btnQuickRecord = findViewById(R.id.btnQuickRecord)
+        btnOpenRecordings = findViewById(R.id.btnOpenRecordings)
+        btnToggleBrowserView = findViewById(R.id.btnToggleBrowserView)
+        btnNavigateDialog = findViewById(R.id.btnNavigateDialog)
+
         editHost = findViewById(R.id.editHost)
         editPort = findViewById(R.id.editPort)
         switchAutoDiscover = findViewById(R.id.switchAutoDiscover)
         switchDemoMode = findViewById(R.id.switchDemoMode)
         btnConnect = findViewById(R.id.btnConnect)
         btnScan = findViewById(R.id.btnScan)
+        btnSavedHosts = findViewById(R.id.btnSavedHosts)
+        btnSaveCurrentHost = findViewById(R.id.btnSaveCurrentHost)
+        txtTopologySummary = findViewById(R.id.txtTopologySummary)
+
+        txtInsightsSummary = findViewById(R.id.txtInsightsSummary)
+        switchVehicleLocation = findViewById(R.id.switchVehicleLocation)
+        txtParkedSpot = findViewById(R.id.txtParkedSpot)
+        btnOpenParkedSpot = findViewById(R.id.btnOpenParkedSpot)
+        btnClearParkedSpot = findViewById(R.id.btnClearParkedSpot)
+
         btnCameraMode = findViewById(R.id.btnCameraMode)
         btnPathTheme = findViewById(R.id.btnPathTheme)
         btnHudLayout = findViewById(R.id.btnHudLayout)
         btnNightMode = findViewById(R.id.btnNightMode)
         btnGeneration = findViewById(R.id.btnGeneration)
+        btnSpeedLimitStyle = findViewById(R.id.btnSpeedLimitStyle)
+        btnVideoScale = findViewById(R.id.btnVideoScale)
+        btnLeadStyle = findViewById(R.id.btnLeadStyle)
+        btnClockMode = findViewById(R.id.btnClockMode)
+        btnHudSections = findViewById(R.id.btnHudSections)
         switchMetric = findViewById(R.id.switchMetric)
         switchBadges = findViewById(R.id.switchBadges)
+        switchAutoOpenLive = findViewById(R.id.switchAutoOpenLive)
+        switchSpokenNav = findViewById(R.id.switchSpokenNav)
+
         diagnosticsSummary = findViewById(R.id.diagnosticsSummary)
+        btnExportBundle = findViewById(R.id.btnExportBundle)
         connectionLogText = findViewById(R.id.connectionLogText)
     }
 
@@ -88,13 +168,50 @@ class MainActivity : AppCompatActivity() {
         editPort.setText(s.port.toString())
         switchAutoDiscover.isChecked = s.autoDiscover
         switchDemoMode.isChecked = s.demoMode
+        switchVehicleLocation.isChecked = s.vehicleLocationEnabled
         switchMetric.isChecked = s.isMetric
         switchBadges.isChecked = s.showTelemetryBadges
+        switchAutoOpenLive.isChecked = s.autoOpenLiveView
+        switchSpokenNav.isChecked = s.spokenNavGuidance
         updateButtonLabels(s)
         updatingUi = false
     }
 
     private fun wireInteractions() {
+        hudPreview.setOnClickListener {
+            startActivity(LiveViewActivity.createIntent(this, detailsMode = false))
+        }
+        btnLiveView.setOnClickListener {
+            startActivity(LiveViewActivity.createIntent(this, detailsMode = false))
+        }
+        btnDetailsView.setOnClickListener {
+            startActivity(LiveViewActivity.createIntent(this, detailsMode = true))
+        }
+        btnQuickRecord.setOnClickListener {
+            val started = orchestrator.toggleRecording()
+            Toast.makeText(
+                this,
+                if (started) "Recording Live Copy MP4…" else "Saving Live Copy MP4…",
+                Toast.LENGTH_SHORT,
+            ).show()
+            refreshDiagnostics()
+        }
+        btnOpenRecordings.setOnClickListener {
+            startActivity(Intent(this, RecordingsActivity::class.java))
+        }
+        btnToggleBrowserView.setOnClickListener {
+            val url = orchestrator.toggleBrowserView()
+            Toast.makeText(
+                this,
+                if (url != null) "Browser View: $url" else "Browser View stopped",
+                Toast.LENGTH_LONG,
+            ).show()
+            refreshDiagnostics()
+        }
+        btnNavigateDialog.setOnClickListener {
+            showNavigateDialog()
+        }
+
         btnVehicleProfile.setOnClickListener {
             val next = orchestrator.updateSettings { current ->
                 val nextProfile = if (current.displayProfile == CommaSettings.DISPLAY_STANDARD_800X480) {
@@ -118,16 +235,33 @@ class MainActivity : AppCompatActivity() {
             refreshDiagnostics()
         }
 
+        switchVehicleLocation.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            orchestrator.updateSettings { it.copy(vehicleLocationEnabled = isChecked) }
+            refreshDiagnostics()
+        }
+
         switchMetric.setOnCheckedChangeListener { _, isChecked ->
             if (updatingUi) return@setOnCheckedChangeListener
             orchestrator.updateSettings { it.copy(isMetric = isChecked) }
             hudPreview.invalidate()
+            refreshDiagnostics()
         }
 
         switchBadges.setOnCheckedChangeListener { _, isChecked ->
             if (updatingUi) return@setOnCheckedChangeListener
             orchestrator.updateSettings { it.copy(showTelemetryBadges = isChecked) }
             hudPreview.invalidate()
+        }
+
+        switchAutoOpenLive.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            orchestrator.updateSettings { it.copy(autoOpenLiveView = isChecked) }
+        }
+
+        switchSpokenNav.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            orchestrator.updateSettings { it.copy(spokenNavGuidance = isChecked) }
         }
 
         btnConnect.setOnClickListener {
@@ -160,8 +294,41 @@ class MainActivity : AppCompatActivity() {
             refreshDiagnostics()
         }
 
+        btnSavedHosts.setOnClickListener { showSavedHostsDialog() }
+        btnSaveCurrentHost.setOnClickListener { showSaveCurrentHostDialog() }
+
+        btnOpenParkedSpot.setOnClickListener {
+            val spot = orchestrator.settingsRepo.getParkedLocation() ?: return@setOnClickListener
+            val geoUri = Uri.parse(
+                String.format(
+                    Locale.US,
+                    "geo:%.6f,%.6f?q=%.6f,%.6f(Parked+Car)",
+                    spot.latitude,
+                    spot.longitude,
+                    spot.latitude,
+                    spot.longitude,
+                ),
+            )
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, geoUri))
+            }.onFailure {
+                Toast.makeText(this, "No maps app installed to open parked spot", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnClearParkedSpot.setOnClickListener {
+            orchestrator.settingsRepo.clearParkedLocation()
+            refreshDiagnostics()
+        }
+
         btnCameraMode.setOnClickListener {
             orchestrator.cycleCameraMode()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnPathTheme.setOnClickListener {
+            orchestrator.cyclePathTheme()
             updateButtonLabels(orchestrator.currentSettings())
             hudPreview.invalidate()
         }
@@ -184,11 +351,314 @@ class MainActivity : AppCompatActivity() {
             hudPreview.invalidate()
         }
 
-        btnPathTheme.setOnClickListener {
-            orchestrator.cyclePathTheme()
+        btnSpeedLimitStyle.setOnClickListener {
+            orchestrator.cycleSpeedLimitStyle()
             updateButtonLabels(orchestrator.currentSettings())
             hudPreview.invalidate()
         }
+
+        btnVideoScale.setOnClickListener {
+            orchestrator.cycleVideoScaleMode()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnLeadStyle.setOnClickListener {
+            orchestrator.cycleLeadIndicatorStyle()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnClockMode.setOnClickListener {
+            orchestrator.cycleClockMode()
+            updateButtonLabels(orchestrator.currentSettings())
+            hudPreview.invalidate()
+        }
+
+        btnHudSections.setOnClickListener {
+            showHudSectionsDialog()
+        }
+
+        btnExportBundle.setOnClickListener {
+            val report = orchestrator.buildDiagnosticsBundle()
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "CommaAuto Diagnostics Bundle")
+                putExtra(Intent.EXTRA_TEXT, report)
+            }
+            startActivity(Intent.createChooser(intent, "Share Diagnostics Bundle"))
+        }
+    }
+
+    private fun showSavedHostsDialog() {
+        val hosts = orchestrator.settingsRepo.getSavedHosts()
+        if (hosts.isEmpty()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Saved Comma Hosts")
+                .setMessage("No saved hosts yet. Enter a host or connect to a comma device and tap Save Host.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val labels = hosts.map { "${it.name} (${it.host}:${it.port})" }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Connect to Saved Host")
+            .setItems(labels) { _, which ->
+                val chosen = hosts[which]
+                connectToHost(chosen.host, chosen.port)
+            }
+            .setNeutralButton("Remove a Host") { _, _ ->
+                showRemoveSavedHostDialog(hosts)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showRemoveSavedHostDialog(hosts: List<SavedCommaHost>) {
+        val labels = hosts.map { "${it.name} (${it.host}:${it.port})" }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Remove Saved Host")
+            .setItems(labels) { _, which ->
+                val chosen = hosts[which]
+                orchestrator.settingsRepo.removeHost(chosen.host)
+                refreshDiagnostics()
+                Toast.makeText(this, "Removed ${chosen.name}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSaveCurrentHostDialog() {
+        val snap = orchestrator.uiState.snapshot()
+        val candidateHost = editHost.text?.toString()?.trim().orEmpty().ifEmpty { snap.activeHost.orEmpty() }
+        if (candidateHost.isBlank()) {
+            Toast.makeText(this, "Enter or connect to a host IP first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: snap.activePort
+        val defaultName = snap.friendlyDeviceName.ifBlank { candidateHost }
+
+        val input = EditText(this).apply {
+            setText(defaultName)
+            hint = "Nickname (e.g. Rivian R1T / Tailscale)"
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Save Host ($candidateHost:$port)")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val label = input.text?.toString()?.trim().orEmpty().ifEmpty { candidateHost }
+                orchestrator.settingsRepo.saveHost(SavedCommaHost(label, candidateHost, port))
+                refreshDiagnostics()
+                Toast.makeText(this, "Saved $label", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun connectToHost(host: String, port: Int) {
+        editHost.setText(host)
+        editPort.setText(port.toString())
+        val next = orchestrator.updateSettings {
+            it.copy(manualHost = host, port = port, demoMode = false)
+        }
+        updatingUi = true
+        switchDemoMode.isChecked = false
+        updatingUi = false
+        updateButtonLabels(next)
+        orchestrator.reconnectNow()
+        refreshDiagnostics()
+    }
+
+    private fun showHudSectionsDialog() {
+        val current = orchestrator.currentSettings().hudSections
+        val labels = arrayOf(
+            "Road Name Tab",
+            "Speed Limit Sign",
+            "Torque / Lane Guard Arc",
+            "Model Confidence Ball",
+            "Nav Banner & Road Guidance",
+            "Bottom Status Bar (Detailed)",
+        )
+        val checked = booleanArrayOf(
+            current.showRoadName,
+            current.showSpeedLimit,
+            current.showTorqueBar,
+            current.showConfidenceBall,
+            current.showNavGuidance,
+            current.showStatusBar,
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle("HUD Sections")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Apply") { _, _ ->
+                orchestrator.updateSettings { settings ->
+                    settings.copy(
+                        hudSections = settings.hudSections.copy(
+                            showRoadName = checked[0],
+                            showSpeedLimit = checked[1],
+                            showTorqueBar = checked[2],
+                            showConfidenceBall = checked[3],
+                            showNavGuidance = checked[4],
+                            showStatusBar = checked[5],
+                        ),
+                    )
+                }
+                hudPreview.invalidate()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showNavigateDialog() {
+        val repo = orchestrator.settingsRepo
+        val home = repo.getHomePlace()
+        val work = repo.getWorkPlace()
+        val saved = repo.getSavedPlaces()
+        val recents = repo.getRecentPlaces()
+
+        val items = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        items += "Enter Maps Link or Lat,Lon…"
+        actions += { showManualPlaceInputDialog(saveSlot = null) }
+
+        if (home != null) {
+            items += "Send Home: ${home.name}"
+            actions += { dispatchPlaceToComma(home) }
+        }
+        items += if (home != null) "Update Home…" else "Set Home…"
+        actions += { showManualPlaceInputDialog(saveSlot = "home") }
+
+        if (work != null) {
+            items += "Send Work: ${work.name}"
+            actions += { dispatchPlaceToComma(work) }
+        }
+        items += if (work != null) "Update Work…" else "Set Work…"
+        actions += { showManualPlaceInputDialog(saveSlot = "work") }
+
+        for (place in saved) {
+            items += "Saved: ${place.name}"
+            actions += { dispatchPlaceToComma(place) }
+        }
+        for (place in recents.take(6)) {
+            items += "Recent: ${place.name}"
+            actions += { dispatchPlaceToComma(place) }
+        }
+
+        if (orchestrator.uiState.snapshot().navValid) {
+            items += "Clear Active Destination"
+            actions += {
+                orchestrator.clearDestination()
+                Toast.makeText(this, "Requested nav destination clear", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Navigate on comma")
+            .setItems(items.toTypedArray()) { _, which ->
+                actions[which].invoke()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showManualPlaceInputDialog(saveSlot: String?) {
+        val title = when (saveSlot) {
+            "home" -> "Set Home Address / Coords"
+            "work" -> "Set Work Address / Coords"
+            else -> "Send Destination to comma"
+        }
+        val input = EditText(this).apply {
+            hint = "Paste Google Maps URL, geo:, or lat, lon"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("Parse") { _, _ ->
+                val raw = input.text?.toString().orEmpty().trim()
+                if (raw.isEmpty()) return@setPositiveButton
+                resolveAndHandleSharedText(raw, fallbackName = saveSlot?.replaceFirstChar { it.uppercase() } ?: "Destination", directSlot = saveSlot)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun handleIncomingNavIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        val raw = when (action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.data?.toString()
+            else -> null
+        } ?: return
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { "Shared Destination" }
+        intent.action = null
+        resolveAndHandleSharedText(raw, fallbackName = subject, directSlot = null)
+    }
+
+    private fun resolveAndHandleSharedText(rawText: String, fallbackName: String, directSlot: String?) {
+        lifecycleScope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                val resolved = SharedPlaceParser.resolveShortLinkIfNeeded(rawText)
+                SharedPlaceParser.parseSharedText(resolved, fallbackName = fallbackName)
+            }
+            if (parsed == null) {
+                Toast.makeText(this@MainActivity, "Could not find coordinates in shared link", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            when (directSlot) {
+                "home" -> {
+                    orchestrator.settingsRepo.setHomePlace(parsed.copy(tag = "home"))
+                    Toast.makeText(this@MainActivity, "Saved Home: ${parsed.name}", Toast.LENGTH_SHORT).show()
+                }
+                "work" -> {
+                    orchestrator.settingsRepo.setWorkPlace(parsed.copy(tag = "work"))
+                    Toast.makeText(this@MainActivity, "Saved Work: ${parsed.name}", Toast.LENGTH_SHORT).show()
+                }
+                else -> {
+                    val coordSummary = String.format(Locale.US, "%.5f, %.5f", parsed.latitude, parsed.longitude)
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Send to comma Navigation?")
+                        .setMessage("${parsed.name}\n$coordSummary")
+                        .setPositiveButton("Send Now") { _, _ ->
+                            dispatchPlaceToComma(parsed)
+                        }
+                        .setNeutralButton("Save Place") { _, _ ->
+                            orchestrator.settingsRepo.addSavedPlace(parsed)
+                            Toast.makeText(this@MainActivity, "Saved ${parsed.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun dispatchPlaceToComma(place: SavedPlace) {
+        val sent = orchestrator.sendDestination(place)
+        val msg = if (sent) {
+            "Sent destination: ${place.name}"
+        } else {
+            "Comma DataChannel not open — connect first"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
     private fun updateButtonLabels(settings: CommaSettings) {
@@ -197,13 +667,86 @@ class MainActivity : AppCompatActivity() {
         btnHudLayout.text = "HUD: ${settings.hudLayout.displayName}"
         btnNightMode.text = "Night: ${settings.nightMode.displayName}"
         btnGeneration.text = "openpilot: ${settings.generation.displayName}"
+        btnSpeedLimitStyle.text = "Sign: ${settings.speedLimitStyle.displayName}"
+        btnVideoScale.text = "Framing: ${settings.videoScaleMode.displayName}"
+        btnLeadStyle.text = "Lead: ${settings.leadIndicatorStyle.displayName}"
+        btnClockMode.text = "Clock: ${settings.clockMode.displayName}"
         btnVehicleProfile.text = settings.displayProfile
         previewHeaderLabel.text = "Head Unit Mirror Preview (${settings.displayProfile})"
     }
 
     private fun refreshDiagnostics() {
         val snap = orchestrator.uiState.snapshot()
-        statusBadge.text = snap.phase.label.uppercase()
+        val settings = orchestrator.currentSettings()
+
+        if (snap.phase == ConnectionPhase.CONNECTED) {
+            if (settings.autoOpenLiveView && !autoOpenedLiveSession && !isFinishing) {
+                autoOpenedLiveSession = true
+                startActivity(LiveViewActivity.createIntent(this, detailsMode = false))
+            }
+        } else if (snap.phase == ConnectionPhase.DISCONNECTED) {
+            autoOpenedLiveSession = false
+        }
+
+        statusBadge.text = if (snap.telemetryStale && snap.isConnected) {
+            "${snap.phase.label.uppercase()} · STALE"
+        } else {
+            snap.phase.label.uppercase()
+        }
+
+        btnQuickRecord.text = if (snap.isRecording) "REC ${snap.recordingDurationSec}s" else "Record"
+        btnQuickRecord.setTextColor(
+            getColor(if (snap.isRecording) R.color.comma_red else R.color.comma_text_primary),
+        )
+        btnToggleBrowserView.text = if (snap.browserViewUrl != null) "Browser On" else "Browser"
+        btnToggleBrowserView.setTextColor(
+            getColor(if (snap.browserViewUrl != null) R.color.comma_green else R.color.comma_text_primary),
+        )
+
+        val hostCount = orchestrator.settingsRepo.getSavedHosts().size
+        btnSavedHosts.text = "Saved Hosts ($hostCount)"
+        txtTopologySummary.text = orchestrator.networkTopologySummary()
+
+        val insights = orchestrator.driveInsights.summary()
+        val unitLabel = if (settings.isMetric) "km" else "mi"
+        val weekDist = if (settings.isMetric) insights.weekDistanceKm else insights.weekDistanceMiles
+        val lifeDist = if (settings.isMetric) insights.lifetimeDistanceKm else insights.lifetimeDistanceMiles
+        val mins = (insights.weekDurationSec / 60L).toInt()
+        txtInsightsSummary.text = String.format(
+            Locale.US,
+            "This week: %d drives · %.1f %s · %d min · %d%% engaged\nLifetime: %d drives · %.1f %s",
+            insights.weekDrives,
+            weekDist,
+            unitLabel,
+            mins,
+            insights.engagementPercent,
+            insights.lifetimeDrives,
+            lifeDist,
+            unitLabel,
+        )
+
+        val parked = orchestrator.settingsRepo.getParkedLocation()
+        if (!settings.vehicleLocationEnabled) {
+            txtParkedSpot.text = "Parked spot: disabled (enable GPS opt-in above)"
+            btnOpenParkedSpot.isEnabled = false
+            btnClearParkedSpot.isEnabled = false
+        } else if (parked == null) {
+            txtParkedSpot.text = "Parked spot: waiting for comma GPS fix"
+            btnOpenParkedSpot.isEnabled = false
+            btnClearParkedSpot.isEnabled = false
+        } else {
+            val fmt = SimpleDateFormat("MMM d h:mm a", Locale.US)
+            txtParkedSpot.text = String.format(
+                Locale.US,
+                "%.5f, %.5f (%s)",
+                parked.latitude,
+                parked.longitude,
+                fmt.format(Date(parked.timestampMs)),
+            )
+            btnOpenParkedSpot.isEnabled = true
+            btnClearParkedSpot.isEnabled = true
+        }
+
         val hostStr = snap.activeHost?.let { "$it:${snap.activePort}" } ?: "—"
         val deviceLabel = snap.friendlyDeviceName.ifEmpty { snap.deviceType }
         val deviceInfo = if (deviceLabel.isNotEmpty()) {
@@ -213,6 +756,7 @@ class MainActivity : AppCompatActivity() {
             ""
         }
         val modeInfo = when {
+            snap.isLongOnly -> "Long-Only"
             snap.isMadsLatOnly -> "MADS"
             snap.isStockAccLong -> "Lat-Only"
             snap.autospeedActive -> "1.0 Autospeed"
@@ -220,8 +764,9 @@ class MainActivity : AppCompatActivity() {
         }
         val personalityStr = snap.personality?.let { " | ${it.label}" } ?: ""
         val tempStr = if (snap.maxTempC > 0.0) " | ${snap.maxTempC.toInt()}°C" else ""
+        val browserStr = snap.browserViewUrl?.let { " | Web: $it" } ?: ""
         diagnosticsSummary.text =
-            "Host: $hostStr$deviceInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz | $modeInfo$personalityStr$tempStr"
+            "Host: $hostStr$deviceInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz | $modeInfo$personalityStr$tempStr$browserStr"
         connectionLogText.text = if (snap.connectionLog.isEmpty()) {
             "Waiting for connection events..."
         } else {

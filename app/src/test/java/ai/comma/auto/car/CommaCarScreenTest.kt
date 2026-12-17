@@ -34,7 +34,7 @@ class CommaCarScreenTest {
         assertNotNull(nav.actionStrip)
         assertEquals(3, nav.actionStrip!!.actions.size)
         assertNotNull(nav.mapActionStrip)
-        assertEquals(3, nav.mapActionStrip!!.actions.size)
+        assertEquals(4, nav.mapActionStrip!!.actions.size)
 
         val settingsScreen = CommaCarSettingsScreen(testCarContext, orchestrator)
         val listTemplate = settingsScreen.onGetTemplate()
@@ -46,6 +46,12 @@ class CommaCarScreenTest {
         val displayTemplate = displaySettingsScreen.onGetTemplate()
         assertTrue(displayTemplate is ListTemplate)
         val displayList = displayTemplate as ListTemplate
-        assertEquals(5, displayList.singleList!!.items.size)
+        assertEquals(6, displayList.singleList!!.items.size)
+
+        val moreSettingsScreen = CommaCarMoreSettingsScreen(testCarContext, orchestrator)
+        val moreTemplate = moreSettingsScreen.onGetTemplate()
+        assertTrue(moreTemplate is ListTemplate)
+        val moreList = moreTemplate as ListTemplate
+        assertEquals(5, moreList.singleList!!.items.size)
     }
 }

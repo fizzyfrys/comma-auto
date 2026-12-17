@@ -6,7 +6,6 @@ import android.net.ConnectivityManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -37,9 +36,9 @@ class CommaDiscoveryManager(
     /**
      * Multi-strategy LAN discovery for comma 3 / 3X / 4:
      * 1. Cached host on same /24 subnet
-     * 2. Android NsdManager mDNS (_ssh._tcp for "comma SSH")
-     * 3. UDP 5004 broadcast discovery (CommaView / custom daemon)
-     * 4. Gateway, ARP table, common hotspot IPs, and parallel /24 subnet scan on port 5001
+     * 2. Gateway, ARP / ip-neigh neighbors, common hotspot IPs
+     * 3. Android NsdManager mDNS (_ssh._tcp for "comma SSH") & UDP 5004 broadcast
+     * 4. Prioritized parallel /24 subnet scan on port 5001 (SoftAP/Hotspot ahead of Wi-Fi client; excludes Wireless AA P2P & cellular)
      */
     suspend fun discover(
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
@@ -55,7 +54,7 @@ class CommaDiscoveryManager(
             }
         }
 
-        // Priority fast candidates: active Wi-Fi gateways, ARP neighbors, common hotspot IPs
+        // Priority fast candidates: active Wi-Fi gateways, ARP/neigh neighbors, common hotspot IPs
         val priorityCandidates = LinkedHashSet<String>()
         getGatewayIps().forEach { priorityCandidates.add(it) }
         readArpNeighbors().forEach { priorityCandidates.add(it) }
@@ -90,7 +89,7 @@ class CommaDiscoveryManager(
             return@withContext mdnsAndUdp
         }
 
-        // Full /24 subnet sweep across active local Wi-Fi/hotspot subnets
+        // Full /24 subnet sweep across prioritized LAN/hotspot subnets (excluding Wireless AA P2P & cellular)
         val subnetHosts = buildSubnetScanList(localIps, exclude = priorityCandidates)
         if (subnetHosts.isNotEmpty()) {
             onProgress("Scanning ${subnetHosts.size} local subnet hosts on port $port...")
@@ -101,6 +100,10 @@ class CommaDiscoveryManager(
 
         null
     }
+
+    fun selectBestLanIpv4(): String? = selectBestLanIpv4(collectInterfaceIpv4Pairs())
+
+    fun detectNetworkTopologySummary(): String = detectNetworkTopologySummary(collectInterfaceIpv4Pairs())
 
     fun isSameSubnet24(candidateHost: String, localIps: List<String> = getLocalIpv4Addresses()): Boolean {
         val prefix = subnetPrefix24(candidateHost) ?: return false
@@ -207,8 +210,8 @@ class CommaDiscoveryManager(
         jobs.awaitAll().firstOrNull { it != null }
     }
 
-    private fun getLocalIpv4Addresses(): List<String> {
-        val result = ArrayList<String>()
+    private fun collectInterfaceIpv4Pairs(): List<Pair<String, String>> {
+        val result = ArrayList<Pair<String, String>>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return result
             while (interfaces.hasMoreElements()) {
@@ -218,13 +221,21 @@ class CommaDiscoveryManager(
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        addr.hostAddress?.let { result.add(it) }
+                        addr.hostAddress?.let { ip -> result.add(iface.name to ip) }
                     }
                 }
             }
         } catch (_: Exception) {
         }
         return result
+    }
+
+    private fun getLocalIpv4Addresses(): List<String> {
+        return collectInterfaceIpv4Pairs()
+            .filterNot { (name, _) -> isExcludedInterface(name) }
+            .sortedBy { (name, _) -> interfacePriority(name) }
+            .map { it.second }
+            .distinct()
     }
 
     private fun getGatewayIps(): List<String> {
@@ -245,22 +256,46 @@ class CommaDiscoveryManager(
     }
 
     private fun readArpNeighbors(): List<String> {
-        val neighbors = ArrayList<String>()
+        val neighbors = LinkedHashSet<String>()
         try {
             val arpFile = File("/proc/net/arp")
-            if (!arpFile.canRead()) return neighbors
-            arpFile.readLines().drop(1).forEach { line ->
-                val cols = line.trim().split(Regex("\\s+"))
-                if (cols.size >= 4 && cols[2] != "0x0" && cols[3] != "00:00:00:00:00:00") {
-                    val ip = cols[0]
-                    if (subnetPrefix24(ip) != null) {
-                        neighbors.add(ip)
+            if (arpFile.canRead()) {
+                arpFile.readLines().drop(1).forEach { line ->
+                    val cols = line.trim().split(Regex("\\s+"))
+                    if (cols.size >= 4 && cols[2] != "0x0" && cols[3] != "00:00:00:00:00:00") {
+                        val ip = cols[0]
+                        if (subnetPrefix24(ip) != null) {
+                            neighbors.add(ip)
+                        }
                     }
                 }
             }
         } catch (_: Exception) {
         }
-        return neighbors
+        if (neighbors.isEmpty()) {
+            readIpNeighFallback().forEach { neighbors.add(it) }
+        }
+        return neighbors.toList()
+    }
+
+    private fun readIpNeighFallback(): List<String> {
+        val out = ArrayList<String>()
+        try {
+            val proc = ProcessBuilder("ip", "neigh", "show").redirectErrorStream(true).start()
+            val lines = proc.inputStream.bufferedReader().readLines()
+            proc.waitFor()
+            for (line in lines) {
+                if (line.contains("FAILED", ignoreCase = true) || line.contains("INCOMPLETE", ignoreCase = true)) {
+                    continue
+                }
+                val ip = line.trim().split(Regex("\\s+")).firstOrNull() ?: continue
+                if (subnetPrefix24(ip) != null && !ip.startsWith("127.")) {
+                    out.add(ip)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
     }
 
     private fun buildSubnetScanList(localIps: List<String>, exclude: Set<String>): List<String> {
@@ -285,6 +320,69 @@ class CommaDiscoveryManager(
             "192.168.137.1",
             "10.0.0.1",
         )
+
+        internal fun isExcludedInterface(name: String): Boolean {
+            val n = name.lowercase()
+            return n == "lo" ||
+                n.startsWith("rmnet") ||
+                n.startsWith("v4-rmnet") ||
+                n.startsWith("ccmni") ||
+                n.startsWith("pdp") ||
+                n.startsWith("qmi") ||
+                n.startsWith("wwan") ||
+                n.startsWith("tun") ||
+                n.startsWith("ppp") ||
+                n.startsWith("wg") ||
+                n.startsWith("tap") ||
+                n.startsWith("p2p")
+        }
+
+        internal fun interfacePriority(name: String): Int {
+            val n = name.lowercase()
+            return when {
+                n.startsWith("swlan") ||
+                    n.startsWith("ap") ||
+                    n == "wlan1" ||
+                    n == "wlan2" ||
+                    n.startsWith("rndis") ||
+                    n.startsWith("usb") ||
+                    n.startsWith("ncm") -> 0
+                n.startsWith("wlan") || n.startsWith("eth") || n.startsWith("en") -> 1
+                else -> 2
+            }
+        }
+
+        internal fun selectBestLanIpv4(interfaces: List<Pair<String, String>>): String? {
+            return interfaces
+                .filterNot { (name, _) -> isExcludedInterface(name) }
+                .sortedBy { (name, _) -> interfacePriority(name) }
+                .firstOrNull()
+                ?.second
+        }
+
+        internal fun detectNetworkTopologySummary(interfaces: List<Pair<String, String>>): String {
+            val hasP2p = interfaces.any { (name, _) -> name.lowercase().startsWith("p2p") }
+            val lanIfaces = interfaces
+                .filterNot { (name, _) -> isExcludedInterface(name) }
+                .sortedBy { (name, _) -> interfacePriority(name) }
+            val hotspot = lanIfaces.firstOrNull { (name, _) -> interfacePriority(name) == 0 }
+            val wifiLan = lanIfaces.firstOrNull { (name, _) -> interfacePriority(name) == 1 }
+            val vpn = interfaces.firstOrNull { (name, _) ->
+                val n = name.lowercase()
+                n.startsWith("tun") || n.startsWith("wg") || n.startsWith("ppp")
+            }
+
+            return when {
+                hasP2p && hotspot != null -> "Wireless AA + Phone Hotspot (STA+AP on ${hotspot.first})"
+                hotspot != null -> "Phone Hotspot / Tether (${hotspot.first})"
+                hasP2p && wifiLan == null && vpn == null ->
+                    "Wireless AA P2P only — enable Phone Hotspot (STA+AP) or use Wired USB AA / VPN"
+                hasP2p && wifiLan != null -> "Wireless AA P2P + Wi-Fi (${wifiLan.first})"
+                wifiLan != null -> "Wi-Fi / LAN (${wifiLan.first})"
+                vpn != null -> "VPN / Tailscale (${vpn.first})"
+                else -> "No local Wi-Fi / Hotspot detected"
+            }
+        }
 
         internal fun subnetPrefix24(ip: String): String? {
             val parts = ip.trim().split('.')

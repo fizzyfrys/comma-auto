@@ -2,9 +2,9 @@
 
 [![Build Android APK](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml/badge.svg)](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml)
 
-**Native Android Auto head unit UI for openpilot / comma 3 / 3X / 4** — inspired by [CommaView](https://commaview.com) and [RiView / opview](https://github.com/eFiniLan/opview).
+**Native Android Auto head unit UI & companion viewer for openpilot / comma 3 / 3X / 4** — inspired by [CommaView](https://commaview.com) and [RiView](https://github.com/gerrylum/RiView) / [opview](https://github.com/eFiniLan/opview).
 
-CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) into a live openpilot HUD projection system without modifying your factory head unit or buying an external CarPlay AI box.
+CommaAuto turns your Android phone (connected via **USB** or **Wireless Android Auto**) into a low-latency openpilot HUD projection system without modifying your factory head unit or buying a CarPlay AI box. Track implementation status across every feature in **[FEATURE_PARITY.md](FEATURE_PARITY.md)**.
 
 ---
 
@@ -13,10 +13,19 @@ CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) i
 ### Android Auto Head Unit — Live Road View & HUD
 ![Android Auto Head Unit Live HUD](docs/screenshots/head-unit-live-hud.png)
 
-### Android Auto Head Unit — openpilot 1.0 Autospeed, Lane Change & Blind-Spot Alert
+### Android Auto Head Unit — openpilot 1.0 Autospeed, Nav Turn Banner & Blind-Spot Ripples
 ![Android Auto Head Unit openpilot 1.0 Autospeed](docs/screenshots/head-unit-autospeed-alert.png)
 
-### Companion Phone App — Mirror Preview, Discovery & Diagnostics
+### Android Auto Head Unit — `Detailed` HUD (Lead Box, Torque/LaneGuard Arc & Telemetry Bar)
+![Android Auto Head Unit Detailed HUD](docs/screenshots/head-unit-detailed-hud.png)
+
+### Android Auto Coolwalk — Split-Screen Compact Tile Beside Spotify & Google Maps Turn Banner
+![Android Auto Coolwalk Split-Screen with Spotify and Google Maps](docs/screenshots/head-unit-coolwalk-spotify.png)
+
+### Live Telemetry Details Dashboard — 4-Card Traces & Mini PiP Camera
+![Live Telemetry Details Dashboard](docs/screenshots/phone-details-dashboard.png)
+
+### Companion Phone App — Preview, Quick Actions, AA Topology & Weekly Insights
 <p align="center">
   <img src="docs/screenshots/phone-companion-app.png" width="360" alt="CommaAuto Companion Phone UI" />
 </p>
@@ -25,17 +34,27 @@ CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) i
 
 ## How It Works
 
-1. **Same-LAN Connection (`webrtcd` on port `5001`)**:
-   - Your phone connects over local Wi-Fi (either your **phone's mobile hotspot** or the **comma's own Wi-Fi hotspot**) to your comma 3 / 3X / 4 device running **openpilot 1.0+** (or legacy 0.9–0.11, sunnypilot, dragonpilot, StarPilot, CarrotPilot, etc.).
-   - CommaAuto negotiates a low-latency **H.264 WebRTC** video stream (`road`, `wideRoad`, or `driver`) and subscribes to openpilot's cereal WebRTC data channel (`carState`, `selfdriveState`, `controlsState`, `carControl`, `modelV2`, `liveCalibration`, `radarState`, `longitudinalPlan`, `driverMonitoringState`, `deviceState`, `roadCameraState`).
-2. **Android Auto `SurfaceCallback` Projection**:
-   - Registers an `androidx.car.app.CarAppService` (`CATEGORY_NAVIGATION`) with `NavigationTemplate` + `AppManager.setSurfaceCallback(...)`.
-   - Draws live decoded camera frames and calibrated 3D road overlays directly onto the vehicle's head unit hardware `Surface` while driving (respecting Android Auto's `visibleArea` and `stableArea` insets so speed, set-speed, DM ring, accel gauge, and alerts never clip behind UI chrome).
-3. **openpilot 1.0 Autospeed & Glanceable Automotive HUD**:
-   - **openpilot 1.0+ Support**: Understands `1.0+ Autospeed` (standard always-on end-to-end longitudinal speed control where cruise set speed acts as a `MAX` cap with an `AUTO <speed>` planned target pill) alongside a `Legacy 0.9–0.11` toggle for older Experimental Mode branches, **`comma 4` (`mici`)** hardware recognition, `radarState` `present`/`status` lead detection, retuned `Aggressive` / `Standard` / `Relaxed` personalities, and always-on driver sleep/distraction warnings (`driverMonitoringState`).
-   - **Calibrated 3D Overlays**: Driving path ribbon (`1.0 Autospeed` accel-reactive, `Stock Green`, `Sunny Cyan`, or `Dragon Rainbow`), 4x lane lines, 2x road edges, and lead vehicle glow + chevron with distance & time-gap (`32m · 1.1s`).
-   - **Real-Time Driving Signals**: Rotating steering-wheel engagement indicator, longitudinal acceleration bar (`actuators.accel` / `aEgo`), blind-spot amber edge glow, turn-signal blinker arrows, always-on DM awareness ring, and prioritized center status pills (`CALIBRATING %`, `◀ / ▶ LANE CHANGE`, `STOPPED` / `STOPPING`, `GAS OVERRIDE` / `BRAKE`, `DRIVER CAMERA`).
-   - **Community Fork & UX Flexibility**: Detects MADS lateral-only control (`selfdriveStateSP`), SLA / curve speed targets (`longitudinalPlanSP`), and stock ACC lateral-only mode (`carControl`), plus `Full` / `Minimal` HUD layouts, automatic night dimming (`OFF` / `AUTO` / `ALWAYS`), 2-level driving-safe Android Auto setup (`CommaCarSettingsScreen` + `CommaCarDisplaySettingsScreen`), and a 20 Hz **Demo Simulation Mode**.
+1. **Same-LAN Discovery & Resilient `webrtcd` Streaming (Port `5001`)**:
+   - Discovers your comma 3 / 3X / 4 automatically via cached host, gateway/ARP/`ip neigh`, mDNS (`_ssh._tcp`), UDP `5004`, and prioritized `/24` LAN sweeps (or connect via named **Saved Hosts** such as a Tailscale IP).
+   - Negotiates low-latency **H.264 WebRTC** video (`road`, `wideRoad`, `driver`) with automatic `webrtcd` service fallback (`WebrtcdApiClient` maps modern/legacy cereal names and drops unsupported fork services on `KeyError`) and `DataWatchdog` stall detection (`1500ms` stale / `4000ms` exponential-backoff restart) plus 15s takeover handling.
+2. **Android Auto `SurfaceCallback` + Coolwalk Split-Screen Projection**:
+   - Registers an `androidx.car.app.CarAppService` (`CATEGORY_NAVIGATION`) with `NavigationTemplate` and hardware `SurfaceCallback` projection respecting `visibleArea`, `stableArea`, and compact Coolwalk tiles alongside **Spotify**.
+   - **Coexists with Google Maps / Waze**: CommaAuto omits `NavigationManager.navigationStarted()`, so Maps or Waze keeps routing focus, voice instructions, and Heads-Up Turn Notification (HUN) banners on top of CommaAuto, while switching between Maps/Waze and CommaAuto preserves the active WebRTC session.
+3. **Glanceable & Detailed openpilot HUD (`Full` / `Detailed` / `Minimal`)**:
+   - **openpilot 1.0+ & Forks**: Supports `1.0+ Autospeed` (`MAX` + `AUTO` target pill), `Legacy 0.9–0.11` `EXP` mode, `LONG_ONLY` purple cruise state, `MADS` lateral-only, Rivian angle/torque modes, EVPilot `laneGuard`, `comma 4` (`mici`), and regional speed limit signs (`Auto`, `US MUTCD`, `Canada MAX`, `EU Vienna`, `Off`) + upcoming limit badges + `liveMapDataSP` street tab.
+   - **Calibrated 3D Overlays & Driver Safety**: 3D path (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`), 4x lane lines, 2x road edges, `Chevron` or `Box` lead indicators with radar chip, curved torque/lane-guard arc with road-roll compensation, model confidence ball, 100° rotating DM awareness cone (`visionPolicyState`), blind-spot pulsing ripples, `navInstruction` 3D AR turn chevrons + lane-guidance banner, and `Detailed` Steering/Lead bottom cards + status bar.
+4. **Live View, PiP, Details Dashboard, Recording & Browser View**:
+   - **Fullscreen Phone/Tablet `LiveViewActivity`**: Keep-screen-on viewer with auto-hiding controls, floating Android **Picture-in-Picture (PiP)** mode, and RiView-style 4-card **`DetailsDashboardView`** (Steering, Live PiP Camera, Longitudinal 10s trace, Lead gap bar, Driver & Road telemetry).
+   - **Live Copy MP4 Recording & Clip Gallery**: Record composited HUD + road H.264 MP4 clips (`HudVideoRecorder`) from the car `MapActionStrip`, Live View, or companion app, and manage/star/export them in `RecordingsActivity` with automatic quota pruning (`ClipStore`).
+   - **Browser View (`:8088`)**: Stream live MJPEG HUD + `/api/state` JSON over local Wi-Fi to any vehicle browser (e.g., Tesla).
+   - **Navigation, Weekly Insights & Vehicle Spot**: Share locations from Google Maps (`ACTION_SEND` / `geo:`, resolving `maps.app.goo.gl`), save Home/Work/favorites, send destinations directly to comma `navd`, enable optional spoken TTS turn prompts (`NavSpeechEngine`), track weekly/lifetime drives (`DriveInsightsRepository`), opt in to Parked Location tracking, and export redacted JSON diagnostics bundles.
+
+---
+
+## Wired vs. Wireless Android Auto
+
+- **Wired USB AA**: Leaves the phone's Wi-Fi completely free for either **Phone Mobile Hotspot** (recommended 5 GHz) or the **comma Wi-Fi Hotspot**.
+- **Wireless Android Auto**: Uses `wlan0` Wi-Fi Direct P2P (`p2p0`) for the head unit display, so use **Phone Mobile Hotspot (STA+AP)** on dual-band phones, an in-car router, or **Tailscale VPN** — do not join the comma's hotspot while Wireless AA is running. `CommaDiscoveryManager` prioritizes SoftAP (`swlan*`/`ap*`), excludes `p2p*`/cellular/VPN from `/24` scans, and shows live network status in **AA Topology**. See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for details.
 
 ---
 
@@ -43,35 +62,49 @@ CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) i
 
 ```text
 comma-auto/
+├── FEATURE_PARITY.md                          # CommaView / RiView / AA wireless & Coolwalk checklist
 ├── app/src/main/java/ai/comma/auto/
-│   ├── CommaAutoApp.kt                       # Shared application singleton
-│   ├── model/OpenpilotUiState.kt             # Thread-safe UI state, 1.0 Autospeed & fork snapshot model
-│   ├── math/CameraProjector.kt               # 3x3 openpilot intrinsics, Euler calibration & 3D->2D projection
-│   ├── protocol/CerealJsonAdapter.kt         # Streaming JSON parser (concatenated }{ & NaN handling)
+│   ├── CommaAutoApp.kt                        # Shared application singleton
+│   ├── model/OpenpilotUiState.kt              # Thread-safe UI snapshot, 10s trace buffers, LONG_ONLY & fork state
+│   ├── math/CameraProjector.kt                # 3x3 openpilot intrinsics, scale modes, LeadBox & 3D->2D projection
+│   ├── protocol/CerealJsonAdapter.kt          # Streaming JSON parser (navInstruction, laneGuard, visionPolicyState, etc.)
 │   ├── webrtc/
-│   │   ├── SdpUtils.kt                       # H.264 + RTX SDP payload prioritization
-│   │   ├── WebrtcdApiClient.kt               # POST http://<host>:5001/stream & /schema probe
-│   │   ├── I420BitmapConverter.kt            # Double-buffered WebRTC I420 -> ARGB_8888 converter
-│   │   └── WebRtcStreamClient.kt             # stream-webrtc-android PeerConnection & DataChannel
-│   ├── discovery/CommaDiscoveryManager.kt    # Cached IP, mDNS (_ssh._tcp), UDP 5004, gateway/ARP/subnet scan
-│   ├── simulation/DemoTelemetrySimulator.kt  # 20 Hz comma 4 & 1.0 Autospeed highway demo generator
+│   │   ├── SdpUtils.kt                        # H.264 + RTX SDP payload prioritization
+│   │   ├── WebrtcdApiClient.kt                # POST http://<host>:5001/stream with KeyError legacy fallback + /schema
+│   │   ├── I420BitmapConverter.kt             # Double-buffered WebRTC I420 -> ARGB_8888 converter
+│   │   └── WebRtcStreamClient.kt              # stream-webrtc-android PeerConnection, DataChannel & nav commands
+│   ├── discovery/CommaDiscoveryManager.kt     # SoftAP-prioritized LAN discovery, p2p* exclusion & AA topology summary
+│   ├── simulation/DemoTelemetrySimulator.kt   # 20 Hz comma 4 demo generator (nav turns, speed limits, torque, laneGuard)
 │   ├── service/
-│   │   ├── CommaSettingsRepository.kt        # SharedPreferences persistence (HUD, Night, Generation, Camera)
-│   │   └── CommaConnectionOrchestrator.kt    # Reconnection, NetworkCallback, Auto camera switching
-│   ├── render/OpenpilotCanvasRenderer.kt     # Shared HUD renderer (car Surface & phone preview)
+│   │   ├── CommaSettingsRepository.kt         # Settings, Saved Hosts, Home/Work/Saved Places & Parked Spot persistence
+│   │   ├── DataWatchdog.kt                    # 1500ms stale detection, exponential-backoff reconnect & takeover check
+│   │   ├── DriveInsightsRepository.kt         # Weekly/lifetime drive counters, distance & engagement % with ISO rollover
+│   │   ├── SharedPlaceParser.kt               # Google Maps / geo: / short-link destination parser
+│   │   ├── DiagnosticsBundleBuilder.kt        # Redacted JSON support bundle generator
+│   │   ├── NavSpeechEngine.kt                 # Android TTS spoken nav guidance + prompt deduplicator
+│   │   └── CommaConnectionOrchestrator.kt     # Shared connection, Wireless-AA NetworkCallback, recorder, browser & auto-cam
+│   ├── recording/
+│   │   ├── ClipStore.kt                       # MP4 metadata, starring, MediaStore export & storage limit pruning
+│   │   └── HudVideoRecorder.kt                # MediaCodec + MediaMuxer live HUD MP4 encoder
+│   ├── server/BrowserViewServer.kt            # Local HTTP MJPEG + /api/state server (port 8088)
+│   ├── render/OpenpilotCanvasRenderer.kt      # Shared Canvas HUD renderer (AA, Coolwalk, LiveView, PiP, REC, Browser)
 │   ├── car/
-│   │   ├── CommaCarAppService.kt             # Android Auto CarAppService
-│   │   ├── CommaCarSession.kt                # SurfaceCallback, stableArea & car dark-mode binding
-│   │   ├── CommaCarScreen.kt                 # NavigationTemplate + ActionStrip + 3-button MapActionStrip
-│   │   ├── CommaCarSettingsScreen.kt         # 6-row driving-safe primary Setup ListTemplate
-│   │   ├── CommaCarDisplaySettingsScreen.kt  # 5-row driving-safe Display & openpilot Mode ListTemplate
-│   │   └── CarSurfaceRenderer.kt             # 30 FPS SurfaceContainer hardware Canvas loop
+│   │   ├── CommaCarAppService.kt              # Android Auto CarAppService
+│   │   ├── CommaCarSession.kt                 # Persistent SurfaceCallback & dark-mode session (no nav focus hijack)
+│   │   ├── CommaCarScreen.kt                  # NavigationTemplate + 3-btn ActionStrip + 4-icon MapActionStrip
+│   │   ├── CommaCarSettingsScreen.kt          # 6-row primary Setup ListTemplate
+│   │   ├── CommaCarDisplaySettingsScreen.kt   # 6-row Display, Speed Limit Sign, Framing & More submenu
+│   │   ├── CommaCarMoreSettingsScreen.kt      # 5-row openpilot Mode, Lead Style, Pills, Live Copy REC & Browser View
+│   │   └── CarSurfaceRenderer.kt              # 30 FPS SurfaceContainer hardware Canvas loop
 │   └── ui/
-│       ├── LiveHudPreviewView.kt             # Companion live head unit mirror preview
-│       └── MainActivity.kt                   # Companion settings, 1.0/HUD toggles & diagnostics log
+│       ├── LiveHudPreviewView.kt              # Companion live head unit mirror & PiP view
+│       ├── DetailsDashboardView.kt            # RiView-style 4-card telemetry dashboard + mini PiP camera
+│       ├── LiveViewActivity.kt                # Fullscreen Live View + Picture-in-Picture + Details toggle
+│       ├── RecordingsActivity.kt              # Live Copy MP4 clip browser, export & share UI
+│       └── MainActivity.kt                    # Companion settings, hosts, navigate/places, insights & diagnostics
 └── docs/
-    ├── ANDROID_AUTO_SETUP.md                 # Full setup, openpilot webrtcd & sideloading guide
-    └── screenshots/                          # Rendered Android Auto & phone UI screenshots
+    ├── ANDROID_AUTO_SETUP.md                  # Full setup, Wireless vs Wired AA & Maps/Waze/Spotify guide
+    └── screenshots/                           # Rendered Android Auto, Coolwalk & companion phone screenshots
 ```
 
 ---
@@ -84,7 +117,7 @@ Requirements: JDK 17 or 21 and Android SDK (Platform 35, Build Tools 35/36).
 # Build debug APK
 ./gradlew assembleDebug
 
-# Run unit tests (Cereal parser, 3D projection math, SDP rewriting, Car App templates)
+# Run unit tests (Cereal parser, 3D projection, WebRTC fallback, watchdog, discovery, insights, Browser View, Car templates)
 ./gradlew testDebugUnitTest
 
 # Run Android Lint
@@ -107,4 +140,5 @@ See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for complete in
 - Fixing the ALSA audio exception in `webrtcd.py`
 - Enabling Android Auto Developer Mode and Play Store installer sideloading (`adb install -r -i "com.android.vending"`)
 - Testing with Android Auto Desktop Head Unit (DHU)
-- Connecting over Phone Hotspot or Comma Hotspot in your vehicle
+- **Wired vs. Wireless Android Auto** network topologies
+- **Coexisting with Google Maps / Waze & Spotify** on Coolwalk

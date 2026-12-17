@@ -19,7 +19,7 @@ class CerealJsonAdapterTest {
     fun parsesConcatenatedPayloadsAndSanitizesNaN() {
         var disconnectReason: String? = null
         val state = OpenpilotUiState()
-        val adapter = CerealJsonAdapter { reason -> disconnectReason = reason }
+        val adapter = CerealJsonAdapter(onDisconnectMessage = { reason -> disconnectReason = reason })
 
         val msg1 = """{"type":"carState","data":{"vEgo":26.82,"vEgoCluster":27.0,"vCruiseCluster":112.654}}"""
         val msg2 = """{"type":"selfdriveState","data":{"enabled":true,"experimentalMode":false,"alertText1":"Check Road","alertText2":"Sensor Notice","alertSize":"mid","alertStatus":"userPrompt","state":"enabled"}}"""
@@ -183,5 +183,118 @@ class CerealJsonAdapterTest {
         assertFalse(snap2.isMadsLatOnly)
         assertFalse(snap2.hasOpenpilotLong)
         assertTrue(snap2.isStopped)
+    }
+
+    @Test
+    fun parsesLongOnlyOnroadEventsTorqueLaneGuardAndConfidence() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+
+        adapter.apply(
+            state,
+            """{"type":"selfdriveState","data":{"enabled":false,"experimentalMode":false,"state":"disabled"}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"carState","data":{"vEgo":20.0,"vEgoCluster":20.0,"vCruiseCluster":100.0,"steeringRateDeg":4.5,"steeringTorque":-1.2,"gearShifter":"drive"}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"carControl","data":{"longActive":true,"latActive":false,"actuators":{"accel":0.4,"steeringAngleDeg":3.5}}}""",
+        )
+        assertEquals(ai.comma.auto.model.EngagementStatus.LONG_ONLY, state.snapshot().status)
+        assertTrue(state.snapshot().isLongOnly)
+
+        adapter.apply(state, """{"type":"onroadEvents","data":[{"overrideLongitudinal":true}]}""")
+        assertEquals(ai.comma.auto.model.EngagementStatus.OVERRIDE, state.snapshot().status)
+        assertTrue(state.snapshot().overrideLongitudinal)
+
+        adapter.apply(state, """{"type":"onroadEvents","data":[{"overrideLongitudinal":false}]}""")
+        adapter.apply(state, """{"type":"controlsState","data":{"curvature":0.002,"desiredCurvature":0.003,"lateralControlState":{"angleState":{"saturated":false}}}}""")
+        adapter.apply(state, """{"type":"carControl","data":{"longActive":true,"latActive":true,"actuators":{"accel":0.5,"steeringAngleDeg":5.0}}}""")
+        adapter.apply(
+            state,
+            """{"type":"carControlSP","data":{"laneGuard":{"enabled":true,"active":true,"curvature":0.0005,"source":"model","leftLineGuarded":true}}}""",
+        )
+        adapter.apply(state, """{"type":"vehicleParameters","data":{"roll":0.02}}""")
+        adapter.apply(state, """{"type":"carParams","data":{"brand":"RIVIAN","flags":2,"maxLateralAccel":2.8}}""")
+        adapter.apply(state, """{"type":"carOutput","data":{"actuatorsOutput":{"torque":-0.35,"torqueOutputCan":-0.35}}}""")
+        adapter.apply(
+            state,
+            """{"type":"modelV2","data":{"position":{"x":[0.0,10.0],"y":[0.0,0.2],"z":[0.0,0.0]},"meta":{"disengagePredictions":{"brakeDisengageProbs":[0.5],"steerOverrideProbs":[0.2]}}}}""",
+        )
+
+        val snap = state.snapshot()
+        assertTrue(snap.showsLaneGuard)
+        assertEquals(0.5, snap.laneGuardPush, 1e-6)
+        assertEquals("RIVIAN", snap.carBrand)
+        assertEquals(2, snap.carFlags)
+        assertEquals(ai.comma.auto.model.LateralSteeringMode.TORQUE, snap.effectiveSteeringMode)
+        assertTrue(snap.torqueBarValue > 0.1)
+        assertTrue(snap.confidenceSeen)
+        assertTrue(snap.modelConfidence < 1.0)
+        assertEquals("drive", snap.gearShifter)
+
+        repeat(5) {
+            adapter.apply(state, """{"type":"carOutput","data":{"actuatorsOutput":{"torque":0.0,"torqueOutputCan":0.0}}}""")
+        }
+        assertEquals(ai.comma.auto.model.LateralSteeringMode.ANGLE, state.snapshot().effectiveSteeringMode)
+    }
+
+    @Test
+    fun parsesNavInstructionVisionPolicyDmSpeedLimitsAndDeviceAliases() {
+        val state = OpenpilotUiState()
+        var navCallbackCount = 0
+        val adapter = CerealJsonAdapter(onNavInstructionUpdate = { navCallbackCount++ })
+
+        adapter.apply(
+            state,
+            """{"type":"extrinsicsCalibration","data":{"calStatus":1,"rpyCalib":[0.0,0.01,0.0],"height":[1.25]}}""",
+        )
+        adapter.apply(state, """{"type":"narrowRoadCameraState","data":{"sensor":"os04c10"}}""")
+        adapter.apply(
+            state,
+            """{"type":"deviceState","data":{"deviceType":"tizi","maxTempC":58.0,"cpuTempC":[42.0,67.5,51.0],"freeSpacePercent":62.5,"networkStrength":"good","powerDrawW":5.4}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"carState","data":{"vEgo":25.0,"vEgoCluster":25.0,"vCruiseCluster":90.0}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"longitudinalPlanSP","data":{"speedLimit":{"resolver":{"speedLimit":20.0,"speedLimitLast":20.0,"speedLimitFinalLast":20.0,"speedLimitValid":true,"source":"mapd"},"assist":{"state":"active"}}}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"liveMapDataSP","data":{"roadName":"I-280 North","speedLimitAheadValid":true,"speedLimitAhead":17.88,"speedLimitAheadDistance":180.0}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"driverMonitoringState","data":{"activePolicy":"vision","visionPolicyState":{"faceDetected":true,"awarenessPercent":84.0,"pose":{"pitch":0.05,"yaw":0.25}}}}""",
+        )
+        adapter.apply(
+            state,
+            """{"type":"navInstruction","valid":true,"data":{"maneuverPrimaryText":"US-101 South","maneuverSecondaryText":"San Jose","maneuverType":"off ramp","maneuverModifier":"right","maneuverDistance":240.0,"distanceRemaining":8200.0,"timeRemaining":410.0,"lanes":[{"active":true,"directions":["right"]}]}}""",
+        )
+
+        val snap = state.snapshot()
+        assertEquals("calibrated", snap.calStatus)
+        assertEquals("os04c10", snap.sensor)
+        assertEquals(67.5, snap.cpuTempC, 1e-6)
+        assertEquals(62.5, snap.freeSpacePercent, 1e-6)
+        assertEquals(3, snap.networkStrengthBars)
+        assertEquals(5.4, snap.powerDrawW, 1e-6)
+        assertEquals("I-280 North", snap.roadName)
+        assertTrue(snap.speedLimitValid)
+        assertTrue(snap.isOverspeed)
+        assertTrue(snap.speedLimitAheadValid)
+        assertEquals(180.0, snap.speedLimitAheadDistanceM, 1e-6)
+        assertEquals("vision", snap.dmPolicy)
+        assertTrue(snap.dmRotationDeg != 90.0)
+        assertEquals(1, navCallbackCount)
+        assertTrue(snap.navValid)
+        assertEquals("US-101 South", snap.navPrimary)
+        assertEquals(1, snap.navLanes.size)
+        assertTrue(snap.navLanes[0].active)
     }
 }

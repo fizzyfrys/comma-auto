@@ -1,6 +1,8 @@
 package ai.comma.auto.model
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -8,11 +10,13 @@ const val SET_SPEED_NA = 255.0
 const val KM_TO_MILE = 0.621371
 const val MS_TO_KPH = 3.6
 const val MS_TO_MPH = 2.23694
+const val GRAVITY_MS2 = 9.81
 
 enum class EngagementStatus {
     DISENGAGED,
     ENGAGED,
     OVERRIDE,
+    LONG_ONLY,
 }
 
 enum class CameraStreamType(val wireName: String, val label: String) {
@@ -42,12 +46,64 @@ enum class DrivingPersonality(val label: String, val bars: Int) {
     RELAXED("RELAXED", 3),
 }
 
-/** FULL shows every glanceable widget, MINIMAL keeps only speed, MAX, safety cues and alerts. */
+/** FULL shows every glanceable widget, DETAILED adds RiView steering/lead/status telemetry, MINIMAL keeps core cues. */
 enum class HudLayout(val displayName: String) {
     FULL("Full"),
+    DETAILED("Detailed"),
     MINIMAL("Minimal");
 
-    fun next(): HudLayout = if (this == FULL) MINIMAL else FULL
+    fun next(): HudLayout = when (this) {
+        FULL -> DETAILED
+        DETAILED -> MINIMAL
+        MINIMAL -> FULL
+    }
+}
+
+enum class VideoScaleMode(val displayName: String) {
+    FILL_SCREEN("Fill Screen"),
+    FULL_CAMERA("Full Camera");
+
+    fun next(): VideoScaleMode = if (this == FILL_SCREEN) FULL_CAMERA else FILL_SCREEN
+}
+
+enum class SpeedLimitStyle(val displayName: String) {
+    AUTO("Auto"),
+    MUTCD_US("US MUTCD"),
+    CANADA_MAX("Canada MAX"),
+    VIENNA_EU("EU Vienna"),
+    OFF("Off");
+
+    fun next(): SpeedLimitStyle = when (this) {
+        AUTO -> MUTCD_US
+        MUTCD_US -> CANADA_MAX
+        CANADA_MAX -> VIENNA_EU
+        VIENNA_EU -> OFF
+        OFF -> AUTO
+    }
+}
+
+enum class LeadIndicatorStyle(val displayName: String) {
+    CHEVRON("Chevron"),
+    BOX("Box");
+
+    fun next(): LeadIndicatorStyle = if (this == CHEVRON) BOX else CHEVRON
+}
+
+enum class ClockMode(val displayName: String) {
+    HOUR_12("12-hour"),
+    HOUR_24("24-hour"),
+    OFF("Off");
+
+    fun next(): ClockMode = when (this) {
+        HOUR_12 -> HOUR_24
+        HOUR_24 -> OFF
+        OFF -> HOUR_12
+    }
+}
+
+enum class LateralSteeringMode(val label: String) {
+    ANGLE("ANGLE"),
+    TORQUE("TORQUE"),
 }
 
 enum class NightMode(val displayName: String) {
@@ -101,6 +157,36 @@ data class LeadVehicleData(
     val dRel: Double = 0.0,
     val vRel: Double = 0.0,
     val yRel: Double = 0.0,
+    val radar: Boolean = false,
+)
+
+data class NavLaneData(
+    val active: Boolean = false,
+    val directions: List<String> = emptyList(),
+)
+
+data class LaneGuardData(
+    val seen: Boolean = false,
+    val enabled: Boolean = false,
+    val active: Boolean = false,
+    val pausedReason: String = "none",
+    val curvature: Double = 0.0,
+    val source: String = "none",
+    val leftLineGuarded: Boolean = false,
+    val rightLineGuarded: Boolean = false,
+    val leftEdgeGuarded: Boolean = false,
+    val rightEdgeGuarded: Boolean = false,
+    val leftGap: Double = 0.0,
+    val rightGap: Double = 0.0,
+)
+
+data class HudSectionVisibility(
+    val showRoadName: Boolean = true,
+    val showSpeedLimit: Boolean = true,
+    val showTorqueBar: Boolean = true,
+    val showConfidenceBall: Boolean = true,
+    val showNavGuidance: Boolean = true,
+    val showStatusBar: Boolean = true,
 )
 
 data class OpenpilotUiSnapshot(
@@ -191,6 +277,88 @@ data class OpenpilotUiSnapshot(
     val thermalStatus: String = "",
     val networkType: String = "",
     val memoryUsagePercent: Int = 0,
+    // Watchdog & session status
+    val telemetryStale: Boolean = false,
+    val isRecording: Boolean = false,
+    val recordingDurationSec: Int = 0,
+    val browserViewUrl: String? = null,
+    // New HUD preferences
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN,
+    val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
+    val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
+    val clockMode: ClockMode = ClockMode.HOUR_12,
+    val hudSections: HudSectionVisibility = HudSectionVisibility(),
+    // Speed limit & road name (sunnypilot / EVPilot)
+    val speedLimitMs: Double = 0.0,
+    val speedLimitLastMs: Double = 0.0,
+    val speedLimitOffsetMs: Double = 0.0,
+    val speedLimitValid: Boolean = false,
+    val speedLimitLastValid: Boolean = false,
+    val speedLimitFinalLastMs: Double = 0.0,
+    val speedLimitSource: String = "none",
+    val speedLimitAssistState: String = "disabled",
+    val speedLimitMode: Int = OpenpilotUiState.SPEED_LIMIT_MODE_OFF,
+    val speedLimitAheadValid: Boolean = false,
+    val speedLimitAheadMs: Double = 0.0,
+    val speedLimitAheadDistanceM: Double = 0.0,
+    val roadName: String = "",
+    val trueVEgoUi: Boolean = false,
+    val liveSpeedCorrection: Boolean = false,
+    val cruiseSpeedOffsetKph: Int = 0,
+    // Steering, torque, lateral mode & lane guard
+    val targetSteeringAngleDeg: Double = 0.0,
+    val steeringRateDeg: Double = 0.0,
+    val steeringTorque: Double = 0.0,
+    val gearShifter: String = "",
+    val cruiseEnabled: Boolean = false,
+    val overrideLongitudinal: Boolean = false,
+    val curvature: Double = 0.0,
+    val desiredCurvature: Double = 0.0,
+    val lateralControlKind: String = "",
+    val lateralSaturated: Boolean = false,
+    val torqueOutput: Double = 0.0,
+    val maxLateralAccel: Double = 2.5,
+    val roadRollRad: Double = 0.0,
+    val carBrand: String = "",
+    val carFlags: Int = 0,
+    val lateralMode: LateralSteeringMode? = null,
+    val laneGuard: LaneGuardData = LaneGuardData(),
+    // Driver monitoring pose & model confidence
+    val dmRotationDeg: Double = 90.0,
+    val dmPolicy: String = "",
+    val confidenceSeen: Boolean = false,
+    val brakeDisengageProb: Double = 0.0,
+    val steerOverrideProb: Double = 0.0,
+    val modelConfidence: Double = 1.0,
+    // Device health
+    val deviceSeen: Boolean = false,
+    val cpuTempC: Double = 0.0,
+    val freeSpacePercent: Double = 100.0,
+    val networkStrength: String = "unknown",
+    val powerDrawW: Double = 0.0,
+    // GPS & navigation telemetry
+    val gpsSeen: Boolean = false,
+    val gpsFix: Boolean = false,
+    val gpsLat: Double = 0.0,
+    val gpsLon: Double = 0.0,
+    val gpsBearingDeg: Double = 0.0,
+    val gpsSpeedMs: Double = 0.0,
+    val navValid: Boolean = false,
+    val navPrimary: String = "",
+    val navSecondary: String = "",
+    val navManeuverType: String = "",
+    val navManeuverModifier: String = "",
+    val navManeuverDistanceM: Double = 0.0,
+    val navDistanceRemainingM: Double = 0.0,
+    val navTimeRemainingS: Double = 0.0,
+    val navLanes: List<NavLaneData> = emptyList(),
+    val navRouteCount: Int = 0,
+    val navDestinationError: String = "",
+    // 10s trace history buffers (up to 200 samples @ 20 Hz)
+    val latAccelWantHistory: FloatArray = FloatArray(0),
+    val latAccelGotHistory: FloatArray = FloatArray(0),
+    val accelCmdHistory: FloatArray = FloatArray(0),
+    val accelActualHistory: FloatArray = FloatArray(0),
 ) {
     val friendlyDeviceName: String
         get() = when (deviceType.lowercase()) {
@@ -206,6 +374,9 @@ data class OpenpilotUiSnapshot(
 
     val isStockAccLong: Boolean
         get() = enabled && carControlSeen && latActive && !longActive
+
+    val isLongOnly: Boolean
+        get() = status == EngagementStatus.LONG_ONLY
 
     val hasOpenpilotLong: Boolean
         get() = !isStockAccLong &&
@@ -231,11 +402,81 @@ data class OpenpilotUiSnapshot(
     val isStopped: Boolean
         get() = isEngaged && standstill
 
+    val speedConv: Double
+        get() = if (isMetric) MS_TO_KPH else MS_TO_MPH
+
     val effectiveAccelMs2: Double
         get() = when {
             abs(aEgo) > 0.01 -> aEgo
             abs(actuatorsAccel) > 0.01 -> actuatorsAccel
             else -> aTarget
+        }
+
+    val activeSpeedLimitMs: Double?
+        get() = when {
+            speedLimitValid && speedLimitMs > 0.0 -> speedLimitMs
+            speedLimitLastValid && speedLimitLastMs > 0.0 -> speedLimitLastMs
+            else -> null
+        }
+
+    val isOverspeed: Boolean
+        get() {
+            val limit = activeSpeedLimitMs ?: return false
+            val finalMs = if (speedLimitFinalLastMs > 0.0) speedLimitFinalLastMs else limit
+            return (finalMs * speedConv).roundToInt() < displaySpeed.roundToInt()
+        }
+
+    val effectiveSteeringMode: LateralSteeringMode?
+        get() {
+            if (!latActive) return null
+            lateralMode?.let { return it }
+            return when (lateralControlKind) {
+                "angleState" -> LateralSteeringMode.ANGLE
+                "torqueState" -> LateralSteeringMode.TORQUE
+                else -> null
+            }
+        }
+
+    val latAccelWant: Double
+        get() = desiredCurvature * vEgo * vEgo
+
+    val latAccelGot: Double
+        get() = curvature * vEgo * vEgo
+
+    /**
+     * Normalized curved torque bar value in [-1.0, 1.0], matching openpilot's mici/onroad/torque_bar.py.
+     * Angle/curvature controllers estimate lateral demand with road-roll compensation.
+     */
+    val torqueBarValue: Double
+        get() = if (lateralControlKind == "angleState" || lateralControlKind == "curvatureState") {
+            if (!latActive) {
+                0.0
+            } else {
+                val v2 = vEgo * vEgo
+                val actual = curvature * v2
+                val desired = desiredCurvature * v2
+                val rollFade = ((vEgo - 5.0) / 10.0).coerceIn(0.0, 1.0)
+                val rollCompensation = roadRollRad * GRAVITY_MS2 * rollFade
+                val maxLat = maxLateralAccel.coerceAtLeast(0.5)
+                ((actual - rollCompensation + (desired - actual)) / maxLat).coerceIn(-1.0, 1.0)
+            }
+        } else {
+            (-torqueOutput).coerceIn(-1.0, 1.0)
+        }
+
+    val showsLaneGuard: Boolean
+        get() = laneGuard.seen && laneGuard.enabled && latActive
+
+    val laneGuardPush: Double
+        get() = (laneGuard.curvature * vEgo * vEgo / LANE_GUARD_FULL_SCALE).coerceIn(-1.0, 1.0)
+
+    val networkStrengthBars: Int
+        get() = when (networkStrength.lowercase()) {
+            "great" -> 4
+            "good" -> 3
+            "moderate" -> 2
+            "poor" -> 1
+            else -> 0
         }
 
     val autospeedTargetDisplay: Int?
@@ -298,7 +539,11 @@ data class OpenpilotUiSnapshot(
 
     val displaySpeed: Double
         get() {
-            val rawMs = if (vEgoClusterSeen) vEgoCluster else vEgo
+            val rawMs = when {
+                vEgoClusterSeen && !trueVEgoUi -> vEgoCluster
+                liveSpeedCorrection -> vEgo - cruiseSpeedOffsetKph / MS_TO_KPH
+                else -> vEgo
+            }
             val factor = if (isMetric) MS_TO_KPH else MS_TO_MPH
             return max(0.0, rawMs * factor)
         }
@@ -343,6 +588,10 @@ data class OpenpilotUiSnapshot(
             return minOf(cruise, target)
         }
         return cruise
+    }
+
+    companion object {
+        private const val LANE_GUARD_FULL_SCALE = 0.4
     }
 }
 
@@ -450,6 +699,98 @@ class OpenpilotUiState {
     private var thermalStatus: String = ""
     private var networkType: String = ""
     private var memoryUsagePercent: Int = 0
+
+    // Watchdog & session status
+    private var telemetryStale: Boolean = false
+    private var isRecording: Boolean = false
+    private var recordingDurationSec: Int = 0
+    private var browserViewUrl: String? = null
+
+    // Preferences
+    private var videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN
+    private var speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO
+    private var leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON
+    private var clockMode: ClockMode = ClockMode.HOUR_12
+    private var hudSections: HudSectionVisibility = HudSectionVisibility()
+
+    // Speed limit & road name
+    private var speedLimitMs: Double = 0.0
+    private var speedLimitLastMs: Double = 0.0
+    private var speedLimitOffsetMs: Double = 0.0
+    private var speedLimitValid: Boolean = false
+    private var speedLimitLastValid: Boolean = false
+    private var speedLimitFinalLastMs: Double = 0.0
+    private var speedLimitSource: String = "none"
+    private var speedLimitAssistState: String = "disabled"
+    private var speedLimitMode: Int = SPEED_LIMIT_MODE_OFF
+    private var speedLimitAheadValid: Boolean = false
+    private var speedLimitAheadMs: Double = 0.0
+    private var speedLimitAheadDistanceM: Double = 0.0
+    private var roadName: String = ""
+    private var trueVEgoUi: Boolean = false
+    private var liveSpeedCorrection: Boolean = false
+    private var cruiseSpeedOffsetKph: Int = 0
+
+    // Steering / torque / lateral mode / lane guard
+    private var targetSteeringAngleDeg: Double = 0.0
+    private var steeringRateDeg: Double = 0.0
+    private var steeringTorque: Double = 0.0
+    private var gearShifter: String = ""
+    private var cruiseEnabled: Boolean = false
+    private var overrideLongitudinal: Boolean = false
+    private var curvature: Double = 0.0
+    private var desiredCurvature: Double = 0.0
+    private var lateralControlKind: String = ""
+    private var lateralSaturated: Boolean = false
+    private var torqueOutput: Double = 0.0
+    private var maxLateralAccel: Double = 2.5
+    private var roadRollRad: Double = 0.0
+    private var carBrand: String = ""
+    private var carFlags: Int = 0
+    private var forceTorqueSteer: Boolean = false
+    private var zeroTorqueCanCount: Int = ZERO_TORQUE_HOLD
+    private var lateralMode: LateralSteeringMode? = null
+    private var laneGuard: LaneGuardData = LaneGuardData()
+
+    // DM head pose & model confidence
+    private var dmRotationDeg: Double = 90.0
+    private var dmPolicy: String = ""
+    private var confidenceSeen: Boolean = false
+    private var brakeDisengageProb: Double = 0.0
+    private var steerOverrideProb: Double = 0.0
+    private var modelConfidence: Double = 1.0
+
+    // Device health
+    private var deviceSeen: Boolean = false
+    private var cpuTempC: Double = 0.0
+    private var freeSpacePercent: Double = 100.0
+    private var networkStrength: String = "unknown"
+    private var powerDrawW: Double = 0.0
+
+    // GPS & navigation
+    private var gpsSeen: Boolean = false
+    private var gpsFix: Boolean = false
+    private var gpsLat: Double = 0.0
+    private var gpsLon: Double = 0.0
+    private var gpsBearingDeg: Double = 0.0
+    private var gpsSpeedMs: Double = 0.0
+    private var navValid: Boolean = false
+    private var navPrimary: String = ""
+    private var navSecondary: String = ""
+    private var navManeuverType: String = ""
+    private var navManeuverModifier: String = ""
+    private var navManeuverDistanceM: Double = 0.0
+    private var navDistanceRemainingM: Double = 0.0
+    private var navTimeRemainingS: Double = 0.0
+    private var navLanes: List<NavLaneData> = emptyList()
+    private var navRouteCount: Int = 0
+    private var navDestinationError: String = ""
+
+    // 10-second trace ring buffers
+    private val latAccelWantHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
+    private val latAccelGotHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
+    private val accelCmdHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
+    private val accelActualHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
 
     fun addListener(listener: () -> Unit) {
         synchronized(lock) {
@@ -567,6 +908,80 @@ class OpenpilotUiState {
             thermalStatus = thermalStatus,
             networkType = networkType,
             memoryUsagePercent = memoryUsagePercent,
+            telemetryStale = telemetryStale,
+            isRecording = isRecording,
+            recordingDurationSec = recordingDurationSec,
+            browserViewUrl = browserViewUrl,
+            videoScaleMode = videoScaleMode,
+            speedLimitStyle = speedLimitStyle,
+            leadIndicatorStyle = leadIndicatorStyle,
+            clockMode = clockMode,
+            hudSections = hudSections,
+            speedLimitMs = speedLimitMs,
+            speedLimitLastMs = speedLimitLastMs,
+            speedLimitOffsetMs = speedLimitOffsetMs,
+            speedLimitValid = speedLimitValid,
+            speedLimitLastValid = speedLimitLastValid,
+            speedLimitFinalLastMs = speedLimitFinalLastMs,
+            speedLimitSource = speedLimitSource,
+            speedLimitAssistState = speedLimitAssistState,
+            speedLimitMode = speedLimitMode,
+            speedLimitAheadValid = speedLimitAheadValid,
+            speedLimitAheadMs = speedLimitAheadMs,
+            speedLimitAheadDistanceM = speedLimitAheadDistanceM,
+            roadName = roadName,
+            trueVEgoUi = trueVEgoUi,
+            liveSpeedCorrection = liveSpeedCorrection,
+            cruiseSpeedOffsetKph = cruiseSpeedOffsetKph,
+            targetSteeringAngleDeg = targetSteeringAngleDeg,
+            steeringRateDeg = steeringRateDeg,
+            steeringTorque = steeringTorque,
+            gearShifter = gearShifter,
+            cruiseEnabled = cruiseEnabled,
+            overrideLongitudinal = overrideLongitudinal,
+            curvature = curvature,
+            desiredCurvature = desiredCurvature,
+            lateralControlKind = lateralControlKind,
+            lateralSaturated = lateralSaturated,
+            torqueOutput = torqueOutput,
+            maxLateralAccel = maxLateralAccel,
+            roadRollRad = roadRollRad,
+            carBrand = carBrand,
+            carFlags = carFlags,
+            lateralMode = lateralMode,
+            laneGuard = laneGuard,
+            dmRotationDeg = dmRotationDeg,
+            dmPolicy = dmPolicy,
+            confidenceSeen = confidenceSeen,
+            brakeDisengageProb = brakeDisengageProb,
+            steerOverrideProb = steerOverrideProb,
+            modelConfidence = modelConfidence,
+            deviceSeen = deviceSeen,
+            cpuTempC = cpuTempC,
+            freeSpacePercent = freeSpacePercent,
+            networkStrength = networkStrength,
+            powerDrawW = powerDrawW,
+            gpsSeen = gpsSeen,
+            gpsFix = gpsFix,
+            gpsLat = gpsLat,
+            gpsLon = gpsLon,
+            gpsBearingDeg = gpsBearingDeg,
+            gpsSpeedMs = gpsSpeedMs,
+            navValid = navValid,
+            navPrimary = navPrimary,
+            navSecondary = navSecondary,
+            navManeuverType = navManeuverType,
+            navManeuverModifier = navManeuverModifier,
+            navManeuverDistanceM = navManeuverDistanceM,
+            navDistanceRemainingM = navDistanceRemainingM,
+            navTimeRemainingS = navTimeRemainingS,
+            navLanes = navLanes.toList(),
+            navRouteCount = navRouteCount,
+            navDestinationError = navDestinationError,
+            latAccelWantHistory = latAccelWantHistory.toFloatArray(),
+            latAccelGotHistory = latAccelGotHistory.toFloatArray(),
+            accelCmdHistory = accelCmdHistory.toFloatArray(),
+            accelActualHistory = accelActualHistory.toFloatArray(),
         )
     }
 
@@ -591,10 +1006,38 @@ class OpenpilotUiState {
             this.isConnected = connected
             if (host != null) this.activeHost = host
             this.activePort = port
+            if (!connected) {
+                this.telemetryStale = false
+            }
             if (!connected && phase == ConnectionPhase.DISCONNECTED) {
                 this.telemetryFps = 0
                 this.videoFps = 0
             }
+        }
+        dispatchListeners()
+    }
+
+    fun setTelemetryStale(stale: Boolean) {
+        synchronized(lock) {
+            if (this.telemetryStale == stale) return
+            this.telemetryStale = stale
+        }
+        dispatchListeners()
+    }
+
+    fun setRecordingState(recording: Boolean, durationSec: Int = 0) {
+        synchronized(lock) {
+            if (this.isRecording == recording && this.recordingDurationSec == durationSec) return
+            this.isRecording = recording
+            this.recordingDurationSec = durationSec
+        }
+        dispatchListeners()
+    }
+
+    fun setBrowserViewUrl(url: String?) {
+        synchronized(lock) {
+            if (this.browserViewUrl == url) return
+            this.browserViewUrl = url
         }
         dispatchListeners()
     }
@@ -606,12 +1049,22 @@ class OpenpilotUiState {
         hudLayout: HudLayout? = null,
         nightMode: NightMode? = null,
         generation: OpenpilotGeneration? = null,
+        videoScaleMode: VideoScaleMode? = null,
+        speedLimitStyle: SpeedLimitStyle? = null,
+        leadIndicatorStyle: LeadIndicatorStyle? = null,
+        clockMode: ClockMode? = null,
+        hudSections: HudSectionVisibility? = null,
     ) {
         synchronized(lock) {
             if (hudLayout != null) this.hudLayout = hudLayout
             if (nightMode != null) this.nightMode = nightMode
             if (generation != null) this.generation = generation
             if (isMetric != null) this.isMetric = isMetric
+            if (videoScaleMode != null) this.videoScaleMode = videoScaleMode
+            if (speedLimitStyle != null) this.speedLimitStyle = speedLimitStyle
+            if (leadIndicatorStyle != null) this.leadIndicatorStyle = leadIndicatorStyle
+            if (clockMode != null) this.clockMode = clockMode
+            if (hudSections != null) this.hudSections = hudSections
             if (cameraMode != null) {
                 this.cameraMode = cameraMode
                 this.streamType = when (cameraMode) {
@@ -714,8 +1167,87 @@ class OpenpilotUiState {
             thermalStatus = ""
             networkType = ""
             memoryUsagePercent = 0
+
+            telemetryStale = false
+            speedLimitMs = 0.0
+            speedLimitLastMs = 0.0
+            speedLimitOffsetMs = 0.0
+            speedLimitValid = false
+            speedLimitLastValid = false
+            speedLimitFinalLastMs = 0.0
+            speedLimitSource = "none"
+            speedLimitAssistState = "disabled"
+            speedLimitMode = SPEED_LIMIT_MODE_OFF
+            speedLimitAheadValid = false
+            speedLimitAheadMs = 0.0
+            speedLimitAheadDistanceM = 0.0
+            roadName = ""
+            trueVEgoUi = false
+            liveSpeedCorrection = false
+            cruiseSpeedOffsetKph = 0
+            targetSteeringAngleDeg = 0.0
+            steeringRateDeg = 0.0
+            steeringTorque = 0.0
+            gearShifter = ""
+            cruiseEnabled = false
+            overrideLongitudinal = false
+            curvature = 0.0
+            desiredCurvature = 0.0
+            lateralControlKind = ""
+            lateralSaturated = false
+            torqueOutput = 0.0
+            maxLateralAccel = 2.5
+            roadRollRad = 0.0
+            carBrand = ""
+            carFlags = 0
+            forceTorqueSteer = false
+            zeroTorqueCanCount = ZERO_TORQUE_HOLD
+            lateralMode = null
+            laneGuard = LaneGuardData()
+            dmRotationDeg = 90.0
+            dmPolicy = ""
+            confidenceSeen = false
+            brakeDisengageProb = 0.0
+            steerOverrideProb = 0.0
+            modelConfidence = 1.0
+            deviceSeen = false
+            cpuTempC = 0.0
+            freeSpacePercent = 100.0
+            networkStrength = "unknown"
+            powerDrawW = 0.0
+            gpsSeen = false
+            gpsFix = false
+            gpsLat = 0.0
+            gpsLon = 0.0
+            gpsBearingDeg = 0.0
+            gpsSpeedMs = 0.0
+            navValid = false
+            navPrimary = ""
+            navSecondary = ""
+            navManeuverType = ""
+            navManeuverModifier = ""
+            navManeuverDistanceM = 0.0
+            navDistanceRemainingM = 0.0
+            navTimeRemainingS = 0.0
+            navLanes = emptyList()
+            navRouteCount = 0
+            navDestinationError = ""
+            latAccelWantHistory.clear()
+            latAccelGotHistory.clear()
+            accelCmdHistory.clear()
+            accelActualHistory.clear()
         }
         dispatchListeners()
+    }
+
+    private fun updateEngagementStatusLocked() {
+        status = when {
+            openpilotState == "preEnabled" || openpilotState == "overriding" || overrideLongitudinal ->
+                EngagementStatus.OVERRIDE
+            enabled -> EngagementStatus.ENGAGED
+            longActive && !latActive && !madsActive -> EngagementStatus.LONG_ONLY
+            else -> EngagementStatus.DISENGAGED
+        }
     }
 
     fun applyCarState(
@@ -731,6 +1263,10 @@ class OpenpilotUiState {
         standstill: Boolean = false,
         gasPressed: Boolean = false,
         brakePressed: Boolean = false,
+        steeringRateDeg: Double = 0.0,
+        steeringTorque: Double = 0.0,
+        gearShifter: String = "",
+        cruiseEnabled: Boolean = false,
     ) {
         synchronized(lock) {
             this.leftBlinker = leftBlinker
@@ -745,6 +1281,10 @@ class OpenpilotUiState {
             this.vEgoCluster = vEgoCluster
             this.vCruiseCluster = vCruiseCluster
             this.steeringAngleDeg = steeringAngleDeg
+            this.steeringRateDeg = steeringRateDeg
+            this.steeringTorque = steeringTorque
+            if (gearShifter.isNotEmpty()) this.gearShifter = gearShifter
+            this.cruiseEnabled = cruiseEnabled
             if (!this.vEgoClusterSeen && vEgoCluster != 0.0) {
                 this.vEgoClusterSeen = true
             }
@@ -771,11 +1311,7 @@ class OpenpilotUiState {
             this.alertStatus = alertStatus
             this.openpilotState = openpilotState
             this.started = true
-            this.status = when {
-                openpilotState == "preEnabled" || openpilotState == "overriding" -> EngagementStatus.OVERRIDE
-                enabled -> EngagementStatus.ENGAGED
-                else -> EngagementStatus.DISENGAGED
-            }
+            updateEngagementStatusLocked()
         }
     }
 
@@ -783,12 +1319,30 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.madsEnabled = madsEnabled
             this.madsActive = madsActive
+            updateEngagementStatusLocked()
         }
     }
 
-    fun applyControlsState(vCruiseDeprecated: Double) {
+    fun applyOnroadEvents(overrideLongitudinal: Boolean) {
+        synchronized(lock) {
+            this.overrideLongitudinal = overrideLongitudinal
+            updateEngagementStatusLocked()
+        }
+    }
+
+    fun applyControlsState(
+        vCruiseDeprecated: Double,
+        curvature: Double = this.curvature,
+        desiredCurvature: Double = this.desiredCurvature,
+        lateralControlKind: String = this.lateralControlKind,
+        lateralSaturated: Boolean = false,
+    ) {
         synchronized(lock) {
             this.vCruiseDeprecated = vCruiseDeprecated
+            this.curvature = curvature
+            this.desiredCurvature = desiredCurvature
+            if (lateralControlKind.isNotEmpty()) this.lateralControlKind = lateralControlKind
+            this.lateralSaturated = lateralSaturated
         }
     }
 
@@ -805,6 +1359,8 @@ class OpenpilotUiState {
         roadEdgeZ: Array<DoubleArray>,
         roadEdgeStds: DoubleArray,
         accelerationX: DoubleArray,
+        brakeDisengageProb: Double? = null,
+        steerOverrideProb: Double? = null,
     ) {
         synchronized(lock) {
             this.pathX = pathX
@@ -820,11 +1376,44 @@ class OpenpilotUiState {
             this.roadEdgeStds = roadEdgeStds
             this.accelerationX = accelerationX
 
+            if (brakeDisengageProb != null || steerOverrideProb != null) {
+                this.confidenceSeen = true
+                if (brakeDisengageProb != null) {
+                    this.brakeDisengageProb = brakeDisengageProb.coerceIn(0.0, 1.0)
+                }
+                if (steerOverrideProb != null) {
+                    this.steerOverrideProb = steerOverrideProb.coerceIn(0.0, 1.0)
+                }
+            }
+            val latOnly = (!enabled && (madsActive || (carControlSeen && latActive && !longActive))) ||
+                (enabled && carControlSeen && latActive && !longActive)
+            val confidenceTarget = when {
+                latOnly -> 1.0 - this.steerOverrideProb
+                status == EngagementStatus.LONG_ONLY -> 1.0 - this.brakeDisengageProb
+                else -> (1.0 - this.brakeDisengageProb) * (1.0 - this.steerOverrideProb)
+            }.coerceIn(0.0, 1.0)
+            this.modelConfidence = (this.modelConfidence + 0.09 * (confidenceTarget - this.modelConfidence))
+                .coerceIn(0.0, 1.0)
+
             val target = if (allowThrottle) 1.0 else 0.0
             val alpha = 0.05 / (0.25 + 0.05) // 20 Hz model rate, tau = 0.25s
             throttleBlend += alpha * (target - throttleBlend)
+
+            val v2 = vEgo * vEgo
+            pushHistory(latAccelWantHistory, if (latActive) (desiredCurvature * v2).toFloat() else 0f)
+            pushHistory(latAccelGotHistory, (curvature * v2).toFloat())
+            pushHistory(accelCmdHistory, if (longActive) actuatorsAccel.toFloat() else 0f)
+            pushHistory(accelActualHistory, aEgo.toFloat())
         }
         dispatchListeners()
+    }
+
+    private fun pushHistory(queue: ArrayDeque<Float>, value: Float) {
+        val safe = if (value.isFinite()) value else 0f
+        if (queue.size >= TRACE_HISTORY_LENGTH) {
+            queue.removeFirst()
+        }
+        queue.addLast(safe)
     }
 
     fun applyLiveCalibration(
@@ -856,6 +1445,10 @@ class OpenpilotUiState {
         awareness: Double,
         isActiveMode: Boolean = false,
         sleepWarning: Boolean = false,
+        isRhd: Boolean = false,
+        headPitchRad: Double = 0.0,
+        headYawRad: Double = 0.0,
+        dmPolicy: String = "",
     ) {
         synchronized(lock) {
             this.dmSeen = true
@@ -864,6 +1457,13 @@ class OpenpilotUiState {
             this.dmAwareness = awareness.coerceIn(0.0, 1.0)
             this.dmIsActiveMode = isActiveMode
             this.dmSleepWarning = sleepWarning
+            if (dmPolicy.isNotEmpty()) this.dmPolicy = dmPolicy
+
+            val pitch = headPitchRad + 6.0 * PI / 180.0
+            val yaw = headYawRad * if (isRhd) 1.0 else -1.0
+            val targetDeg = Math.toDegrees(atan2(pitch * 2.0, yaw))
+            val diff = ((targetDeg - dmRotationDeg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+            this.dmRotationDeg += 0.35 * diff
         }
     }
 
@@ -895,10 +1495,43 @@ class OpenpilotUiState {
         }
     }
 
-    fun applyLongitudinalPlanSP(vTargetKph: Double?, source: String) {
+    fun applyLongitudinalPlanSP(
+        vTargetKph: Double?,
+        source: String,
+        speedLimitMs: Double = this.speedLimitMs,
+        speedLimitLastMs: Double = this.speedLimitLastMs,
+        speedLimitOffsetMs: Double = this.speedLimitOffsetMs,
+        speedLimitValid: Boolean = this.speedLimitValid,
+        speedLimitLastValid: Boolean = this.speedLimitLastValid,
+        speedLimitFinalLastMs: Double = this.speedLimitFinalLastMs,
+        speedLimitSource: String = this.speedLimitSource,
+        speedLimitAssistState: String = this.speedLimitAssistState,
+    ) {
         synchronized(lock) {
             this.vTargetKph = vTargetKph
             this.longitudinalPlanSource = source
+            this.speedLimitMs = speedLimitMs
+            this.speedLimitLastMs = speedLimitLastMs
+            this.speedLimitOffsetMs = speedLimitOffsetMs
+            this.speedLimitValid = speedLimitValid
+            this.speedLimitLastValid = speedLimitLastValid
+            this.speedLimitFinalLastMs = speedLimitFinalLastMs
+            this.speedLimitSource = speedLimitSource
+            this.speedLimitAssistState = speedLimitAssistState
+        }
+    }
+
+    fun applyLiveMapDataSP(
+        speedLimitAheadValid: Boolean,
+        speedLimitAheadMs: Double,
+        speedLimitAheadDistanceM: Double,
+        roadName: String,
+    ) {
+        synchronized(lock) {
+            this.speedLimitAheadValid = speedLimitAheadValid
+            this.speedLimitAheadMs = speedLimitAheadMs
+            this.speedLimitAheadDistanceM = speedLimitAheadDistanceM
+            this.roadName = roadName
         }
     }
 
@@ -906,19 +1539,90 @@ class OpenpilotUiState {
         longActive: Boolean,
         latActive: Boolean = false,
         actuatorsAccel: Double = 0.0,
+        targetSteeringAngleDeg: Double = 0.0,
     ) {
         synchronized(lock) {
             this.carControlSeen = true
             this.longActive = longActive
             this.latActive = latActive
             this.actuatorsAccel = actuatorsAccel
+            this.targetSteeringAngleDeg = targetSteeringAngleDeg
+            updateEngagementStatusLocked()
         }
     }
 
-    fun applyOpviewParams(isMetric: Boolean?) {
-        if (isMetric == null) return
+    fun applyCarControlSP(laneGuard: LaneGuardData) {
         synchronized(lock) {
-            this.isMetric = isMetric
+            this.laneGuard = laneGuard
+        }
+    }
+
+    fun applyCarOutput(torque: Double, torqueOutputCan: Double) {
+        synchronized(lock) {
+            this.torqueOutput = torque
+            val angleCapable = carBrand.equals("rivian", ignoreCase = true) &&
+                (carFlags and RIVIAN_ANGLE_HARNESS_FLAG) != 0
+            if (!angleCapable || !latActive) {
+                this.lateralMode = null
+                return
+            }
+            if (forceTorqueSteer) {
+                this.zeroTorqueCanCount = 0
+                this.lateralMode = LateralSteeringMode.TORQUE
+                return
+            }
+            if (torqueOutputCan == 0.0) {
+                this.zeroTorqueCanCount = minOf(ZERO_TORQUE_HOLD, this.zeroTorqueCanCount + 1)
+            } else {
+                this.zeroTorqueCanCount = 0
+            }
+            this.lateralMode = if (this.zeroTorqueCanCount >= ZERO_TORQUE_HOLD) {
+                LateralSteeringMode.ANGLE
+            } else {
+                LateralSteeringMode.TORQUE
+            }
+        }
+    }
+
+    fun applyCarParams(brand: String, flags: Int, maxLateralAccel: Double?) {
+        synchronized(lock) {
+            if (brand.isNotEmpty()) this.carBrand = brand
+            this.carFlags = flags
+            if (maxLateralAccel != null && maxLateralAccel.isFinite() && maxLateralAccel > 0.1) {
+                this.maxLateralAccel = maxLateralAccel
+            }
+        }
+    }
+
+    fun applyVehicleParameters(rollRad: Double) {
+        synchronized(lock) {
+            if (rollRad.isFinite()) this.roadRollRad = rollRad
+        }
+    }
+
+    fun applyOpviewParams(
+        isMetric: Boolean?,
+        speedLimitMode: Int? = null,
+        forceTorqueSteer: Boolean? = null,
+        trueVEgoUi: Boolean? = null,
+        liveSpeedCorrection: Boolean? = null,
+        cruiseSpeedOffsetKph: Int? = null,
+        carBrand: String? = null,
+        carFlags: Int? = null,
+        carMaxLateralAccel: Double? = null,
+    ) {
+        synchronized(lock) {
+            if (isMetric != null) this.isMetric = isMetric
+            if (speedLimitMode != null) this.speedLimitMode = speedLimitMode
+            if (forceTorqueSteer != null) this.forceTorqueSteer = forceTorqueSteer
+            if (trueVEgoUi != null) this.trueVEgoUi = trueVEgoUi
+            if (liveSpeedCorrection != null) this.liveSpeedCorrection = liveSpeedCorrection
+            if (cruiseSpeedOffsetKph != null) this.cruiseSpeedOffsetKph = cruiseSpeedOffsetKph
+            if (!carBrand.isNullOrEmpty()) this.carBrand = carBrand
+            if (carFlags != null) this.carFlags = carFlags
+            if (carMaxLateralAccel != null && carMaxLateralAccel.isFinite() && carMaxLateralAccel > 0.1) {
+                this.maxLateralAccel = carMaxLateralAccel
+            }
         }
     }
 
@@ -928,13 +1632,26 @@ class OpenpilotUiState {
         thermalStatus: String = "",
         networkType: String = "",
         memoryUsagePercent: Int = 0,
+        cpuTempC: Double = 0.0,
+        freeSpacePercent: Double = -1.0,
+        networkStrength: String = "",
+        powerDrawW: Double = -1.0,
+        started: Boolean? = null,
     ) {
         synchronized(lock) {
+            this.deviceSeen = true
             if (deviceType.isNotEmpty()) this.deviceType = deviceType
-            if (maxTempC > 0.0) this.maxTempC = maxTempC
+            val effectiveCpu = if (cpuTempC > 0.0) cpuTempC else maxTempC
+            val effectiveMax = if (maxTempC > 0.0) maxTempC else effectiveCpu
+            if (effectiveMax > 0.0) this.maxTempC = effectiveMax
+            if (effectiveCpu > 0.0) this.cpuTempC = effectiveCpu
             if (thermalStatus.isNotEmpty()) this.thermalStatus = thermalStatus
             if (networkType.isNotEmpty()) this.networkType = networkType
             if (memoryUsagePercent > 0) this.memoryUsagePercent = memoryUsagePercent
+            if (freeSpacePercent >= 0.0) this.freeSpacePercent = freeSpacePercent.coerceIn(0.0, 100.0)
+            if (networkStrength.isNotEmpty()) this.networkStrength = networkStrength
+            if (powerDrawW >= 0.0) this.powerDrawW = powerDrawW
+            if (started != null) this.started = started
         }
     }
 
@@ -945,8 +1662,79 @@ class OpenpilotUiState {
         }
     }
 
+    fun applyGps(
+        hasFix: Boolean,
+        latitude: Double,
+        longitude: Double,
+        speedMs: Double,
+        bearingDeg: Double?,
+    ) {
+        synchronized(lock) {
+            this.gpsSeen = true
+            this.gpsFix = hasFix
+            if (!hasFix) return
+            this.gpsLat = latitude
+            this.gpsLon = longitude
+            this.gpsSpeedMs = speedMs
+            if (bearingDeg != null && bearingDeg.isFinite() && speedMs > 1.5) {
+                this.gpsBearingDeg = bearingDeg
+            }
+        }
+    }
+
+    fun applyNavInstruction(
+        valid: Boolean,
+        primary: String = "",
+        secondary: String = "",
+        maneuverType: String = "",
+        maneuverModifier: String = "",
+        maneuverDistanceM: Double = 0.0,
+        distanceRemainingM: Double = 0.0,
+        timeRemainingS: Double = 0.0,
+        lanes: List<NavLaneData> = emptyList(),
+    ) {
+        synchronized(lock) {
+            this.navValid = valid
+            if (!valid) {
+                this.navLanes = emptyList()
+                this.navPrimary = ""
+                this.navSecondary = ""
+                this.navManeuverType = ""
+                this.navManeuverModifier = ""
+                this.navManeuverDistanceM = 0.0
+                return
+            }
+            this.navPrimary = primary
+            this.navSecondary = secondary
+            this.navManeuverType = maneuverType
+            this.navManeuverModifier = maneuverModifier
+            this.navManeuverDistanceM = maneuverDistanceM
+            this.navDistanceRemainingM = distanceRemainingM
+            this.navTimeRemainingS = timeRemainingS
+            this.navLanes = lanes
+        }
+    }
+
+    fun applyNavRoute(coordinateCount: Int) {
+        synchronized(lock) {
+            this.navRouteCount = coordinateCount.coerceAtLeast(0)
+        }
+    }
+
+    fun applyNavDestinationResult(ok: Boolean, error: String) {
+        synchronized(lock) {
+            this.navDestinationError = if (ok) "" else error.ifEmpty { "Destination rejected by comma" }
+        }
+    }
+
     companion object {
         const val MAX_LOG_LINES = 8
+        const val TRACE_HISTORY_LENGTH = 200
+        const val SPEED_LIMIT_MODE_OFF = 0
+        const val SPEED_LIMIT_MODE_INFO = 1
+        const val SPEED_LIMIT_MODE_WARNING = 2
+        const val RIVIAN_ANGLE_HARNESS_FLAG = 2
+        const val ZERO_TORQUE_HOLD = 5
 
         const val ALERT_SIZE_NONE = 0
         const val ALERT_SIZE_SMALL = 1

@@ -1,6 +1,6 @@
 # Setup Guide: CommaAuto on Android Auto Head Units
 
-This guide covers building the APK, configuring `webrtcd` on your comma device, enabling Android Auto sideloading on your phone, testing with Google's Desktop Head Unit (DHU), and connecting in your vehicle.
+This guide covers building the APK, configuring `webrtcd` on your comma device, enabling Android Auto sideloading on your phone, testing with Google's Desktop Head Unit (DHU), understanding **Wired vs. Wireless Android Auto** networking, and using **CommaAuto alongside Google Maps / Waze and Spotify**.
 
 ---
 
@@ -46,7 +46,7 @@ except OSError:
     pass
 ```
 
-CommaAuto only requests a `recvonly` video transceiver + data channel, so skipping failed audio capture avoids crashing signaling.
+CommaAuto requests a `recvonly` video transceiver + data channel, so skipping failed audio capture avoids crashing signaling.
 
 Reboot or restart openpilot manager after making these edits. You can confirm `webrtcd` is listening with:
 
@@ -97,38 +97,65 @@ You can verify the exact Android Auto head unit UI before plugging into your car
 
 ---
 
-## 5. Connect in Your Vehicle
+## 5. Wired vs. Wireless Android Auto Networking
 
-### 5.1 Recommended Network Topology: Phone Hotspot
+CommaAuto streams H.264 video and cereal telemetry over **local IP** (`webrtcd` on port `5001`), while Android Auto carries screen frames over either USB or a dedicated Wi-Fi Direct link (`p2p0`). Choosing the right Wi-Fi setup avoids wireless conflicts:
 
-1. Turn on your Android phone's **Mobile Hotspot** (5 GHz or 2.4 GHz; 5 GHz recommended for lowest video latency).
-2. On your comma device (**Settings -> Network -> Wi-Fi**), connect once to your phone's hotspot so it auto-joins whenever you start the car.
-3. Plug your phone into the vehicle's **USB Android Auto port** (or connect via Wireless Android Auto if your vehicle supports it).
-4. Start the vehicle (or enter Accessory/ON mode). Wait ~15–20 seconds for the comma to join your phone's hotspot.
-5. Launch **CommaAuto** on the car's Android Auto screen.
+| Mode | Recommended Setup | Why It Works | Notes / Tradeoffs |
+|---|---|---|---|
+| **Wired USB AA + Phone Hotspot** | Enable **Phone Mobile Hotspot** (5 GHz recommended); comma joins phone's hotspot; plug phone into USB AA port | Phone's Wi-Fi AP stays completely dedicated to comma; USB carries Android Auto display | Lowest latency, charges phone, works reliably on every Android phone |
+| **Wired USB AA + Comma Hotspot** | Enable hotspot on comma; phone joins comma's Wi-Fi (`192.168.43.1`); plug phone into USB AA port | Direct point-to-point Wi-Fi link with zero AP sharing | Phone uses cellular data or offline cached maps if comma lacks internet |
+| **Wireless AA + Phone Hotspot (STA+AP)** | Enable **Phone Mobile Hotspot** while connected to **Wireless Android Auto** | Modern phones (Pixel, Samsung S21+, etc.) run SoftAP (`swlan*`/`ap*`) and Wi-Fi Direct P2P (`p2p0`) concurrently via dual-band/STA+AP | Do **not** try to make the phone join the *comma's* Wi-Fi hotspot while Wireless AA is active — Wireless AA needs `wlan0` P2P and will drop either AA or comma |
+| **Wireless AA + In-Car Wi-Fi / Tailscale VPN** | Both phone and comma join an in-car LTE hotspot/router or Tailscale mesh (`100.x.y.z`) | Keeps `webrtcd` reachable over an independent LAN or encrypted WireGuard tunnel | Save Tailscale/fixed host in **Saved Hosts** in CommaAuto's companion UI |
 
-### 5.2 Alternative Network Topology: Comma Wi-Fi Hotspot
+### How CommaAuto Handles Wireless AA Under the Hood
+- **Smart Interface Prioritization**: `CommaDiscoveryManager` checks SoftAP/Hotspot and tether interfaces (`swlan*`, `ap*`, `wlan1`, `rndis*`) before `wlan0` and automatically excludes Wireless AA Wi-Fi Direct (`p2p*`), cellular (`rmnet*`), and tunnel interfaces from `/24` subnet sweeps so scans never probe the head unit link.
+- **Stable Reconnect Monitoring**: Because Android may bring secondary interfaces up/down when Wireless AA starts, `CommaConnectionOrchestrator` registers a `NetworkCallback` without `NET_CAPABILITY_INTERNET`/`NET_CAPABILITY_NOT_VPN` and ignores secondary `onLost()` events as long as the WebRTC DataChannel stays healthy (`DataWatchdog` handles true stalls at `1500ms` / restarts at `4000ms`).
+- **Live Diagnostic Readout**: Check **AA Topology** inside the companion app's Connection Card (for example, `Wireless AA + Phone Hotspot (STA+AP on swlan0)` or a warning when `p2p*` is active without a hotspot).
 
-1. Enable the Wi-Fi hotspot on your comma device.
-2. Join the comma hotspot on your Android phone (`192.168.43.1` or `192.168.5.1` gateway).
-3. Connect your phone to Android Auto. CommaAuto probes the active Wi-Fi gateway and ARP table first, so it typically resolves `webrtcd` on port `5001` in under 1 second.
+---
 
-### 5.3 Head Unit & Companion Controls
+## 6. Using CommaAuto Alongside Google Maps / Waze & Spotify (Coolwalk)
 
-On the **Android Auto Head Unit** screen (adapts to `800x480`, `1280x720`, and widescreen displays, respecting both `visibleArea` and `stableArea`):
-- **Top `ActionStrip`**:
-  - `Cam: Auto / Road / Wide / Driver` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s). Selecting `Road`, `Wide`, or `Driver` explicitly streams that camera from `webrtcd`.
-  - `Demo / Live` — Switch between Demo Simulation Mode and live comma streaming.
-  - `Setup` — Opens the 2-level driving-safe setup flow (`CommaCarSettingsScreen` 6 rows -> `CommaCarDisplaySettingsScreen` 5 rows), staying strictly within Android Auto's 6-row per-screen limit:
-    - Primary Setup: Connection status, Reconnect/Scan, Demo toggle, Camera mode, Display & HUD submenu, and Metric/Imperial units.
-    - Display & HUD: Path theme, HUD layout (`Full` / `Minimal`), Night dimming (`Off` / `Auto` / `Always`), openpilot generation (`1.0+ Autospeed` / `Legacy 0.9–0.11`), and telemetry badge visibility.
-- **Side `MapActionStrip`** (bottom-right floating icons):
-  - **Palette icon**: Cycles driving path theme (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
-  - **Layout icon**: Toggles HUD density between `Full` (all overlays + status badges + DM/accel telemetry) and `Minimal` (clean road view + core path/lead/speed).
-  - **Refresh icon**: Immediately re-scans Wi-Fi and reconnects to `webrtcd`.
-- **Tap anywhere on the video surface**: Toggles the top-right telemetry pills (`AUTO 1.0` / `MADS` / `STEER` / `ENGAGED`, `FPS`, device name such as `comma 4`, temperature `°C`), or triggers reconnect when disconnected.
+Android Auto **Coolwalk** divides the screen into modular tiles by category (`Navigation`, `Media`, `Communication`). CommaAuto declares `androidx.car.app.category.NAVIGATION` in `AndroidManifest.xml`, which shapes how it coexists with Spotify, Google Maps, and Waze:
 
-On the **Phone Companion App**:
-- Enter a fixed comma IP (e.g., `192.168.43.1`) or leave blank for automatic discovery (cached subnet IP -> gateway/ARP/hotspot probes -> mDNS `_ssh._tcp` -> UDP `5004` -> `/24` subnet scan).
-- Configure **Camera**, **Path Theme**, **HUD Layout (`Full` / `Minimal`)**, **Night Dimming (`Off` / `Auto` / `Always`)**, **openpilot Generation (`1.0+ Autospeed` / `Legacy 0.9–0.11`)**, and **Metric units**.
-- Switch preview display profile between **800x480 Standard** and **1280x720 Widescreen** and inspect live FPS, telemetry rate (Hz), openpilot mode/generation, DM/thermal/network diagnostics, and the rolling connection log.
+### 6.1 Running With Spotify (Split-Screen Tile)
+- Because **Spotify** is a media app (`MediaBrowserService`) and **CommaAuto** is a navigation-category surface app, **both run side-by-side simultaneously on Coolwalk**.
+- Android Auto automatically shrinks CommaAuto's `SurfaceContainer` `visibleArea` when Spotify opens beside it.
+- `OpenpilotCanvasRenderer` computes a width-aware `hudScale` and `isCompactTile` mode:
+  - Stacks the **Speed Limit sign** cleanly beneath the `MAX` cruise pill when horizontal width is tight.
+  - Compacts the top-right telemetry pills, `Detailed` bottom Steering/Lead cards, bottom status bar cells, and torque arc chord width so calibrated 3D path/lane lines and speed never overlap.
+
+### 6.2 Running With Google Maps or Waze
+- Android Auto only shows **one `CATEGORY_NAVIGATION` app** in the main map/HUD canvas at a time — two navigation apps cannot render side-by-side in the Coolwalk grid.
+- However, you can **keep Google Maps or Waze actively navigating in the background while CommaAuto displays the live openpilot HUD on screen**:
+  1. Start your destination route in **Google Maps** or **Waze** on Android Auto (or on your phone).
+  2. Switch to **CommaAuto** from the Android Auto launcher dock.
+  3. **No Navigation Hijack**: CommaAuto intentionally does **not** call `NavigationManager.navigationStarted()`, so Maps or Waze keeps active turn-by-turn routing focus, continues speaking voice turns through car speakers, and displays Android Auto **Heads-Up Turn Notifications (HUN)** at the top of the screen over CommaAuto!
+  4. **Instant App Switching**: `CommaCarSession` keeps your WebRTC stream running in the background (`onCreate`/`onDestroy`, not tore down on `onStop` tab switches), so flipping back and forth between Google Maps / Waze and CommaAuto is instantaneous.
+- **Alternative 1 (comma `navd` on HUD)**: Share any pin from **Google Maps -> Share -> CommaAuto** (supports `maps.app.goo.gl` short links and `geo:` URIs) or tap **Navigate** in the companion app to push destinations directly to comma `navd` — CommaAuto renders 3D AR turn chevrons, next-turn banners, lane guidance, and optional spoken phone TTS prompts directly on the HUD.
+- **Alternative 2 (Phone/Tablet Dual Screen)**: Leave Google Maps or Waze fullscreen on the car's Android Auto head unit and run CommaAuto on your mounted phone in **Live View** (`Details` 4-card dashboard or floating **Picture-in-Picture** over Maps on the phone).
+
+---
+
+## 7. Head Unit & Companion Controls
+
+### On the Android Auto Head Unit
+Adapts to `800x480`, `1280x720`, widescreen head units, and Coolwalk split-screen tiles:
+- **Top `ActionStrip` (3 actions)**:
+  - `Cam: Auto / Road / Wide / Driver` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s).
+  - `Demo / Live` — Toggle between Demo Simulation Mode and live comma streaming.
+  - `Setup` — Driving-safe 3-level hierarchy respecting Android Auto's 6-row cap:
+    - **Level 1 (`CommaCarSettingsScreen`, 6 rows)**: Connection status (`REC`/`STALE` tags), Reconnect/Scan, Demo toggle, Camera mode, Display & HUD submenu, Metric/Imperial units.
+    - **Level 2 (`CommaCarDisplaySettingsScreen`, 6 rows)**: Path theme, HUD layout (`Full` / `Detailed` / `Minimal`), Speed Limit sign style (`Auto` / `US MUTCD` / `Canada MAX` / `EU Vienna` / `Off`), Video framing (`Fill Screen` / `Full Camera`), Night dimming, `More HUD & Capture…`.
+    - **Level 3 (`CommaCarMoreSettingsScreen`, 5 rows)**: openpilot generation (`1.0+` / `Legacy`), Lead indicator (`Chevron` / `Box`), Telemetry pills toggle, **Record Live Copy** toggle, and **Browser View** LAN HTTP toggle.
+- **Side `MapActionStrip` (4 floating icons)**:
+  - **Palette**: Cycles path theme (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
+  - **Layout**: Cycles HUD density (`Full` -> `Detailed` -> `Minimal`).
+  - **Record (`ic_record`)**: Starts or stops **Live Copy MP4** recording directly on your phone.
+  - **Reconnect**: Immediately re-scans LAN interfaces and reconnects to `webrtcd`.
+
+### On the Companion Phone / Tablet App
+- **Live Preview & Launchers**: Tap the live preview or use quick-action buttons for fullscreen immersive **Live View** (`Details` 4-card telemetry toggle, **PiP** floating window, auto-hiding controls), **Record**, **Gallery** (`RecordingsActivity` to play, star, export to `Movies/CommaAuto`, share, or delete), **Browser** (`http://<lan-ip>:8088` MJPEG + JSON for any car browser), and **Navigate** (Home/Work/Saved/Recents & Maps link parser).
+- **Saved Hosts & Topology**: Save named comma IPs (e.g. phone hotspot vs Tailscale IP), inspect live **AA Topology**, and monitor `DataWatchdog` status.
+- **Weekly Insights & Parked Spot**: View weekly/lifetime drives, distance, and engagement %; optionally enable GPS **Parked Location** tracking (`Open Map` via `geo:` or wipe stored coordinates anytime) and export a redacted JSON diagnostics bundle.

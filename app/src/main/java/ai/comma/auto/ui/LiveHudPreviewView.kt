@@ -17,6 +17,13 @@ class LiveHudPreviewView @JvmOverloads constructor(
     private val renderer = OpenpilotCanvasRenderer()
     private var orchestrator: CommaConnectionOrchestrator? = null
     private var onSnapshotUpdated: (() -> Unit)? = null
+    var isPipMode: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
 
     private val stateListener: () -> Unit = {
         postInvalidateOnAnimation()
@@ -54,6 +61,7 @@ class LiveHudPreviewView @JvmOverloads constructor(
             videoBitmap = orch.currentVideoBitmap(),
             showTelemetryBadges = orch.currentSettings().showTelemetryBadges,
             systemNightMode = systemNightMode,
+            isPipMode = isPipMode,
         )
     }
 }

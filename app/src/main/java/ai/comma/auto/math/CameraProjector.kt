@@ -2,6 +2,7 @@ package ai.comma.auto.math
 
 import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.OpenpilotUiSnapshot
+import ai.comma.auto.model.VideoScaleMode
 import android.graphics.PointF
 import android.graphics.RectF
 import kotlin.math.cos
@@ -141,10 +142,13 @@ object CameraProjector {
         val zoom = if (isWide) 2.0 else 1.1
         val calibration = computeViewFromCalib(snapshot)
 
-        val videoScale = max(
-            screenW.toDouble() / camConfig.width.toDouble(),
-            screenH.toDouble() / camConfig.height.toDouble(),
-        )
+        val sx = screenW.toDouble() / camConfig.width.toDouble()
+        val sy = screenH.toDouble() / camConfig.height.toDouble()
+        val videoScale = if (snapshot.videoScaleMode == VideoScaleMode.FULL_CAMERA) {
+            min(sx, sy)
+        } else {
+            max(sx, sy)
+        }
         val focalScaled = camConfig.focalLength * videoScale * zoom
 
         val scaledIntrinsic = arrayOf(
@@ -334,6 +338,24 @@ object CameraProjector {
             fillAlpha = fillAlpha.toInt(),
             center = point,
             dRel = dRel,
+        )
+    }
+
+    /** Perspective-scaled bounding box around the lead car for RiView's Box indicator style. */
+    fun buildLeadBox(
+        dRel: Double,
+        point: PointF,
+        contentHeight: Float,
+    ): RectF {
+        val scale = (contentHeight / 1080f).coerceAtLeast(0.25f)
+        val clampedDist = dRel.coerceIn(4.0, 140.0).toFloat()
+        val boxW = ((4200f / (clampedDist + 10f)).coerceIn(58f, 340f)) * scale
+        val boxH = boxW * 0.66f
+        return RectF(
+            point.x - boxW * 0.5f,
+            point.y - boxH * 0.74f,
+            point.x + boxW * 0.5f,
+            point.y + boxH * 0.26f,
         )
     }
 }

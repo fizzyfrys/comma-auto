@@ -16,12 +16,18 @@ data class StreamAnswer(
     val type: String,
 )
 
-class WebrtcdException(message: String, val isBusy: Boolean = false) : IOException(message)
+class WebrtcdException(
+    message: String,
+    val isBusy: Boolean = false,
+    val unknownService: String? = null,
+) : IOException(message) {
+    val isUnknownService: Boolean get() = unknownService != null
+}
 
 class WebrtcdApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .build(),
 ) {
@@ -31,6 +37,42 @@ class WebrtcdApiClient(
         offerSdp: String,
         camera: String = "road",
         servicesOut: List<String> = BRIDGE_SERVICES_OUT,
+        onServiceFallback: ((String) -> Unit)? = null,
+    ): StreamAnswer {
+        var services = servicesOut.toList()
+        for (attempt in 0..MAX_SERVICE_RETRIES) {
+            try {
+                return postStreamAttempt(
+                    host = host,
+                    port = port,
+                    offerSdp = offerSdp,
+                    camera = camera,
+                    servicesOut = services,
+                )
+            } catch (e: WebrtcdException) {
+                val unknown = e.unknownService
+                val next = servicesWithout(services, unknown)
+                if (!e.isUnknownService || next == null || attempt >= MAX_SERVICE_RETRIES) {
+                    throw e
+                }
+                val legacy = LEGACY_SERVICE_NAMES[unknown]
+                if (legacy != null && next.contains(legacy)) {
+                    onServiceFallback?.invoke("webrtcd fallback: $unknown -> $legacy")
+                } else {
+                    onServiceFallback?.invoke("webrtcd dropped unsupported service: $unknown")
+                }
+                services = next
+            }
+        }
+        throw WebrtcdException("Exceeded max service negotiation retries")
+    }
+
+    private fun postStreamAttempt(
+        host: String,
+        port: Int,
+        offerSdp: String,
+        camera: String,
+        servicesOut: List<String>,
     ): StreamAnswer {
         val payload = JSONObject().apply {
             put("sdp", offerSdp)
@@ -47,21 +89,7 @@ class WebrtcdApiClient(
 
         httpClient.newCall(request).execute().use { response ->
             val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw WebrtcdException("webrtcd HTTP ${response.code}: $bodyStr")
-            }
-            val json = JSONObject(bodyStr)
-            if (json.has("error")) {
-                val err = json.optString("error", "error")
-                val msg = json.optString("message", err)
-                throw WebrtcdException("webrtcd $err: $msg", isBusy = err == "busy")
-            }
-            val sdp = json.optString("sdp", "")
-            val type = json.optString("type", "answer")
-            if (sdp.isEmpty()) {
-                throw WebrtcdException("webrtcd returned empty SDP")
-            }
-            return StreamAnswer(sdp = sdp, type = type)
+            return parseStreamResponse(response.code, bodyStr)
         }
     }
 
@@ -88,20 +116,83 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
+        private const val MAX_SERVICE_RETRIES = 16
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val KEY_ERROR_REGEX = Regex("""KeyError:\s*'([^']+)'""")
+
+        val LEGACY_SERVICE_NAMES = mapOf(
+            "extrinsicsCalibration" to "liveCalibration",
+            "narrowRoadCameraState" to "roadCameraState",
+            "vehicleParameters" to "liveParameters",
+        )
 
         val BRIDGE_SERVICES_OUT = listOf(
             "carState",
             "selfdriveState",
             "controlsState",
             "modelV2",
-            "liveCalibration",
+            "extrinsicsCalibration",
             "radarState",
             "longitudinalPlan",
             "deviceState",
-            "roadCameraState",
+            "narrowRoadCameraState",
             "driverMonitoringState",
             "carControl",
+            "carOutput",
+            "carParams",
+            "vehicleParameters",
+            "selfdriveStateSP",
+            "longitudinalPlanSP",
+            "liveMapDataSP",
+            "carControlSP",
+            "onroadEvents",
+            "gpsLocationExternal",
+            "navInstruction",
+            "navRoute",
         )
+
+        internal fun extractUnknownService(errorMessage: String): String? {
+            return KEY_ERROR_REGEX.find(errorMessage)?.groupValues?.getOrNull(1)
+        }
+
+        internal fun servicesWithout(services: List<String>, rejected: String?): List<String>? {
+            if (rejected == null || !services.contains(rejected)) return null
+            val legacy = LEGACY_SERVICE_NAMES[rejected]
+            val out = ArrayList<String>(services.size)
+            for (s in services) {
+                if (s != rejected) {
+                    out.add(s)
+                } else if (legacy != null && !services.contains(legacy)) {
+                    out.add(legacy)
+                }
+            }
+            return out
+        }
+
+        internal fun parseStreamResponse(statusCode: Int, bodyStr: String): StreamAnswer {
+            val json = runCatching { JSONObject(bodyStr) }.getOrNull()
+            if (json != null && json.has("error")) {
+                val err = json.optString("error", "error")
+                val msg = json.optString("message", err)
+                throw WebrtcdException(
+                    message = "webrtcd $err: $msg",
+                    isBusy = err == "busy",
+                    unknownService = extractUnknownService(msg),
+                )
+            }
+            if (statusCode !in 200..299 || json == null) {
+                val unknown = extractUnknownService(bodyStr)
+                throw WebrtcdException(
+                    message = "webrtcd HTTP $statusCode: $bodyStr",
+                    unknownService = unknown,
+                )
+            }
+            val sdp = json.optString("sdp", "")
+            val type = json.optString("type", "answer")
+            if (sdp.isEmpty()) {
+                throw WebrtcdException("webrtcd returned empty SDP")
+            }
+            return StreamAnswer(sdp = sdp, type = type)
+        }
     }
 }

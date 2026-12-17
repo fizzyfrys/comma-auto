@@ -1,13 +1,16 @@
 package ai.comma.auto.protocol
 
 import ai.comma.auto.model.DrivingPersonality
+import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
+import ai.comma.auto.model.NavLaneData
 import ai.comma.auto.model.OpenpilotUiState
 import org.json.JSONArray
 import org.json.JSONObject
 
 class CerealJsonAdapter(
     private val onDisconnectMessage: ((String) -> Unit)? = null,
+    private val onNavInstructionUpdate: (() -> Unit)? = null,
 ) {
     private val buffer = StringBuilder()
 
@@ -64,7 +67,28 @@ class CerealJsonAdapter(
                 return false
             }
 
+            if (type == "onroadEvents") {
+                val events = root.optJSONArray("data") ?: return false
+                var overrideLong = false
+                for (i in 0 until events.length()) {
+                    val ev = events.optJSONObject(i)
+                    if (ev != null && ev.optBoolean("overrideLongitudinal", false)) {
+                        overrideLong = true
+                        break
+                    }
+                }
+                state.applyOnroadEvents(overrideLong)
+                return false
+            }
+
             val data = root.optJSONObject("data") ?: return false
+            if (type == "navInstruction") {
+                val valid = if (root.has("valid")) root.optBoolean("valid", true) else true
+                dispatchNavInstruction(state, data, valid)
+                onNavInstructionUpdate?.invoke()
+                return false
+            }
+
             dispatch(state, type, data)
         } catch (_: Exception) {
             false
@@ -74,6 +98,8 @@ class CerealJsonAdapter(
     private fun dispatch(state: OpenpilotUiState, type: String, data: JSONObject): Boolean {
         return when (type) {
             "carState" -> {
+                val cruiseState = data.optJSONObject("cruiseState")
+                val cruiseEnabled = cruiseState?.optBoolean("enabled", false) ?: false
                 state.applyCarState(
                     vEgo = data.optFiniteDouble("vEgo", 0.0),
                     vEgoCluster = data.optFiniteDouble("vEgoCluster", 0.0),
@@ -87,6 +113,10 @@ class CerealJsonAdapter(
                     standstill = data.optBoolean("standstill", false),
                     gasPressed = data.optBoolean("gasPressed", false),
                     brakePressed = data.optBoolean("brakePressed", false),
+                    steeringRateDeg = data.optFiniteDouble("steeringRateDeg", 0.0),
+                    steeringTorque = data.optFiniteDouble("steeringTorque", 0.0),
+                    gearShifter = data.optString("gearShifter", ""),
+                    cruiseEnabled = cruiseEnabled,
                 )
                 false
             }
@@ -119,12 +149,28 @@ class CerealJsonAdapter(
             }
 
             "controlsState" -> {
-                val vCruise = if (data.has("vCruiseCluster")) {
-                    data.optFiniteDouble("vCruiseCluster", 0.0)
-                } else {
-                    data.optFiniteDouble("vCruise", 0.0)
+                val vCruise = when {
+                    data.has("vCruiseCluster") -> data.optFiniteDouble("vCruiseCluster", 0.0)
+                    data.has("vCruiseDEPRECATED") -> data.optFiniteDouble("vCruiseDEPRECATED", 0.0)
+                    else -> data.optFiniteDouble("vCruise", 0.0)
                 }
-                state.applyControlsState(vCruise)
+                val latStateObj = data.optJSONObject("lateralControlState")
+                var latKind = ""
+                var latSaturated = false
+                if (latStateObj != null) {
+                    val keys = latStateObj.keys()
+                    if (keys.hasNext()) {
+                        latKind = keys.next()
+                        latSaturated = latStateObj.optJSONObject(latKind)?.optBoolean("saturated", false) ?: false
+                    }
+                }
+                state.applyControlsState(
+                    vCruiseDeprecated = vCruise,
+                    curvature = data.optFiniteDouble("curvature", 0.0),
+                    desiredCurvature = data.optFiniteDouble("desiredCurvature", 0.0),
+                    lateralControlKind = latKind,
+                    lateralSaturated = latSaturated,
+                )
                 false
             }
 
@@ -160,12 +206,19 @@ class CerealJsonAdapter(
 
                 val accelX = data.optJSONObject("acceleration")?.optJSONArray("x").toDoubleArray()
 
+                var brakeDisengageProb: Double? = null
+                var steerOverrideProb: Double? = null
                 val meta = data.optJSONObject("meta")
                 if (meta != null) {
                     state.applyModelMeta(
                         laneChangeState = parseLaneChangeState(meta.opt("laneChangeState")),
                         direction = parseLaneChangeDirection(meta.opt("laneChangeDirection")),
                     )
+                    val preds = meta.optJSONObject("disengagePredictions")
+                    if (preds != null) {
+                        brakeDisengageProb = maxFiniteInArray(preds.optJSONArray("brakeDisengageProbs"))
+                        steerOverrideProb = maxFiniteInArray(preds.optJSONArray("steerOverrideProbs"))
+                    }
                 }
 
                 state.applyModelV2(
@@ -181,11 +234,13 @@ class CerealJsonAdapter(
                     roadEdgeZ = edgeZ,
                     roadEdgeStds = edgeStds,
                     accelerationX = accelX,
+                    brakeDisengageProb = brakeDisengageProb,
+                    steerOverrideProb = steerOverrideProb,
                 )
                 true
             }
 
-            "liveCalibration" -> {
+            "liveCalibration", "extrinsicsCalibration" -> {
                 val calStatus = parseCalStatus(data.opt("calStatus"))
                 val calPerc = data.optInt("calPerc", if (calStatus == "calibrated") 100 else 0)
                     .coerceIn(0, 100)
@@ -226,13 +281,35 @@ class CerealJsonAdapter(
                 val sleepWarning = data.optBoolean("isSleeping", false) ||
                     data.optBoolean("sleepDetected", false) ||
                     alertLevel.equals("sleep", ignoreCase = true)
-                state.applyDriverMonitoring(
-                    faceDetected = data.optBoolean("faceDetected", true),
-                    isDistracted = data.optBoolean("isDistracted", false),
-                    awareness = data.optFiniteDouble("awarenessStatus", 1.0),
-                    isActiveMode = data.optBoolean("isActiveMode", false),
-                    sleepWarning = sleepWarning,
-                )
+
+                val vision = data.optJSONObject("visionPolicyState")
+                if (vision != null) {
+                    val activePolicy = data.optString("activePolicy", "")
+                    val pose = vision.optJSONObject("pose")
+                    val pitch = pose?.optFiniteDouble("pitch", 0.0) ?: 0.0
+                    val yaw = pose?.optFiniteDouble("yaw", 0.0) ?: 0.0
+                    val awarenessPct = vision.optFiniteDouble("awarenessPercent", 100.0)
+                    state.applyDriverMonitoring(
+                        faceDetected = vision.optBoolean("faceDetected", false),
+                        isDistracted = data.optBoolean("isDistracted", awarenessPct < 60.0),
+                        awareness = (awarenessPct / 100.0).coerceIn(0.0, 1.0),
+                        isActiveMode = activePolicy == "vision",
+                        sleepWarning = sleepWarning,
+                        isRhd = data.optBoolean("isRHD", false),
+                        headPitchRad = pitch,
+                        headYawRad = yaw,
+                        dmPolicy = activePolicy,
+                    )
+                } else {
+                    state.applyDriverMonitoring(
+                        faceDetected = data.optBoolean("faceDetected", true),
+                        isDistracted = data.optBoolean("isDistracted", false),
+                        awareness = data.optFiniteDouble("awarenessStatus", 1.0),
+                        isActiveMode = data.optBoolean("isActiveMode", false),
+                        sleepWarning = sleepWarning,
+                        isRhd = data.optBoolean("isRHD", false),
+                    )
+                }
                 false
             }
 
@@ -240,56 +317,272 @@ class CerealJsonAdapter(
                 val vTargetMs = if (data.has("vTarget")) data.optFiniteDouble("vTarget", -1.0) else -1.0
                 val vTargetKph = if (vTargetMs > 0.0) vTargetMs * 3.6 else null
                 val source = data.optString("longitudinalPlanSource", "")
-                state.applyLongitudinalPlanSP(vTargetKph = vTargetKph, source = source)
+
+                val slObj = data.optJSONObject("speedLimit")
+                if (slObj != null) {
+                    val resolver = slObj.optJSONObject("resolver")
+                    val assist = slObj.optJSONObject("assist")
+                    state.applyLongitudinalPlanSP(
+                        vTargetKph = vTargetKph,
+                        source = source,
+                        speedLimitMs = resolver?.optFiniteDouble("speedLimit", 0.0) ?: 0.0,
+                        speedLimitLastMs = resolver?.optFiniteDouble("speedLimitLast", 0.0) ?: 0.0,
+                        speedLimitOffsetMs = resolver?.optFiniteDouble("speedLimitOffset", 0.0) ?: 0.0,
+                        speedLimitValid = resolver?.optBoolean("speedLimitValid", false) ?: false,
+                        speedLimitLastValid = resolver?.optBoolean("speedLimitLastValid", false) ?: false,
+                        speedLimitFinalLastMs = resolver?.optFiniteDouble("speedLimitFinalLast", 0.0) ?: 0.0,
+                        speedLimitSource = resolver?.optString("source", "none") ?: "none",
+                        speedLimitAssistState = assist?.optString("state", "disabled") ?: "disabled",
+                    )
+                } else {
+                    state.applyLongitudinalPlanSP(vTargetKph = vTargetKph, source = source)
+                }
+                false
+            }
+
+            "liveMapDataSP" -> {
+                state.applyLiveMapDataSP(
+                    speedLimitAheadValid = data.optBoolean("speedLimitAheadValid", false),
+                    speedLimitAheadMs = data.optFiniteDouble("speedLimitAhead", 0.0),
+                    speedLimitAheadDistanceM = data.optFiniteDouble("speedLimitAheadDistance", 0.0),
+                    roadName = data.optString("roadName", ""),
+                )
                 false
             }
 
             "carControl" -> {
                 val actuators = data.optJSONObject("actuators")
                 val accel = actuators?.optFiniteDouble("accel", 0.0) ?: 0.0
+                val targetSteer = actuators?.optFiniteDouble("steeringAngleDeg", 0.0) ?: 0.0
                 state.applyCarControl(
                     longActive = data.optBoolean("longActive", false),
                     latActive = data.optBoolean("latActive", false),
                     actuatorsAccel = accel,
+                    targetSteeringAngleDeg = targetSteer,
                 )
                 false
             }
 
-            "opviewParams" -> {
-                val isMetric = if (data.has("IsMetric")) {
-                    data.optBoolean("IsMetric", false)
-                } else if (data.has("isMetric")) {
-                    data.optBoolean("isMetric", false)
+            "carControlSP" -> {
+                val lg = data.optJSONObject("laneGuard")
+                if (lg != null) {
+                    state.applyCarControlSP(
+                        LaneGuardData(
+                            seen = true,
+                            enabled = lg.optBoolean("enabled", false),
+                            active = lg.optBoolean("active", false),
+                            pausedReason = lg.optString("pausedReason", "none"),
+                            curvature = lg.optFiniteDouble("curvature", 0.0),
+                            source = lg.optString("source", "none"),
+                            leftLineGuarded = lg.optBoolean("leftLineGuarded", false),
+                            rightLineGuarded = lg.optBoolean("rightLineGuarded", false),
+                            leftEdgeGuarded = lg.optBoolean("leftEdgeGuarded", false),
+                            rightEdgeGuarded = lg.optBoolean("rightEdgeGuarded", false),
+                            leftGap = lg.optFiniteDouble("leftGap", 0.0),
+                            rightGap = lg.optFiniteDouble("rightGap", 0.0),
+                        ),
+                    )
+                }
+                false
+            }
+
+            "carOutput" -> {
+                val out = data.optJSONObject("actuatorsOutput")
+                val torque = out?.optFiniteDouble("torque", 0.0) ?: 0.0
+                val torqueCan = out?.optFiniteDouble("torqueOutputCan", 0.0) ?: 0.0
+                state.applyCarOutput(torque = torque, torqueOutputCan = torqueCan)
+                false
+            }
+
+            "carParams" -> {
+                val brand = data.optString("brand", "")
+                val flags = data.optInt("flags", 0)
+                val maxLat = if (data.has("maxLateralAccel")) {
+                    data.optFiniteDouble("maxLateralAccel", -1.0).takeIf { it > 0.1 }
                 } else {
                     null
                 }
-                state.applyOpviewParams(isMetric)
+                state.applyCarParams(brand = brand, flags = flags, maxLateralAccel = maxLat)
+                false
+            }
+
+            "vehicleParameters", "liveParameters" -> {
+                state.applyVehicleParameters(rollRad = data.optFiniteDouble("roll", 0.0))
+                false
+            }
+
+            "opviewParams" -> {
+                val isMetric = when {
+                    data.has("IsMetric") -> data.optBoolean("IsMetric", false)
+                    data.has("isMetric") -> data.optBoolean("isMetric", false)
+                    else -> null
+                }
+                val speedLimitMode = if (data.has("SpeedLimitMode")) data.optInt("SpeedLimitMode", 0) else null
+                val forceTorqueSteer = if (data.has("RivianForceTorqueSteer")) data.optBoolean("RivianForceTorqueSteer", false) else null
+                val trueVEgoUi = if (data.has("TrueVEgoUI")) data.optBoolean("TrueVEgoUI", false) else null
+                val liveSpeedCorrection = if (data.has("SPLiveSpeedCorrectionEnabled")) {
+                    data.optBoolean("SPLiveSpeedCorrectionEnabled", false)
+                } else {
+                    null
+                }
+                val cruiseSpeedOffsetKph = if (data.has("SPCruiseSpeedOffset")) {
+                    data.optInt("SPCruiseSpeedOffset", 0)
+                } else {
+                    null
+                }
+                val carBrand = data.optString("CarBrand", "").takeIf { it.isNotEmpty() }
+                val carFlags = if (data.has("CarFlags")) data.optInt("CarFlags", 0) else null
+                val carMaxLat = if (data.has("CarMaxLateralAccel")) {
+                    data.optFiniteDouble("CarMaxLateralAccel", -1.0).takeIf { it > 0.1 }
+                } else {
+                    null
+                }
+                state.applyOpviewParams(
+                    isMetric = isMetric,
+                    speedLimitMode = speedLimitMode,
+                    forceTorqueSteer = forceTorqueSteer,
+                    trueVEgoUi = trueVEgoUi,
+                    liveSpeedCorrection = liveSpeedCorrection,
+                    cruiseSpeedOffsetKph = cruiseSpeedOffsetKph,
+                    carBrand = carBrand,
+                    carFlags = carFlags,
+                    carMaxLateralAccel = carMaxLat,
+                )
                 false
             }
 
             "deviceState" -> {
                 val deviceType = data.optString("deviceType", "")
                 val maxTempC = data.optFiniteDouble("maxTempC", 0.0)
+                val cpuTempC = parseCpuTempC(data.opt("cpuTempC"))
                 val thermalStatus = parseThermalStatus(data.opt("thermalStatus"))
                 val networkType = data.optString("networkType", "")
                 val memoryUsagePercent = data.optInt("memoryUsagePercent", 0)
+                val freeSpacePercent = if (data.has("freeSpacePercent")) {
+                    data.optFiniteDouble("freeSpacePercent", -1.0)
+                } else {
+                    -1.0
+                }
+                val networkStrength = data.optString("networkStrength", "")
+                val powerDrawW = if (data.has("powerDrawW")) {
+                    data.optFiniteDouble("powerDrawW", -1.0)
+                } else {
+                    -1.0
+                }
+                val started = if (data.has("started")) data.optBoolean("started", false) else null
                 state.applyDeviceState(
                     deviceType = deviceType,
                     maxTempC = maxTempC,
                     thermalStatus = thermalStatus,
                     networkType = networkType,
                     memoryUsagePercent = memoryUsagePercent,
+                    cpuTempC = cpuTempC,
+                    freeSpacePercent = freeSpacePercent,
+                    networkStrength = networkStrength,
+                    powerDrawW = powerDrawW,
+                    started = started,
                 )
                 false
             }
 
-            "roadCameraState" -> {
+            "roadCameraState", "narrowRoadCameraState" -> {
                 state.applyRoadCameraState(data.optString("sensor", ""))
+                false
+            }
+
+            "gpsLocationExternal" -> {
+                val lat = data.optFiniteDouble("latitude", Double.NaN)
+                val lon = data.optFiniteDouble("longitude", Double.NaN)
+                val validCoords = lat.isFinite() && lon.isFinite()
+                val hasFix = if (data.has("hasFix")) {
+                    data.optBoolean("hasFix", false) && validCoords
+                } else {
+                    validCoords && (lat != 0.0 || lon != 0.0)
+                }
+                val bearing = if (data.has("bearingDeg")) data.optFiniteDouble("bearingDeg", Double.NaN) else Double.NaN
+                state.applyGps(
+                    hasFix = hasFix,
+                    latitude = if (validCoords) lat else 0.0,
+                    longitude = if (validCoords) lon else 0.0,
+                    speedMs = data.optFiniteDouble("speed", 0.0),
+                    bearingDeg = if (bearing.isFinite()) bearing else null,
+                )
+                false
+            }
+
+            "navRoute" -> {
+                val coords = data.optJSONArray("coordinates")
+                state.applyNavRoute(coords?.length() ?: 0)
+                false
+            }
+
+            "navDestinationResult" -> {
+                state.applyNavDestinationResult(
+                    ok = data.optBoolean("ok", false),
+                    error = data.optString("error", ""),
+                )
                 false
             }
 
             else -> false
         }
+    }
+
+    private fun dispatchNavInstruction(state: OpenpilotUiState, data: JSONObject, valid: Boolean) {
+        if (!valid) {
+            state.applyNavInstruction(valid = false)
+            return
+        }
+        val lanesList = ArrayList<NavLaneData>()
+        val lanesArr = data.optJSONArray("lanes")
+        if (lanesArr != null) {
+            for (i in 0 until lanesArr.length()) {
+                val laneObj = lanesArr.optJSONObject(i) ?: continue
+                val dirsArr = laneObj.optJSONArray("directions")
+                val dirs = ArrayList<String>()
+                if (dirsArr != null) {
+                    for (j in 0 until dirsArr.length()) {
+                        val d = dirsArr.optString(j, "")
+                        if (d.isNotEmpty()) dirs.add(d)
+                    }
+                }
+                lanesList.add(
+                    NavLaneData(
+                        active = laneObj.optBoolean("active", false),
+                        directions = dirs,
+                    ),
+                )
+            }
+        }
+        state.applyNavInstruction(
+            valid = true,
+            primary = data.optString("maneuverPrimaryText", ""),
+            secondary = data.optString("maneuverSecondaryText", ""),
+            maneuverType = data.optString("maneuverType", ""),
+            maneuverModifier = data.optString("maneuverModifier", ""),
+            maneuverDistanceM = data.optFiniteDouble("maneuverDistance", 0.0),
+            distanceRemainingM = data.optFiniteDouble("distanceRemaining", 0.0),
+            timeRemainingS = data.optFiniteDouble("timeRemaining", 0.0),
+            lanes = lanesList,
+        )
+    }
+
+    private fun parseCpuTempC(value: Any?): Double = when (value) {
+        is JSONArray -> maxFiniteInArray(value)
+        is Number -> value.toDouble().takeIf { it.isFinite() } ?: 0.0
+        else -> 0.0
+    }
+
+    private fun maxFiniteInArray(arr: JSONArray?): Double {
+        if (arr == null || arr.length() == 0) return 0.0
+        var maxVal = 0.0
+        for (i in 0 until arr.length()) {
+            val v = arr.optDouble(i, Double.NaN)
+            if (v.isFinite() && v > maxVal) {
+                maxVal = v
+            }
+        }
+        return maxVal
     }
 
     private fun minPositiveFiniteSpeedKph(speeds: JSONArray?): Double? {
@@ -313,6 +606,7 @@ class CerealJsonAdapter(
             dRel = obj.optFiniteDouble("dRel", 0.0),
             vRel = obj.optFiniteDouble("vRel", 0.0),
             yRel = obj.optFiniteDouble("yRel", 0.0),
+            radar = obj.optBoolean("radar", false),
         )
     }
 

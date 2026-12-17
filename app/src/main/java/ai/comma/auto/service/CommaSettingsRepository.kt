@@ -1,13 +1,45 @@
 package ai.comma.auto.service
 
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.HudSectionVisibility
+import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.PathColorTheme
+import ai.comma.auto.model.SpeedLimitStyle
+import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.webrtc.WebrtcdApiClient
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+
+data class SavedCommaHost(
+    val name: String,
+    val host: String,
+    val port: Int = WebrtcdApiClient.DEFAULT_PORT,
+)
+
+data class SavedPlace(
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val tag: String = "",
+) {
+    fun sameSpot(other: SavedPlace): Boolean {
+        return abs(latitude - other.latitude) < 0.0004 && abs(longitude - other.longitude) < 0.0004
+    }
+}
+
+data class ParkedLocation(
+    val latitude: Double,
+    val longitude: Double,
+    val timestampMs: Long,
+)
 
 data class CommaSettings(
     val manualHost: String = "",
@@ -23,6 +55,15 @@ data class CommaSettings(
     val hudLayout: HudLayout = HudLayout.FULL,
     val nightMode: NightMode = NightMode.AUTO,
     val generation: OpenpilotGeneration = OpenpilotGeneration.V1_AUTOSPEED,
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN,
+    val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
+    val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
+    val clockMode: ClockMode = ClockMode.HOUR_12,
+    val hudSections: HudSectionVisibility = HudSectionVisibility(),
+    val autoOpenLiveView: Boolean = false,
+    val vehicleLocationEnabled: Boolean = false,
+    val spokenNavGuidance: Boolean = false,
+    val recordingStorageLimitGb: Int = 4,
 ) {
     companion object {
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
@@ -37,6 +78,14 @@ class CommaSettingsRepository(context: Context) {
     fun load(): CommaSettings {
         val camStr = prefs.getString(KEY_CAMERA_MODE, CameraMode.AUTO.name)
         val themeStr = prefs.getString(KEY_PATH_THEME, PathColorTheme.AUTOSPEED.name)
+        val hudSections = HudSectionVisibility(
+            showRoadName = prefs.getBoolean(KEY_SEC_ROAD_NAME, true),
+            showSpeedLimit = prefs.getBoolean(KEY_SEC_SPEED_LIMIT, true),
+            showTorqueBar = prefs.getBoolean(KEY_SEC_TORQUE_BAR, true),
+            showConfidenceBall = prefs.getBoolean(KEY_SEC_CONFIDENCE_BALL, true),
+            showNavGuidance = prefs.getBoolean(KEY_SEC_NAV_GUIDANCE, true),
+            showStatusBar = prefs.getBoolean(KEY_SEC_STATUS_BAR, true),
+        )
         return CommaSettings(
             manualHost = prefs.getString(KEY_MANUAL_HOST, "").orEmpty(),
             lastKnownHost = prefs.getString(KEY_LAST_HOST, "").orEmpty(),
@@ -55,12 +104,26 @@ class CommaSettingsRepository(context: Context) {
                 .getOrDefault(NightMode.AUTO),
             generation = runCatching { OpenpilotGeneration.valueOf(prefs.getString(KEY_GENERATION, "")!!) }
                 .getOrDefault(OpenpilotGeneration.V1_AUTOSPEED),
+            videoScaleMode = runCatching { VideoScaleMode.valueOf(prefs.getString(KEY_VIDEO_SCALE, "")!!) }
+                .getOrDefault(VideoScaleMode.FILL_SCREEN),
+            speedLimitStyle = runCatching { SpeedLimitStyle.valueOf(prefs.getString(KEY_SPEED_LIMIT_STYLE, "")!!) }
+                .getOrDefault(SpeedLimitStyle.AUTO),
+            leadIndicatorStyle = runCatching { LeadIndicatorStyle.valueOf(prefs.getString(KEY_LEAD_STYLE, "")!!) }
+                .getOrDefault(LeadIndicatorStyle.CHEVRON),
+            clockMode = runCatching { ClockMode.valueOf(prefs.getString(KEY_CLOCK_MODE, "")!!) }
+                .getOrDefault(ClockMode.HOUR_12),
+            hudSections = hudSections,
+            autoOpenLiveView = prefs.getBoolean(KEY_AUTO_OPEN_LIVE, false),
+            vehicleLocationEnabled = prefs.getBoolean(KEY_VEHICLE_LOCATION, false),
+            spokenNavGuidance = prefs.getBoolean(KEY_SPOKEN_NAV, false),
+            recordingStorageLimitGb = prefs.getInt(KEY_RECORD_STORAGE_GB, 4).coerceIn(1, 64),
         )
     }
 
     fun update(transform: (CommaSettings) -> CommaSettings): CommaSettings {
-        val next = transform(load())
-        prefs.edit()
+        val prev = load()
+        val next = transform(prev)
+        val editor = prefs.edit()
             .putString(KEY_MANUAL_HOST, next.manualHost.trim())
             .putString(KEY_LAST_HOST, next.lastKnownHost.trim())
             .putInt(KEY_PORT, next.port)
@@ -74,11 +137,203 @@ class CommaSettingsRepository(context: Context) {
             .putString(KEY_HUD_LAYOUT, next.hudLayout.name)
             .putString(KEY_NIGHT_MODE, next.nightMode.name)
             .putString(KEY_GENERATION, next.generation.name)
-            .apply()
+            .putString(KEY_VIDEO_SCALE, next.videoScaleMode.name)
+            .putString(KEY_SPEED_LIMIT_STYLE, next.speedLimitStyle.name)
+            .putString(KEY_LEAD_STYLE, next.leadIndicatorStyle.name)
+            .putString(KEY_CLOCK_MODE, next.clockMode.name)
+            .putBoolean(KEY_SEC_ROAD_NAME, next.hudSections.showRoadName)
+            .putBoolean(KEY_SEC_SPEED_LIMIT, next.hudSections.showSpeedLimit)
+            .putBoolean(KEY_SEC_TORQUE_BAR, next.hudSections.showTorqueBar)
+            .putBoolean(KEY_SEC_CONFIDENCE_BALL, next.hudSections.showConfidenceBall)
+            .putBoolean(KEY_SEC_NAV_GUIDANCE, next.hudSections.showNavGuidance)
+            .putBoolean(KEY_SEC_STATUS_BAR, next.hudSections.showStatusBar)
+            .putBoolean(KEY_AUTO_OPEN_LIVE, next.autoOpenLiveView)
+            .putBoolean(KEY_VEHICLE_LOCATION, next.vehicleLocationEnabled)
+            .putBoolean(KEY_SPOKEN_NAV, next.spokenNavGuidance)
+            .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb.coerceIn(1, 64))
+
+        if (!next.vehicleLocationEnabled) {
+            editor.remove(KEY_PARKED_LOCATION)
+        }
+        editor.apply()
         return next
     }
 
+    // --- Saved Comma Hosts ---
+
+    fun getSavedHosts(): List<SavedCommaHost> {
+        val raw = prefs.getString(KEY_SAVED_HOSTS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val host = obj.optString("host", "").trim()
+                if (host.isEmpty()) return@mapNotNull null
+                SavedCommaHost(
+                    name = obj.optString("name", host).ifBlank { host },
+                    host = host,
+                    port = obj.optInt("port", WebrtcdApiClient.DEFAULT_PORT),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveHost(entry: SavedCommaHost) {
+        val cleanHost = entry.host.trim()
+        if (cleanHost.isEmpty()) return
+        val updated = getSavedHosts().filterNot { it.host.equals(cleanHost, ignoreCase = true) }.toMutableList()
+        updated.add(0, entry.copy(host = cleanHost, name = entry.name.trim().ifEmpty { cleanHost }))
+        val arr = JSONArray()
+        updated.take(10).forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", h.name)
+                    put("host", h.host)
+                    put("port", h.port)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_HOSTS, arr.toString()).apply()
+    }
+
+    fun removeHost(host: String) {
+        val updated = getSavedHosts().filterNot { it.host.equals(host.trim(), ignoreCase = true) }
+        val arr = JSONArray()
+        updated.forEach { h ->
+            arr.put(
+                JSONObject().apply {
+                    put("name", h.name)
+                    put("host", h.host)
+                    put("port", h.port)
+                },
+            )
+        }
+        prefs.edit().putString(KEY_SAVED_HOSTS, arr.toString()).apply()
+    }
+
+    // --- Saved & Recent Navigation Places ---
+
+    fun getHomePlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_HOME, null))
+
+    fun setHomePlace(place: SavedPlace?) {
+        val editor = prefs.edit()
+        if (place == null) editor.remove(KEY_NAV_HOME) else editor.putString(KEY_NAV_HOME, encodePlace(place.copy(tag = "home")))
+        editor.apply()
+    }
+
+    fun getWorkPlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_WORK, null))
+
+    fun setWorkPlace(place: SavedPlace?) {
+        val editor = prefs.edit()
+        if (place == null) editor.remove(KEY_NAV_WORK) else editor.putString(KEY_NAV_WORK, encodePlace(place.copy(tag = "work")))
+        editor.apply()
+    }
+
+    fun getSavedPlaces(): List<SavedPlace> = decodePlaceList(prefs.getString(KEY_NAV_SAVED, null))
+
+    fun addSavedPlace(place: SavedPlace) {
+        val current = getSavedPlaces().toMutableList()
+        val idx = current.indexOfFirst { it.sameSpot(place) }
+        if (idx >= 0) {
+            current[idx] = place
+        } else {
+            current.add(0, place)
+        }
+        prefs.edit().putString(KEY_NAV_SAVED, encodePlaceList(current)).apply()
+    }
+
+    fun removeSavedPlace(index: Int) {
+        val current = getSavedPlaces().toMutableList()
+        if (index !in current.indices) return
+        current.removeAt(index)
+        prefs.edit().putString(KEY_NAV_SAVED, encodePlaceList(current)).apply()
+    }
+
+    fun getRecentPlaces(): List<SavedPlace> = decodePlaceList(prefs.getString(KEY_NAV_RECENTS, null))
+
+    fun addRecentPlace(place: SavedPlace) {
+        val current = getRecentPlaces().filterNot { it.sameSpot(place) }.toMutableList()
+        current.add(0, place)
+        prefs.edit().putString(KEY_NAV_RECENTS, encodePlaceList(current.take(MAX_RECENT_PLACES))).apply()
+    }
+
+    fun clearRecentPlaces() {
+        prefs.edit().remove(KEY_NAV_RECENTS).apply()
+    }
+
+    // --- Parked Vehicle Location ---
+
+    fun getParkedLocation(): ParkedLocation? {
+        if (!load().vehicleLocationEnabled) return null
+        val raw = prefs.getString(KEY_PARKED_LOCATION, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            ParkedLocation(
+                latitude = obj.getDouble("lat"),
+                longitude = obj.getDouble("lon"),
+                timestampMs = obj.getLong("ts"),
+            )
+        }.getOrNull()
+    }
+
+    fun saveParkedLocation(location: ParkedLocation) {
+        if (!load().vehicleLocationEnabled) return
+        val json = JSONObject().apply {
+            put("lat", location.latitude)
+            put("lon", location.longitude)
+            put("ts", location.timestampMs)
+        }.toString()
+        prefs.edit().putString(KEY_PARKED_LOCATION, json).apply()
+    }
+
+    fun clearParkedLocation() {
+        prefs.edit().remove(KEY_PARKED_LOCATION).apply()
+    }
+
+    private fun encodePlace(place: SavedPlace): String {
+        return JSONObject().apply {
+            put("name", place.name)
+            put("address", place.address)
+            put("lat", place.latitude)
+            put("lon", place.longitude)
+            put("tag", place.tag)
+        }.toString()
+    }
+
+    private fun decodePlace(raw: String?): SavedPlace? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            SavedPlace(
+                name = obj.optString("name", "Saved Place"),
+                address = obj.optString("address", ""),
+                latitude = obj.getDouble("lat"),
+                longitude = obj.getDouble("lon"),
+                tag = obj.optString("tag", ""),
+            )
+        }.getOrNull()
+    }
+
+    private fun encodePlaceList(list: List<SavedPlace>): String {
+        val arr = JSONArray()
+        list.forEach { p -> arr.put(JSONObject(encodePlace(p))) }
+        return arr.toString()
+    }
+
+    private fun decodePlaceList(raw: String?): List<SavedPlace> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                decodePlace(obj.toString())
+            }
+        }.getOrDefault(emptyList())
+    }
+
     companion object {
+        private const val MAX_RECENT_PLACES = 10
+
         private const val KEY_MANUAL_HOST = "manual_host"
         private const val KEY_LAST_HOST = "last_known_host"
         private const val KEY_PORT = "webrtcd_port"
@@ -92,5 +347,25 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_HUD_LAYOUT = "hud_layout"
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_GENERATION = "openpilot_generation"
+        private const val KEY_VIDEO_SCALE = "video_scale_mode"
+        private const val KEY_SPEED_LIMIT_STYLE = "speed_limit_style"
+        private const val KEY_LEAD_STYLE = "lead_indicator_style"
+        private const val KEY_CLOCK_MODE = "clock_mode"
+        private const val KEY_SEC_ROAD_NAME = "sec_road_name"
+        private const val KEY_SEC_SPEED_LIMIT = "sec_speed_limit"
+        private const val KEY_SEC_TORQUE_BAR = "sec_torque_bar"
+        private const val KEY_SEC_CONFIDENCE_BALL = "sec_confidence_ball"
+        private const val KEY_SEC_NAV_GUIDANCE = "sec_nav_guidance"
+        private const val KEY_SEC_STATUS_BAR = "sec_status_bar"
+        private const val KEY_AUTO_OPEN_LIVE = "auto_open_live_view"
+        private const val KEY_VEHICLE_LOCATION = "vehicle_location_enabled"
+        private const val KEY_SPOKEN_NAV = "spoken_nav_guidance"
+        private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"
+        private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
+        private const val KEY_NAV_HOME = "nav_home_place"
+        private const val KEY_NAV_WORK = "nav_work_place"
+        private const val KEY_NAV_SAVED = "nav_saved_places"
+        private const val KEY_NAV_RECENTS = "nav_recent_places"
+        private const val KEY_PARKED_LOCATION = "parked_location"
     }
 }

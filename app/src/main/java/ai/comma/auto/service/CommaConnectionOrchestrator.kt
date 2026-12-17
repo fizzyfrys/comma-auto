@@ -3,13 +3,21 @@ package ai.comma.auto.service
 import ai.comma.auto.discovery.CommaDiscoveryManager
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
+import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
-import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
+import ai.comma.auto.model.SpeedLimitStyle
+import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.protocol.CerealJsonAdapter
+import ai.comma.auto.recording.ClipStore
+import ai.comma.auto.recording.HudVideoRecorder
+import ai.comma.auto.recording.RecordedClip
+import ai.comma.auto.server.BrowserViewServer
 import ai.comma.auto.simulation.DemoTelemetrySimulator
 import ai.comma.auto.webrtc.WebRtcListener
 import ai.comma.auto.webrtc.WebRtcStreamClient
@@ -35,8 +43,9 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Coordinates discovery, WebRTC video + cereal data-channel streaming, reconnection on
- * Wi-Fi/hotspot drops or vehicle restarts, speed-based camera switching, and Demo Mode.
+ * Coordinates discovery, WebRTC video + cereal data-channel streaming, DataWatchdog recovery,
+ * DriveInsights tracking, Live Copy MP4 recording, Browser View server, spoken nav prompts,
+ * speed-based camera switching, and Demo Mode.
  * Shared across both Android Auto CarAppService and the companion phone UI.
  */
 class CommaConnectionOrchestrator(
@@ -47,14 +56,52 @@ class CommaConnectionOrchestrator(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val uiState = OpenpilotUiState()
+    val clipStore = ClipStore(appContext)
+    val driveInsights = DriveInsightsRepository(appContext)
+
     private val discoveryManager = CommaDiscoveryManager(appContext)
     private val simulator = DemoTelemetrySimulator(uiState)
+    private val watchdog = DataWatchdog()
+    private val navSpeechEngine = NavSpeechEngine(appContext)
     private val latestVideoBitmap = AtomicReference<Bitmap?>(null)
 
-    private val adapter = CerealJsonAdapter { disconnectReason ->
-        logStatus("Server disconnect: $disconnectReason")
-        scheduleReconnect("Disconnected by comma ($disconnectReason)")
-    }
+    private val lastInsightSampleMs = AtomicLong(0L)
+    private val lastParkedSaveMs = AtomicLong(0L)
+    private val takeoverPauseUntilMs = AtomicLong(0L)
+
+    @Volatile
+    private var activeSettings: CommaSettings = settingsRepo.load()
+
+    private val videoRecorder = HudVideoRecorder(
+        clipStore = clipStore,
+        snapshotProvider = { uiState.snapshot() },
+        videoBitmapProvider = { latestVideoBitmap.get() },
+        showBadgesProvider = { activeSettings.showTelemetryBadges },
+        onStateChanged = { recording, sec -> uiState.setRecordingState(recording, sec) },
+        onLog = { msg -> logStatus(msg) },
+    )
+
+    private val browserViewServer = BrowserViewServer(
+        snapshotProvider = { uiState.snapshot() },
+        videoBitmapProvider = { latestVideoBitmap.get() },
+        showBadgesProvider = { activeSettings.showTelemetryBadges },
+        ipAddressProvider = { discoveryManager.selectBestLanIpv4() },
+        onLog = { msg -> logStatus(msg) },
+    )
+
+    private val adapter = CerealJsonAdapter(
+        onDisconnectMessage = { disconnectReason ->
+            logStatus("Server disconnect: $disconnectReason")
+            if (DataWatchdog.isTakeover(disconnectReason)) {
+                takeoverPauseUntilMs.set(System.currentTimeMillis() + TAKEOVER_PAUSE_MS)
+                logStatus("Another viewer took over — waiting 15s before reconnecting")
+            }
+            scheduleReconnect("Disconnected by comma ($disconnectReason)")
+        },
+        onNavInstructionUpdate = {
+            navSpeechEngine.maybeSpeak(uiState.snapshot(), activeSettings.spokenNavGuidance)
+        },
+    )
 
     private val clientRefCount = AtomicInteger(0)
     private val sessionEpoch = AtomicInteger(0)
@@ -64,9 +111,6 @@ class CommaConnectionOrchestrator(
     private val videoFrameCount = AtomicInteger(0)
     private val telemetryMsgCount = AtomicInteger(0)
     private val fpsWindowStartMs = AtomicLong(System.currentTimeMillis())
-
-    @Volatile
-    private var activeSettings: CommaSettings = settingsRepo.load()
 
     private val webRtcClient = WebRtcStreamClient(
         context = appContext,
@@ -80,10 +124,15 @@ class CommaConnectionOrchestrator(
 
             override fun onTelemetryMessage(message: String) {
                 telemetryMsgCount.incrementAndGet()
+                if (watchdog.onData()) {
+                    uiState.setTelemetryStale(false)
+                    logStatus("Telemetry stream resumed")
+                }
                 val updated = adapter.apply(uiState, message)
                 updateFpsWindow()
                 if (updated) {
                     evaluateAutoCameraSwitch()
+                    trackDriveInsightsAndParkedLocation()
                 }
             }
 
@@ -91,6 +140,8 @@ class CommaConnectionOrchestrator(
                 logStatus("PeerConnection: $state")
                 when (state) {
                     PeerConnection.PeerConnectionState.CONNECTED -> {
+                        watchdog.connected()
+                        uiState.setTelemetryStale(false)
                         uiState.setConnectionState(
                             phase = ConnectionPhase.CONNECTED,
                             connected = true,
@@ -101,6 +152,8 @@ class CommaConnectionOrchestrator(
                     PeerConnection.PeerConnectionState.FAILED,
                     PeerConnection.PeerConnectionState.DISCONNECTED,
                     PeerConnection.PeerConnectionState.CLOSED -> {
+                        driveInsights.markSessionEnded()
+                        navSpeechEngine.reset()
                         if (!activeSettings.demoMode && clientRefCount.get() > 0) {
                             scheduleReconnect("WebRTC $state")
                         }
@@ -117,16 +170,19 @@ class CommaConnectionOrchestrator(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (clientRefCount.get() > 0 && !activeSettings.demoMode) {
-                logStatus("Wi-Fi / network available — refreshing connection")
+            val snap = uiState.snapshot()
+            val healthy = snap.isConnected && !snap.telemetryStale && webRtcClient.isDataChannelOpen()
+            if (clientRefCount.get() > 0 && !activeSettings.demoMode && !healthy) {
+                logStatus("Network available — refreshing connection")
                 reconnectNow()
             }
         }
 
         override fun onLost(network: Network) {
             if (clientRefCount.get() > 0 && !activeSettings.demoMode) {
-                logStatus("Network lost — waiting to reconnect")
-                uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
+                // In Wireless AA (STA+AP) or Tailscale VPN, secondary interfaces can change
+                // without affecting the active SoftAP/VPN path; let DataWatchdog + WebRTC decide.
+                logStatus("Network interface lost — monitoring active stream")
             }
         }
     }
@@ -138,6 +194,18 @@ class CommaConnectionOrchestrator(
     fun currentSettings(): CommaSettings = activeSettings
 
     fun currentVideoBitmap(): Bitmap? = latestVideoBitmap.get()
+
+    fun isWatchdogStale(): Boolean = watchdog.isStale
+
+    fun watchdogRestarts(): Int = watchdog.restarts
+
+    fun networkTopologySummary(): String = discoveryManager.detectNetworkTopologySummary()
+
+    fun bestLanIpv4(): String? = discoveryManager.selectBestLanIpv4()
+
+    fun isRecording(): Boolean = videoRecorder.isRecording()
+
+    fun isBrowserViewRunning(): Boolean = browserViewServer.isRunning()
 
     fun updateSettings(transform: (CommaSettings) -> CommaSettings): CommaSettings {
         val updated = settingsRepo.update(transform)
@@ -196,6 +264,30 @@ class CommaConnectionOrchestrator(
         return next
     }
 
+    fun cycleVideoScaleMode(): VideoScaleMode {
+        val next = activeSettings.videoScaleMode.next()
+        updateSettings { it.copy(videoScaleMode = next) }
+        return next
+    }
+
+    fun cycleSpeedLimitStyle(): SpeedLimitStyle {
+        val next = activeSettings.speedLimitStyle.next()
+        updateSettings { it.copy(speedLimitStyle = next) }
+        return next
+    }
+
+    fun cycleLeadIndicatorStyle(): LeadIndicatorStyle {
+        val next = activeSettings.leadIndicatorStyle.next()
+        updateSettings { it.copy(leadIndicatorStyle = next) }
+        return next
+    }
+
+    fun cycleClockMode(): ClockMode {
+        val next = activeSettings.clockMode.next()
+        updateSettings { it.copy(clockMode = next) }
+        return next
+    }
+
     fun toggleDemoMode(): Boolean {
         val next = !activeSettings.demoMode
         updateSettings { it.copy(demoMode = next) }
@@ -206,6 +298,76 @@ class CommaConnectionOrchestrator(
         val next = !activeSettings.isMetric
         updateSettings { it.copy(isMetric = next) }
         return next
+    }
+
+    fun startRecording(): Boolean {
+        return videoRecorder.start(scope)
+    }
+
+    suspend fun stopRecording(): RecordedClip? {
+        val limitBytes = activeSettings.recordingStorageLimitGb.toLong() * 1024L * 1024L * 1024L
+        return videoRecorder.stop(limitBytes)
+    }
+
+    fun stopRecordingAsync() {
+        scope.launch {
+            stopRecording()
+        }
+    }
+
+    fun toggleRecording(): Boolean {
+        return if (videoRecorder.isRecording()) {
+            stopRecordingAsync()
+            false
+        } else {
+            startRecording()
+        }
+    }
+
+    fun toggleBrowserView(): String? {
+        return if (browserViewServer.isRunning()) {
+            browserViewServer.stop()
+            uiState.setBrowserViewUrl(null)
+            null
+        } else {
+            val url = browserViewServer.start(scope)
+            uiState.setBrowserViewUrl(url)
+            url
+        }
+    }
+
+    fun sendDestination(place: SavedPlace): Boolean {
+        val sent = webRtcClient.sendNavDestination(
+            latitude = place.latitude,
+            longitude = place.longitude,
+            placeName = place.name,
+            placeDetails = place.address,
+        )
+        if (sent) {
+            settingsRepo.addRecentPlace(place)
+            logStatus("Sent destination: ${place.name}")
+        } else {
+            logStatus("Cannot send destination (WebRTC DataChannel not open)")
+        }
+        return sent
+    }
+
+    fun clearDestination(): Boolean {
+        val cleared = webRtcClient.clearNavDestination()
+        if (cleared) {
+            logStatus("Cleared destination on comma")
+        }
+        return cleared
+    }
+
+    fun buildDiagnosticsBundle(): String {
+        return DiagnosticsBundleBuilder.buildReport(
+            snapshot = uiState.snapshot(),
+            settings = activeSettings,
+            insights = driveInsights.summary(),
+            watchdogStale = watchdog.isStale,
+            watchdogRestarts = watchdog.restarts,
+        )
     }
 
     fun acquireClient() {
@@ -238,7 +400,44 @@ class CommaConnectionOrchestrator(
             hudLayout = settings.hudLayout,
             nightMode = settings.nightMode,
             generation = settings.generation,
+            videoScaleMode = settings.videoScaleMode,
+            speedLimitStyle = settings.speedLimitStyle,
+            leadIndicatorStyle = settings.leadIndicatorStyle,
+            clockMode = settings.clockMode,
+            hudSections = settings.hudSections,
         )
+    }
+
+    private fun trackDriveInsightsAndParkedLocation() {
+        if (activeSettings.demoMode) return
+        val snap = uiState.snapshot()
+        if (snap.phase != ConnectionPhase.CONNECTED) return
+        val now = System.currentTimeMillis()
+        val prev = lastInsightSampleMs.get()
+        if (prev == 0L) {
+            lastInsightSampleMs.set(now)
+        } else {
+            val dtSec = (now - prev) / 1000.0
+            if (dtSec >= 0.45) {
+                lastInsightSampleMs.set(now)
+                driveInsights.recordLiveSample(snap.vEgo, snap.isEngaged, dtSec, now)
+            }
+        }
+
+        if (activeSettings.vehicleLocationEnabled && snap.gpsFix) {
+            val minInterval = if (snap.vEgo < 0.8) 3_000L else 10_000L
+            val prevSave = lastParkedSaveMs.get()
+            if (now - prevSave >= minInterval) {
+                lastParkedSaveMs.set(now)
+                settingsRepo.saveParkedLocation(
+                    ai.comma.auto.service.ParkedLocation(
+                        latitude = snap.gpsLat,
+                        longitude = snap.gpsLon,
+                        timestampMs = now,
+                    ),
+                )
+            }
+        }
     }
 
     private fun startConnectionLoop() {
@@ -247,6 +446,7 @@ class CommaConnectionOrchestrator(
             latestVideoBitmap.set(null)
             webRtcClient.close()
             adapter.reset()
+            watchdog.reset()
             uiState.resetTelemetry()
             simulator.start(scope)
             return
@@ -258,9 +458,18 @@ class CommaConnectionOrchestrator(
         connectionLoopJob = scope.launch {
             var retryAttempt = 0
             while (isActive && epoch == sessionEpoch.get() && clientRefCount.get() > 0 && !activeSettings.demoMode) {
+                val pauseRemaining = takeoverPauseUntilMs.get() - System.currentTimeMillis()
+                if (pauseRemaining > 0L) {
+                    delay(minOf(pauseRemaining, TAKEOVER_PAUSE_MS))
+                    takeoverPauseUntilMs.set(0L)
+                    continue
+                }
+
                 val cfg = activeSettings
                 adapter.reset()
+                watchdog.reset()
                 latestVideoBitmap.set(null)
+                lastInsightSampleMs.set(0L)
 
                 val targetHost = resolveTargetHost(cfg)
                 if (targetHost == null) {
@@ -286,6 +495,7 @@ class CommaConnectionOrchestrator(
                     )
                     settingsRepo.update { it.copy(lastKnownHost = targetHost) }
                     activeSettings = settingsRepo.load()
+                    watchdog.connected()
                     true
                 } catch (e: Exception) {
                     logStatus("Connect failed ($targetHost): ${e.message ?: e.javaClass.simpleName}")
@@ -302,9 +512,23 @@ class CommaConnectionOrchestrator(
                 }
 
                 retryAttempt = 0
-                // Monitor until PeerConnection leaves healthy states or reconnect requested
+                // Monitor DataWatchdog every 500ms until PeerConnection drops or session restarts
                 while (isActive && epoch == sessionEpoch.get() && clientRefCount.get() > 0 && !activeSettings.demoMode) {
-                    delay(1_000L)
+                    delay(500L)
+                    if (uiState.snapshot().phase == ConnectionPhase.CONNECTED) {
+                        when (watchdog.check()) {
+                            WatchdogAction.STALE -> {
+                                uiState.setTelemetryStale(true)
+                                logStatus("Telemetry paused — waiting for cereal data...")
+                            }
+                            WatchdogAction.RESTART -> {
+                                logStatus("Telemetry stalled — restarting WebRTC session...")
+                                webRtcClient.close()
+                                break
+                            }
+                            WatchdogAction.NONE -> Unit
+                        }
+                    }
                 }
             }
         }
@@ -385,11 +609,22 @@ class CommaConnectionOrchestrator(
         simulator.stop()
         webRtcClient.close()
         latestVideoBitmap.set(null)
+        driveInsights.markSessionEnded()
+        navSpeechEngine.reset()
+        lastInsightSampleMs.set(0L)
     }
 
     private fun stopEverything() {
         stopConnectionWorkOnly()
+        if (videoRecorder.isRecording()) {
+            stopRecordingAsync()
+        }
+        if (browserViewServer.isRunning()) {
+            browserViewServer.stop()
+            uiState.setBrowserViewUrl(null)
+        }
         adapter.reset()
+        watchdog.reset()
         uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
     }
 
@@ -399,6 +634,10 @@ class CommaConnectionOrchestrator(
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             val req = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .build()
             cm.registerNetworkCallback(req, networkCallback)
             networkCallbackRegistered = true
@@ -425,5 +664,6 @@ class CommaConnectionOrchestrator(
     companion object {
         private const val WIDE_CAM_MAX_SPEED_MS = 10.0
         private const val ROAD_CAM_MIN_SPEED_MS = 15.0
+        private const val TAKEOVER_PAUSE_MS = 15_000L
     }
 }
