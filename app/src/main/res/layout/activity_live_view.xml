@@ -4,7 +4,6 @@
     android:id="@+id/liveViewRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000"
     android:keepScreenOn="true">
 
     <ai.comma.auto.ui.LiveHudPreviewView
@@ -30,7 +29,7 @@
         android:paddingTop="6dp"
         android:paddingEnd="12dp"
         android:paddingBottom="6dp"
-        android:text="LIVE HUD"
+        android:text="@string/live_status_pill_default"
         android:textColor="@color/comma_text_primary"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -66,7 +65,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="Cam: Auto"
+                android:text="@string/label_cam_fmt"
                 android:textColor="@color/comma_text_primary"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_border" />
@@ -81,7 +80,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="Layout: Full"
+                android:text="@string/label_hud_fmt"
                 android:textColor="@color/comma_text_primary"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_border" />
@@ -96,7 +95,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="Details"
+                android:text="@string/action_details"
                 android:textColor="@color/comma_cyan"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_cyan" />
@@ -111,7 +110,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="Record"
+                android:text="@string/action_record"
                 android:textColor="@color/comma_text_primary"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_border" />
@@ -126,7 +125,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="PiP"
+                android:text="@string/action_pip"
                 android:textColor="@color/comma_text_primary"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_border" />
@@ -141,7 +140,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:text="Browser"
+                android:text="@string/action_browser"
                 android:textColor="@color/comma_text_primary"
                 android:textSize="12sp"
                 app:strokeColor="@color/comma_border" />
@@ -155,7 +154,7 @@
                 android:insetBottom="0dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
-                android:text="Exit"
+                android:text="@string/action_exit"
                 android:textColor="@color/comma_amber"
                 android:textSize="12sp" />
         </LinearLayout>

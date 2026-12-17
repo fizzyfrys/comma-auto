@@ -1,5 +1,6 @@
 package ai.comma.auto.webrtc
 
+import ai.comma.auto.model.WebRtcLinkStats
 import android.content.Context
 import android.graphics.Bitmap
 import kotlinx.coroutines.CompletableDeferred
@@ -16,6 +17,7 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsReport
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
@@ -27,6 +29,74 @@ import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
+
+class WebRtcStatsParser {
+    private var prevVideoBytes: Long = -1L
+    private var prevTimestampMs: Long = -1L
+
+    fun reset() {
+        prevVideoBytes = -1L
+        prevTimestampMs = -1L
+    }
+
+    fun parse(report: RTCStatsReport, nowMs: Long = System.currentTimeMillis()): WebRtcLinkStats {
+        val entries = report.statsMap.values.map { stats -> stats.type to stats.members }
+        return parseMaps(entries, nowMs)
+    }
+
+    internal fun parseMaps(
+        stats: Collection<Pair<String, Map<String, Any>>>,
+        nowMs: Long,
+    ): WebRtcLinkStats {
+        var rttMs = -1
+        var bytesReceived = -1L
+        var packetsLost = 0L
+        var jitterMs = 0
+
+        for ((type, members) in stats) {
+            if (type == "candidate-pair") {
+                val state = members["state"]?.toString().orEmpty()
+                val nominated = members["nominated"] as? Boolean ?: false
+                if (state == "succeeded" || nominated) {
+                    val rttSec = (members["currentRoundTripTime"] as? Number)?.toDouble()
+                    if (rttSec != null && rttSec.isFinite() && rttSec >= 0.0) {
+                        rttMs = (rttSec * 1000.0).roundToInt().coerceAtLeast(0)
+                    }
+                }
+            } else if (type == "inbound-rtp") {
+                val kind = (members["kind"] ?: members["mediaType"])?.toString().orEmpty()
+                if (kind == "video") {
+                    val bytes = (members["bytesReceived"] as? Number)?.toLong() ?: -1L
+                    if (bytes >= 0L) bytesReceived = bytes
+                    packetsLost = (members["packetsLost"] as? Number)?.toLong() ?: 0L
+                    val jitterSec = (members["jitter"] as? Number)?.toDouble() ?: 0.0
+                    if (jitterSec.isFinite() && jitterSec >= 0.0) {
+                        jitterMs = (jitterSec * 1000.0).roundToInt().coerceAtLeast(0)
+                    }
+                }
+            }
+        }
+
+        var bitrateKbps = 0
+        if (bytesReceived >= 0L) {
+            if (prevVideoBytes in 0L..bytesReceived && nowMs > prevTimestampMs && prevTimestampMs > 0L) {
+                val deltaBytes = bytesReceived - prevVideoBytes
+                val deltaMs = (nowMs - prevTimestampMs).coerceAtLeast(1L)
+                bitrateKbps = ((deltaBytes * 8.0) / deltaMs.toDouble()).roundToInt().coerceAtLeast(0)
+            }
+            prevVideoBytes = bytesReceived
+            prevTimestampMs = nowMs
+        }
+
+        return WebRtcLinkStats(
+            rttMs = rttMs,
+            videoBitrateKbps = bitrateKbps,
+            packetsLost = packetsLost,
+            jitterMs = jitterMs,
+        )
+    }
+}
 
 interface WebRtcListener {
     fun onVideoBitmap(bitmap: Bitmap)
@@ -41,6 +111,7 @@ class WebRtcStreamClient(
     private val listener: WebRtcListener,
 ) {
     private val converter = I420BitmapConverter()
+    private val statsParser = WebRtcStatsParser()
     private val connectGeneration = AtomicInteger(0)
     private val lock = Any()
 
@@ -182,6 +253,18 @@ class WebRtcStreamClient(
         listener.onStatusLog("WebRTC remote SDP applied, awaiting media...")
     }
 
+    fun pollStats(onStats: (WebRtcLinkStats) -> Unit) {
+        val pc = synchronized(lock) { peerConnection } ?: return
+        val gen = connectGeneration.get()
+        runCatching {
+            pc.getStats { report ->
+                if (gen == connectGeneration.get() && report != null) {
+                    onStats(statsParser.parse(report))
+                }
+            }
+        }
+    }
+
     fun isDataChannelOpen(): Boolean {
         val dc = synchronized(lock) { dataChannel } ?: return false
         return dc.state() == DataChannel.State.OPEN
@@ -282,6 +365,7 @@ class WebRtcStreamClient(
     }
 
     private fun closeInternal() {
+        statsParser.reset()
         val pc: PeerConnection?
         val dc: DataChannel?
         val track: VideoTrack?

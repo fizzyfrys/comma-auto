@@ -249,30 +249,41 @@ class LiveViewActivity : AppCompatActivity() {
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
 
-        btnLiveCam.text = "Cam: ${settings.cameraMode.displayName}"
-        btnLiveLayout.text = "Layout: ${settings.hudLayout.displayName}"
-        btnLiveDetails.text = if (detailsMode) "HUD View" else "Details"
-        btnLiveRecord.text = if (snap.isRecording) "REC ${snap.recordingDurationSec}s" else "Record"
+        btnLiveCam.text = getString(R.string.label_cam_fmt, settings.cameraMode.displayName)
+        btnLiveLayout.text = getString(R.string.label_hud_fmt, settings.hudLayout.displayName)
+        btnLiveDetails.text = getString(
+            if (detailsMode) R.string.action_hud_view else R.string.action_details,
+        )
+        btnLiveRecord.text = if (snap.isRecording) {
+            getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
+        } else {
+            getString(R.string.action_record)
+        }
         btnLiveRecord.setTextColor(
             getColor(if (snap.isRecording) R.color.comma_red else R.color.comma_text_primary),
         )
-        btnLiveBrowser.text = if (snap.browserViewUrl != null) "Browser On" else "Browser"
+        btnLiveBrowser.text = getString(
+            if (snap.browserViewUrl != null) R.string.action_browser_on else R.string.action_browser,
+        )
         btnLiveBrowser.setTextColor(
             getColor(if (snap.browserViewUrl != null) R.color.comma_green else R.color.comma_text_primary),
         )
 
         val parts = mutableListOf<String>()
-        parts += snap.phase.label.uppercase()
+        parts += snap.phase.label.uppercase(java.util.Locale.US)
         if (snap.videoFps > 0 || snap.telemetryFps > 0) {
-            parts += "${snap.videoFps}fps / ${snap.telemetryFps}Hz"
+            parts += getString(R.string.live_fps_hz_fmt, snap.videoFps, snap.telemetryFps)
+        }
+        if (snap.linkStats.rttMs >= 0) {
+            parts += getString(R.string.live_rtt_fmt, snap.linkStats.rttMs)
         }
         if (snap.isRecording) {
-            parts += "REC ${snap.recordingDurationSec}s"
+            parts += getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
         }
         if (snap.browserViewUrl != null) {
-            parts += "Web: ${snap.browserViewUrl} (tap to copy)"
+            parts += getString(R.string.live_web_pill_fmt, snap.browserViewUrl)
         }
-        txtLiveStatusPill.text = parts.joinToString(" \u00B7 ")
+        txtLiveStatusPill.text = parts.joinToString(" · ")
     }
 
     private fun applyImmersiveMode() {

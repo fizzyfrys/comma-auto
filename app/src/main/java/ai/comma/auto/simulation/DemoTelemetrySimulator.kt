@@ -61,6 +61,14 @@ class DemoTelemetrySimulator(
             calibHeight = doubleArrayOf(1.22),
             calPerc = 100,
         )
+        uiState.applyLinkStats(
+            ai.comma.auto.model.WebRtcLinkStats(
+                rttMs = 12,
+                videoBitrateKbps = 4200,
+                packetsLost = 0L,
+                jitterMs = 2,
+            ),
+        )
 
         simJob = scope.launch {
             while (isActive) {

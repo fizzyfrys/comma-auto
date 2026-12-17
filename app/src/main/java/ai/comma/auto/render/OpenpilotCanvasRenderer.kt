@@ -1206,8 +1206,13 @@ class OpenpilotCanvasRenderer {
 
         val camLabel = snapshot.streamType.label
         val fpsStr = if (snapshot.videoFps > 0) "${snapshot.videoFps} FPS" else "${snapshot.telemetryFps} Hz"
-        val devicePart = snapshot.friendlyDeviceName.takeIf { it.isNotEmpty() }?.let { " • $it" } ?: ""
-        val prefixText = "$camLabel • $fpsStr$devicePart"
+        val devicePart = if (safeRect.width() >= 760f) {
+            snapshot.friendlyDeviceName.takeIf { it.isNotEmpty() }?.let { " • $it" } ?: ""
+        } else {
+            ""
+        }
+        val rttPart = if (snapshot.linkStats.rttMs >= 0) " • ${snapshot.linkStats.rttMs}ms" else ""
+        val prefixText = "$camLabel • $fpsStr$devicePart$rttPart"
         val tempText = if (snapshot.maxTempC > 0.0) " • ${snapshot.maxTempC.roundToInt()}°C" else ""
         val tempColor = when {
             snapshot.maxTempC >= 92.0 || snapshot.thermalStatus == "red" || snapshot.thermalStatus == "danger" ->
@@ -1217,11 +1222,18 @@ class OpenpilotCanvasRenderer {
             else -> 0xDDFFFFFF.toInt()
         }
 
-        textPaint.textSize = max(11f, 26f * scale)
+        textPaint.textSize = max(9f, 25f * scale)
         textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-        val prefixW = textPaint.measureText(prefixText)
-        val tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
-        val detailW = prefixW + tempW + padH * 1.5f
+        var prefixW = textPaint.measureText(prefixText)
+        var tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
+        var detailW = prefixW + tempW + padH * 1.4f
+        val maxPillW = safeRect.width() * 0.36f
+        if (detailW > maxPillW && detailW > 1f) {
+            textPaint.textSize = (textPaint.textSize * (maxPillW / detailW)).coerceAtLeast(8f)
+            prefixW = textPaint.measureText(prefixText)
+            tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
+            detailW = prefixW + tempW + padH * 1.2f
+        }
         val detailTop = statusRect.bottom + 14f * scale
         val detailH = 50f * scale
         val detailRect = RectF(right - detailW, detailTop, right, detailTop + detailH)
@@ -2045,14 +2057,24 @@ class OpenpilotCanvasRenderer {
             ConnectionPhase.CONNECTING -> "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
             else -> "Waiting for openpilot stream…"
         }
-        val titleY = safeRect.centerY() - 80f * scale
+        val titleY = safeRect.centerY() - 96f * scale
         canvas.drawText(title, safeRect.centerX(), titleY, textPaint)
+
+        var y = titleY + 46f * scale
+        if (snapshot.topologySummary.isNotEmpty()) {
+            val isWarn = snapshot.topologySummary.contains("P2P only", ignoreCase = true) ||
+                snapshot.topologySummary.contains("No local Wi-Fi", ignoreCase = true)
+            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.color = if (isWarn) 0xFFFFCA28.toInt() else 0xFF80D8A6.toInt()
+            textPaint.textSize = max(11f, 25f * scale)
+            canvas.drawText(snapshot.topologySummary, safeRect.centerX(), y, textPaint)
+            y += 40f * scale
+        }
 
         val logs = snapshot.connectionLog.takeLast(6)
         textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         textPaint.color = 0x88FFFFFF.toInt()
         textPaint.textSize = max(11f, 26f * scale)
-        var y = titleY + 54f * scale
         for (line in logs) {
             canvas.drawText(line, safeRect.centerX(), y, textPaint)
             y += 34f * scale

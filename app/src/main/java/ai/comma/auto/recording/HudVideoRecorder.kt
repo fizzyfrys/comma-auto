@@ -137,9 +137,10 @@ class HudVideoRecorder(
 
             while (isActive && recording.get()) {
                 val snap = snapshotProvider()
-                val bmp = videoBitmapProvider()
+                val bmp = videoBitmapProvider()?.takeUnless { it.isRecycled }
                 val showBadges = showBadgesProvider()
-                val canvas = inputSurface.lockCanvas(null)
+                val canvas = runCatching { inputSurface.lockHardwareCanvas() }
+                    .getOrElse { inputSurface.lockCanvas(null) }
                 try {
                     renderer.render(
                         canvas = canvas,

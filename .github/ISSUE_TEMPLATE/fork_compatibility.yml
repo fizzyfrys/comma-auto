@@ -1,0 +1,24 @@
+name: openpilot Fork Compatibility
+description: Request cereal telemetry fields or fork support (e.g., sunnypilot, frogpilot, dragonpilot)
+title: "[Fork]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: fork
+    attributes:
+      label: Fork name & branch / version
+      placeholder: "e.g., sunnypilot staging-c3, frogpilot dev"
+    validations:
+      required: true
+  - type: textarea
+    id: fields
+    attributes:
+      label: Telemetry services / JSON fields to support
+      placeholder: "e.g., custom service keys or cereal fields from webrtcd data channel"
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample redacted JSON payload (if available)
+      render: json

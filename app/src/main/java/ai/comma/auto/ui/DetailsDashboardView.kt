@@ -451,14 +451,15 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas.drawText("${laneLabels[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 23f * u, textPaint)
         }
 
-        // Bottom device health strip
+        // Bottom device health & link strip
         val healthY = laneBarTop + 44f * u
         val cpu = if (snap.cpuTempC > 0) "${snap.cpuTempC.roundToInt()}°C" else "–"
         val mem = if (snap.memoryUsagePercent > 0) "${snap.memoryUsagePercent}%" else "–"
         val disk = if (snap.deviceSeen) "${(100 - snap.freeSpacePercent).roundToInt()}%" else "–"
         val pwr = if (snap.powerDrawW > 0) "${String.format(Locale.US, "%.1f", snap.powerDrawW)}W" else "–"
+        val linkPart = if (snap.linkStats.rttMs >= 0) " • ${snap.linkStats.rttMs}ms" else ""
         drawKvRow(canvas, innerL, healthY, innerW, u, "CPU / MEM / DISK", "$cpu • $mem • $disk", Color.WHITE)
-        drawKvRow(canvas, innerL, healthY + 22f * u, innerW, u, "PWR / CAL / GEAR", "$pwr • ${snap.calPerc}% • ${snap.gearShifter.uppercase(Locale.US).ifEmpty { "–" }}", Color.WHITE)
+        drawKvRow(canvas, innerL, healthY + 22f * u, innerW, u, "PWR / CAL / LINK", "$pwr • ${snap.calPerc}% • ${snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { "–" }}$linkPart", Color.WHITE)
     }
 
     private fun drawDualTraceChart(

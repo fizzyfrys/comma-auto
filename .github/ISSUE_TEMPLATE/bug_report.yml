@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a playback, Android Auto projection, or WebRTC connection bug in CommaAuto
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Please attach a redacted diagnostics bundle from **Drives & Diagnostics -> Share Redacted Diagnostics Bundle** whenever possible.
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model & Android version
+      placeholder: "e.g., Pixel 9 Pro · Android 15"
+    validations:
+      required: true
+  - type: input
+    id: headunit
+    attributes:
+      label: Car / Head Unit & Android Auto connection type
+      placeholder: "e.g., 2024 Honda Civic · Wireless Android Auto (Coolwalk)"
+    validations:
+      required: true
+  - type: input
+    id: comma
+    attributes:
+      label: comma device & fork version
+      placeholder: "e.g., comma 4 · sunnypilot / openpilot 1.0+"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened vs. expected behavior?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted Diagnostics Bundle / Connection Log
+      render: text

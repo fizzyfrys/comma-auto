@@ -81,11 +81,15 @@ class CommaConnectionOrchestrator(
         onLog = { msg -> logStatus(msg) },
     )
 
+    @Volatile
+    private var autoStartedRecording: Boolean = false
+
     private val browserViewServer = BrowserViewServer(
         snapshotProvider = { uiState.snapshot() },
         videoBitmapProvider = { latestVideoBitmap.get() },
         showBadgesProvider = { activeSettings.showTelemetryBadges },
         ipAddressProvider = { discoveryManager.selectBestLanIpv4() },
+        onAction = { cmd -> handleBrowserAction(cmd) },
         onLog = { msg -> logStatus(msg) },
     )
 
@@ -170,6 +174,7 @@ class CommaConnectionOrchestrator(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            refreshTopologySummary()
             val snap = uiState.snapshot()
             val healthy = snap.isConnected && !snap.telemetryStale && webRtcClient.isDataChannelOpen()
             if (clientRefCount.get() > 0 && !activeSettings.demoMode && !healthy) {
@@ -179,6 +184,7 @@ class CommaConnectionOrchestrator(
         }
 
         override fun onLost(network: Network) {
+            refreshTopologySummary()
             if (clientRefCount.get() > 0 && !activeSettings.demoMode) {
                 // In Wireless AA (STA+AP) or Tailscale VPN, secondary interfaces can change
                 // without affecting the active SoftAP/VPN path; let DataWatchdog + WebRTC decide.
@@ -189,6 +195,7 @@ class CommaConnectionOrchestrator(
 
     init {
         applySettingsToState(activeSettings)
+        refreshTopologySummary()
     }
 
     fun currentSettings(): CommaSettings = activeSettings
@@ -301,15 +308,23 @@ class CommaConnectionOrchestrator(
     }
 
     fun startRecording(): Boolean {
-        return videoRecorder.start(scope)
+        val started = videoRecorder.start(scope)
+        if (started) {
+            CommaForegroundService.sync(appContext, recording = true, browserUrl = browserViewServer.currentUrl())
+        }
+        return started
     }
 
     suspend fun stopRecording(): RecordedClip? {
+        autoStartedRecording = false
         val limitBytes = activeSettings.recordingStorageLimitGb.toLong() * 1024L * 1024L * 1024L
-        return videoRecorder.stop(limitBytes)
+        val clip = videoRecorder.stop(limitBytes)
+        CommaForegroundService.sync(appContext, recording = false, browserUrl = browserViewServer.currentUrl())
+        return clip
     }
 
     fun stopRecordingAsync() {
+        autoStartedRecording = false
         scope.launch {
             stopRecording()
         }
@@ -325,7 +340,7 @@ class CommaConnectionOrchestrator(
     }
 
     fun toggleBrowserView(): String? {
-        return if (browserViewServer.isRunning()) {
+        val result = if (browserViewServer.isRunning()) {
             browserViewServer.stop()
             uiState.setBrowserViewUrl(null)
             null
@@ -334,6 +349,28 @@ class CommaConnectionOrchestrator(
             uiState.setBrowserViewUrl(url)
             url
         }
+        CommaForegroundService.sync(appContext, recording = videoRecorder.isRecording(), browserUrl = result)
+        return result
+    }
+
+    fun stopBrowserView() {
+        if (browserViewServer.isRunning()) {
+            browserViewServer.stop()
+        }
+        uiState.setBrowserViewUrl(null)
+        CommaForegroundService.sync(appContext, recording = videoRecorder.isRecording(), browserUrl = null)
+    }
+
+    private fun refreshTopologySummary() {
+        uiState.setTopologySummary(discoveryManager.detectNetworkTopologySummary())
+    }
+
+    private fun handleBrowserAction(cmd: String): String? = when (cmd) {
+        "camera" -> cycleCameraMode().displayName
+        "layout" -> cycleHudLayout().displayName
+        "theme" -> cyclePathTheme().displayName
+        "record" -> if (toggleRecording()) "recording" else "stopped"
+        else -> null
     }
 
     fun sendDestination(place: SavedPlace): Boolean {
@@ -373,6 +410,7 @@ class CommaConnectionOrchestrator(
     fun acquireClient() {
         val count = clientRefCount.incrementAndGet()
         if (count == 1) {
+            refreshTopologySummary()
             registerNetworkCallback()
             startConnectionLoop()
         }
@@ -436,6 +474,17 @@ class CommaConnectionOrchestrator(
                         timestampMs = now,
                     ),
                 )
+            }
+        }
+
+        if (activeSettings.autoRecordOnDrive &&
+            snap.vEgo >= 2.0 &&
+            snap.isEngaged &&
+            !videoRecorder.isRecording()
+        ) {
+            if (startRecording()) {
+                autoStartedRecording = true
+                logStatus("Auto-started Live Copy MP4 recording on engaged drive")
             }
         }
     }
@@ -512,10 +561,14 @@ class CommaConnectionOrchestrator(
                 }
 
                 retryAttempt = 0
+                var statsTick = 0
                 // Monitor DataWatchdog every 500ms until PeerConnection drops or session restarts
                 while (isActive && epoch == sessionEpoch.get() && clientRefCount.get() > 0 && !activeSettings.demoMode) {
                     delay(500L)
                     if (uiState.snapshot().phase == ConnectionPhase.CONNECTED) {
+                        if (++statsTick % 4 == 0) {
+                            webRtcClient.pollStats { stats -> uiState.applyLinkStats(stats) }
+                        }
                         when (watchdog.check()) {
                             WatchdogAction.STALE -> {
                                 uiState.setTelemetryStale(true)
@@ -612,6 +665,10 @@ class CommaConnectionOrchestrator(
         driveInsights.markSessionEnded()
         navSpeechEngine.reset()
         lastInsightSampleMs.set(0L)
+        if (autoStartedRecording && videoRecorder.isRecording()) {
+            stopRecordingAsync()
+        }
+        autoStartedRecording = false
     }
 
     private fun stopEverything() {
@@ -623,6 +680,7 @@ class CommaConnectionOrchestrator(
             browserViewServer.stop()
             uiState.setBrowserViewUrl(null)
         }
+        CommaForegroundService.sync(appContext, recording = false, browserUrl = null)
         adapter.reset()
         watchdog.reset()
         uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)

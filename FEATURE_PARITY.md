@@ -79,8 +79,8 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
 | [x] | 4-Card Live Telemetry Details View + PiP camera window | RiView | N/A | Yes | `DetailsDashboardView`: Steering, Longitudinal, Lead, Driver & Road cards with 10s dual-trace graphs (`200` samples @ 20 Hz) |
-| [x] | Live FPS, telemetry Hz, device model & thermal badge | Both | Yes | Yes | Shown in HUD header pills and companion diagnostics |
-| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible on companion screen and disconnected surface |
+| [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), bitrate (`kbps`) & thermal badge | Both | Yes | Yes | Periodic `PeerConnection.getStats()` (`WebRtcStatsParser`) in HUD pills, Details card, Drive tab & Diagnostics |
+| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible on companion Drives tab and disconnected AA surface (with AA network topology hint) |
 | [x] | Support Diagnostics Bundle export | CommaView | N/A | Yes | `DiagnosticsBundleBuilder` creates redacted JSON support bundle via `ACTION_SEND` |
 
 ---
@@ -88,8 +88,10 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 ## 6. Recording, Replays & Clip Gallery
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` encodes live camera + HUD Canvas directly to local MP4 |
-| [x] | Clip Gallery (`RecordingsActivity`) with storage quota management | Both | N/A | Yes | Browse, star, play, export to `Movies/CommaAuto`, share, delete |
+| [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` (`lockHardwareCanvas`) encodes live camera + HUD Canvas directly to local MP4 |
+| [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop REC` / `Stop Web` actions |
+| [x] | Auto-record Live Copy MP4 while openpilot is engaged | CommaAuto | N/A | Yes | Opt-in toggle starts recording automatically above ~4 mph when engaged and saves cleanly on disconnect |
+| [x] | Clip Gallery (`RecordingsActivity`) with async thumbnails, filters & quota bar | Both | N/A | Yes | Async MP4 thumbnails (`MediaMetadataRetriever`), `All` / `Starred` filter tabs, quota `LinearProgressIndicator`, export to `Movies/CommaAuto` |
 | [x] | Quick Record toggle from Android Auto `MapActionStrip` & Live View | Both | Yes | Yes | 4th `MapActionStrip` icon + `LiveViewActivity` / `MainActivity` toggle with `REC MM:SS` HUD pill |
 | [x] | Auto-prune oldest unstarred clips at configurable storage limit | Both | N/A | Yes | `ClipStore.enforceStorageLimit` protects starred clips |
 | [–] | Replay raw comma `rlog`/video segments downloaded via SSH | CommaView | N/A | Out of scope | Requires SSH access & runtime daemon on comma |
@@ -99,12 +101,14 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 ## 7. Multi-Screen, Coolwalk, Phone/Tablet & Car Browser Experience
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | Native Android Auto `CarAppService` (`NavigationTemplate` + `SurfaceCallback`) | CommaAuto | Yes | N/A | Drives factory Android Auto screens without AI boxes |
-| [x] | Coolwalk split-screen compact tile adaptation (alongside Spotify / media) | CommaAuto | Yes | N/A | Width-aware `hudScale` & `isCompactTile` layout stack Speed Limit below `MAX`, shrink pills, and preserve road legibility |
+| [x] | Native Android Auto `CarAppService` (`NavigationTemplate` + `SurfaceCallback`) | CommaAuto | Yes | N/A | Drives factory Android Auto screens without AI boxes (`minCarApiLevel = 2`) |
+| [x] | Android Auto surface fling & pinch gestures | CommaAuto | Yes | N/A | Horizontal fling cycles `Full -> Detailed -> Minimal` HUD layout; pinch scale toggles `Fill Screen` / `Full Camera` |
+| [x] | Coolwalk split-screen compact tile adaptation (alongside Spotify / media) | CommaAuto | Yes | N/A | Width-aware `hudScale` & `isCompactTile` layout stack Speed Limit below `MAX`, plus `720x688 Coolwalk Tile` preview in companion app |
 | [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 3 levels (`Settings` 6 rows -> `Display` 6 rows -> `More HUD & Capture` 5 rows) respecting Car App limits |
+| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview with Day/Night/Auto override, one-tap `Send Home` / `Send Work`, link telemetry & monochrome adaptive icon |
 | [x] | Fullscreen immersive phone/tablet `LiveViewActivity` | Both | N/A | Yes | Keep-screen-on landscape/portrait viewer with `DetailsDashboardView` toggle and auto-hiding controls |
 | [x] | Android Picture-in-Picture (PiP) floating live HUD mode | RiView | N/A | Yes | Compact floating HUD via `isPipMode` (`onUserLeaveHint()` auto-enters PiP while connected) |
-| [x] | Local Browser View MJPEG + Telemetry HTTP Server | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG + `/api/state` JSON over local Wi-Fi/hotspot to any car browser |
+| [x] | Interactive Browser View MJPEG + Remote Action Server | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG, `/api/state` JSON, and `POST /api/action` controls (Camera, HUD Layout, Path Theme, Record) over LAN |
 | [x] | Auto-open Live View on connect setting | CommaView | N/A | Yes | Launches fullscreen `LiveViewActivity` once per connection session |
 | [–] | YouTube / RTMP 1080p live streaming & cloud account sync | CommaView | N/A | Out of scope | CommaAuto remains local-network-only with zero cloud accounts |
 

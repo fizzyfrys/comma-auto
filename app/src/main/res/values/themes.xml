@@ -8,4 +8,9 @@
         <item name="android:statusBarColor">@color/comma_bg</item>
         <item name="android:navigationBarColor">@color/comma_bg</item>
     </style>
+
+    <style name="Theme.CommaAuto.LiveView" parent="Theme.CommaAuto">
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

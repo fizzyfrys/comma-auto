@@ -101,6 +101,9 @@ class CarSurfaceRenderer(
         stopRenderLoop()
     }
 
+    @Volatile
+    private var lastGestureMs: Long = 0L
+
     override fun onClick(x: Float, y: Float) {
         val snap = orchestrator.uiState.snapshot()
         if (!snap.isConnected && !orchestrator.currentSettings().demoMode) {
@@ -110,6 +113,29 @@ class CarSurfaceRenderer(
             val next = orchestrator.updateSettings { it.copy(showTelemetryBadges = !it.showTelemetryBadges) }
             val msg = if (next.showTelemetryBadges) "Telemetry pills shown" else "Telemetry pills hidden"
             CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
+            dirtySignals.trySend(Unit)
+        }
+    }
+
+    override fun onFling(velocityX: Float, velocityY: Float) {
+        val now = System.currentTimeMillis()
+        if (kotlin.math.abs(velocityX) > 400f &&
+            kotlin.math.abs(velocityX) > kotlin.math.abs(velocityY) * 1.4f &&
+            now - lastGestureMs >= 500L
+        ) {
+            lastGestureMs = now
+            val next = orchestrator.cycleHudLayout()
+            CarToast.makeText(carContext, "HUD layout: ${next.displayName}", CarToast.LENGTH_SHORT).show()
+            dirtySignals.trySend(Unit)
+        }
+    }
+
+    override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        val now = System.currentTimeMillis()
+        if (kotlin.math.abs(scaleFactor - 1f) > 0.15f && now - lastGestureMs >= 700L) {
+            lastGestureMs = now
+            val next = orchestrator.cycleVideoScaleMode()
+            CarToast.makeText(carContext, "Video framing: ${next.displayName}", CarToast.LENGTH_SHORT).show()
             dirtySignals.trySend(Unit)
         }
     }

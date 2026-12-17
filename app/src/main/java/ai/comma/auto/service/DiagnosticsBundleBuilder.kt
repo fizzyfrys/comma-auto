@@ -47,6 +47,11 @@ object DiagnosticsBundleBuilder {
             put("networkStrength", snapshot.networkStrength)
             put("calStatus", snapshot.calStatus)
             put("calPerc", snapshot.calPerc)
+            put("rttMs", snapshot.linkStats.rttMs)
+            put("videoBitrateKbps", snapshot.linkStats.videoBitrateKbps)
+            put("packetsLost", snapshot.linkStats.packetsLost)
+            put("jitterMs", snapshot.linkStats.jitterMs)
+            put("topology", snapshot.topologySummary)
             put("hudLayout", settings.hudLayout.name)
             put("cameraMode", settings.cameraMode.name)
             put("videoScaleMode", settings.videoScaleMode.name)
@@ -68,8 +73,16 @@ object DiagnosticsBundleBuilder {
         sb.appendLine("=== CommaAuto Support Diagnostics ===")
         sb.appendLine("Generated: $ts")
         sb.appendLine("Connection: ${snapshot.phase.label} (${snapshot.activeHost ?: "none"}:${snapshot.activePort})")
+        if (snapshot.topologySummary.isNotEmpty()) {
+            sb.appendLine("Topology: ${snapshot.topologySummary}")
+        }
         sb.appendLine("Device: ${snapshot.friendlyDeviceName.ifEmpty { "unknown" }} / ${snapshot.sensor.ifEmpty { "unknown" }} | Car: ${snapshot.carBrand.ifEmpty { "unknown" }}")
-        sb.appendLine("Streams: ${snapshot.videoFps} fps video | ${snapshot.telemetryFps} Hz telemetry | Watchdog stale=$watchdogStale restarts=$watchdogRestarts")
+        val linkPart = if (snapshot.linkStats.rttMs >= 0) {
+            " | RTT ${snapshot.linkStats.rttMs}ms | ${snapshot.linkStats.videoBitrateKbps} kbps | loss=${snapshot.linkStats.packetsLost}"
+        } else {
+            ""
+        }
+        sb.appendLine("Streams: ${snapshot.videoFps} fps video | ${snapshot.telemetryFps} Hz telemetry$linkPart | Watchdog stale=$watchdogStale restarts=$watchdogRestarts")
         sb.appendLine("Health: CPU ${snapshot.cpuTempC.roundToInt()}°C | Mem ${snapshot.memoryUsagePercent}% | DiskUsed ${(100 - snapshot.freeSpacePercent).roundToInt()}% | Power ${String.format(Locale.US, "%.1f", snapshot.powerDrawW)}W | Net ${snapshot.networkStrength}")
         sb.appendLine("Insights (This Week): ${insights.weekDrives} drives, ${String.format(Locale.US, "%.1f", insights.weekDistanceMiles)} mi (${String.format(Locale.US, "%.1f", insights.weekDistanceKm)} km), ${insights.engagementPercent}% engaged")
         sb.appendLine()

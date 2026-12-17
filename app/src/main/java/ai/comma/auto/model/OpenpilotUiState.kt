@@ -189,6 +189,13 @@ data class HudSectionVisibility(
     val showStatusBar: Boolean = true,
 )
 
+data class WebRtcLinkStats(
+    val rttMs: Int = -1,
+    val videoBitrateKbps: Int = 0,
+    val packetsLost: Long = 0L,
+    val jitterMs: Int = 0,
+)
+
 data class OpenpilotUiSnapshot(
     val phase: ConnectionPhase,
     val status: EngagementStatus,
@@ -359,6 +366,8 @@ data class OpenpilotUiSnapshot(
     val latAccelGotHistory: FloatArray = FloatArray(0),
     val accelCmdHistory: FloatArray = FloatArray(0),
     val accelActualHistory: FloatArray = FloatArray(0),
+    val linkStats: WebRtcLinkStats = WebRtcLinkStats(),
+    val topologySummary: String = "",
 ) {
     val friendlyDeviceName: String
         get() = when (deviceType.lowercase()) {
@@ -791,6 +800,8 @@ class OpenpilotUiState {
     private val latAccelGotHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
     private val accelCmdHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
     private val accelActualHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
+    private var linkStats: WebRtcLinkStats = WebRtcLinkStats()
+    private var topologySummary: String = ""
 
     fun addListener(listener: () -> Unit) {
         synchronized(lock) {
@@ -982,6 +993,8 @@ class OpenpilotUiState {
             latAccelGotHistory = latAccelGotHistory.toFloatArray(),
             accelCmdHistory = accelCmdHistory.toFloatArray(),
             accelActualHistory = accelActualHistory.toFloatArray(),
+            linkStats = linkStats,
+            topologySummary = topologySummary,
         )
     }
 
@@ -1236,6 +1249,7 @@ class OpenpilotUiState {
             latAccelGotHistory.clear()
             accelCmdHistory.clear()
             accelActualHistory.clear()
+            linkStats = WebRtcLinkStats()
         }
         dispatchListeners()
     }
@@ -1725,6 +1739,21 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.navDestinationError = if (ok) "" else error.ifEmpty { "Destination rejected by comma" }
         }
+    }
+
+    fun applyLinkStats(stats: WebRtcLinkStats) {
+        synchronized(lock) {
+            this.linkStats = stats
+        }
+        dispatchListeners()
+    }
+
+    fun setTopologySummary(summary: String) {
+        synchronized(lock) {
+            if (this.topologySummary == summary) return
+            this.topologySummary = summary
+        }
+        dispatchListeners()
     }
 
     companion object {

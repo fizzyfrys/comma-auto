@@ -1,7 +1,9 @@
 package ai.comma.auto.webrtc
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import org.webrtc.VideoFrame
 import java.nio.ByteBuffer
 
@@ -9,15 +11,22 @@ import java.nio.ByteBuffer
  * Converts WebRTC [VideoFrame] buffers into reusable triple-buffered ARGB_8888 [Bitmap]s
  * suitable for direct rendering onto Android Auto's hardware Surface Canvas.
  *
- * Triple buffering guarantees the bitmap currently being written is never the one most
- * recently published nor the one published before it, so a consumer (Android Auto surface
- * renderer, recorder, browser view) that grabbed a frame slightly late still draws a
- * complete, untorn image.
+ * Uses reusable byte scratch arrays (avoiding per-pixel JNI ByteBuffer overhead) and
+ * triple buffering so the buffer being written is never the one currently drawn by
+ * another thread. Published bitmaps are never explicitly recycled.
  */
 class I420BitmapConverter {
     private val bitmaps = arrayOfNulls<Bitmap>(BUFFER_COUNT)
+    private val rotatedBitmaps = arrayOfNulls<Bitmap>(BUFFER_COUNT)
+    private val rotationMatrix = Matrix()
+    private val rotationPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private var yScratch: ByteArray = ByteArray(0)
+    private var uScratch: ByteArray = ByteArray(0)
+    private var vScratch: ByteArray = ByteArray(0)
     private var pixelBuffer: IntArray = IntArray(0)
     private var bufferIndex = 0
+    private var rotBufferIndex = 0
 
     fun convert(frame: VideoFrame): Bitmap? {
         var i420: VideoFrame.I420Buffer? = null
@@ -37,10 +46,20 @@ class I420BitmapConverter {
                 pixelBuffer = IntArray(neededPixels)
             }
 
-            i420ToArgb(
-                yBuf = i420.dataY,
-                uBuf = i420.dataU,
-                vBuf = i420.dataV,
+            val yNeeded = (srcH - 1) * i420.strideY + srcW
+            val uvH = (srcH + 1) ushr 1
+            val uvW = (srcW + 1) ushr 1
+            val uNeeded = (uvH - 1).coerceAtLeast(0) * i420.strideU + uvW
+            val vNeeded = (uvH - 1).coerceAtLeast(0) * i420.strideV + uvW
+
+            yScratch = copyPlane(i420.dataY, yNeeded, yScratch)
+            uScratch = copyPlane(i420.dataU, uNeeded, uScratch)
+            vScratch = copyPlane(i420.dataV, vNeeded, vScratch)
+
+            i420ArraysToArgb(
+                yData = yScratch,
+                uData = uScratch,
+                vData = vScratch,
                 yStride = i420.strideY,
                 uStride = i420.strideU,
                 vStride = i420.strideV,
@@ -60,14 +79,26 @@ class I420BitmapConverter {
             }
             target.setPixels(pixelBuffer, 0, outW, 0, 0, outW, outH)
 
-            val rotation = frame.rotation
+            val rotation = ((frame.rotation % 360) + 360) % 360
             if (rotation == 0) {
                 target
             } else {
-                // A fresh bitmap per rotated frame; never recycled explicitly because a
-                // consumer thread may still be drawing it. The GC reclaims it safely.
-                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                Bitmap.createBitmap(target, 0, 0, outW, outH, matrix, false)
+                val rotW = if (rotation == 90 || rotation == 270) outH else outW
+                val rotH = if (rotation == 90 || rotation == 270) outW else outH
+                val rIdx = rotBufferIndex
+                rotBufferIndex = (rotBufferIndex + 1) % BUFFER_COUNT
+
+                var rotTarget = rotatedBitmaps[rIdx]
+                if (rotTarget == null || rotTarget.isRecycled || rotTarget.width != rotW || rotTarget.height != rotH) {
+                    rotTarget = Bitmap.createBitmap(rotW, rotH, Bitmap.Config.ARGB_8888)
+                    rotatedBitmaps[rIdx] = rotTarget
+                }
+                rotationMatrix.reset()
+                rotationMatrix.postTranslate(-outW * 0.5f, -outH * 0.5f)
+                rotationMatrix.postRotate(rotation.toFloat())
+                rotationMatrix.postTranslate(rotW * 0.5f, rotH * 0.5f)
+                Canvas(rotTarget).drawBitmap(target, rotationMatrix, rotationPaint)
+                rotTarget
             }
         } catch (_: Throwable) {
             null
@@ -77,21 +108,54 @@ class I420BitmapConverter {
     }
 
     /**
-     * Drops buffer references. Bitmaps are intentionally NOT recycled: the Android Auto
-     * surface renderer, recorder, or browser server may still hold the last published
-     * frame on another thread, and drawing a recycled bitmap throws and kills the process.
+     * Drops buffer references. Published bitmaps are never recycled explicitly because another
+     * thread (Android Auto surface renderer, recorder, or Browser View) may still hold a frame.
      */
     fun release() {
         for (i in bitmaps.indices) bitmaps[i] = null
+        for (i in rotatedBitmaps.indices) rotatedBitmaps[i] = null
+        yScratch = ByteArray(0)
+        uScratch = ByteArray(0)
+        vScratch = ByteArray(0)
         pixelBuffer = IntArray(0)
     }
 
     companion object {
         private const val BUFFER_COUNT = 3
+
+        private fun copyPlane(buf: ByteBuffer, minBytes: Int, reuse: ByteArray): ByteArray {
+            val dup = buf.duplicate()
+            dup.position(0)
+            val available = if (minBytes > 0) minOf(dup.remaining(), minBytes) else dup.remaining()
+            val out = if (reuse.size < available) ByteArray(available) else reuse
+            dup.get(out, 0, available)
+            return out
+        }
+
         internal fun i420ToArgb(
             yBuf: ByteBuffer,
             uBuf: ByteBuffer,
             vBuf: ByteBuffer,
+            yStride: Int,
+            uStride: Int,
+            vStride: Int,
+            srcW: Int,
+            srcH: Int,
+            step: Int,
+            outArgb: IntArray,
+        ) {
+            val yArr = copyPlane(yBuf, (srcH - 1).coerceAtLeast(0) * yStride + srcW, ByteArray(0))
+            val uvH = (srcH + 1) ushr 1
+            val uvW = (srcW + 1) ushr 1
+            val uArr = copyPlane(uBuf, (uvH - 1).coerceAtLeast(0) * uStride + uvW, ByteArray(0))
+            val vArr = copyPlane(vBuf, (uvH - 1).coerceAtLeast(0) * vStride + uvW, ByteArray(0))
+            i420ArraysToArgb(yArr, uArr, vArr, yStride, uStride, vStride, srcW, srcH, step, outArgb)
+        }
+
+        internal fun i420ArraysToArgb(
+            yData: ByteArray,
+            uData: ByteArray,
+            vData: ByteArray,
             yStride: Int,
             uStride: Int,
             vStride: Int,
@@ -111,10 +175,10 @@ class I420BitmapConverter {
 
                 for (xOut in 0 until outW) {
                     val srcX = xOut * step
-                    val yVal = (yBuf.get(yRow + srcX).toInt() and 0xFF) - 16
+                    val yVal = (yData[yRow + srcX].toInt() and 0xFF) - 16
                     val uvCol = srcX ushr 1
-                    val uVal = (uBuf.get(uvRow + uvCol).toInt() and 0xFF) - 128
-                    val vVal = (vBuf.get(vvRow + uvCol).toInt() and 0xFF) - 128
+                    val uVal = (uData[uvRow + uvCol].toInt() and 0xFF) - 128
+                    val vVal = (vData[vvRow + uvCol].toInt() and 0xFF) - 128
 
                     val y1192 = if (yVal > 0) 1192 * yVal else 0
                     var r = (y1192 + 1634 * vVal) shr 10

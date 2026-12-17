@@ -61,6 +61,7 @@ data class CommaSettings(
     val clockMode: ClockMode = ClockMode.HOUR_12,
     val hudSections: HudSectionVisibility = HudSectionVisibility(),
     val autoOpenLiveView: Boolean = false,
+    val autoRecordOnDrive: Boolean = false,
     val vehicleLocationEnabled: Boolean = false,
     val spokenNavGuidance: Boolean = false,
     val recordingStorageLimitGb: Int = 4,
@@ -68,6 +69,7 @@ data class CommaSettings(
     companion object {
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
         const val DISPLAY_WIDESCREEN_1280X720 = "1280x720 Widescreen"
+        const val DISPLAY_COOLWALK_TILE = "720x688 Coolwalk Tile"
     }
 }
 
@@ -114,6 +116,7 @@ class CommaSettingsRepository(context: Context) {
                 .getOrDefault(ClockMode.HOUR_12),
             hudSections = hudSections,
             autoOpenLiveView = prefs.getBoolean(KEY_AUTO_OPEN_LIVE, false),
+            autoRecordOnDrive = prefs.getBoolean(KEY_AUTO_RECORD_DRIVE, false),
             vehicleLocationEnabled = prefs.getBoolean(KEY_VEHICLE_LOCATION, false),
             spokenNavGuidance = prefs.getBoolean(KEY_SPOKEN_NAV, false),
             recordingStorageLimitGb = prefs.getInt(KEY_RECORD_STORAGE_GB, 4).coerceIn(1, 64),
@@ -148,6 +151,7 @@ class CommaSettingsRepository(context: Context) {
             .putBoolean(KEY_SEC_NAV_GUIDANCE, next.hudSections.showNavGuidance)
             .putBoolean(KEY_SEC_STATUS_BAR, next.hudSections.showStatusBar)
             .putBoolean(KEY_AUTO_OPEN_LIVE, next.autoOpenLiveView)
+            .putBoolean(KEY_AUTO_RECORD_DRIVE, next.autoRecordOnDrive)
             .putBoolean(KEY_VEHICLE_LOCATION, next.vehicleLocationEnabled)
             .putBoolean(KEY_SPOKEN_NAV, next.spokenNavGuidance)
             .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb.coerceIn(1, 64))
@@ -358,6 +362,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_SEC_NAV_GUIDANCE = "sec_nav_guidance"
         private const val KEY_SEC_STATUS_BAR = "sec_status_bar"
         private const val KEY_AUTO_OPEN_LIVE = "auto_open_live_view"
+        private const val KEY_AUTO_RECORD_DRIVE = "auto_record_on_drive"
         private const val KEY_VEHICLE_LOCATION = "vehicle_location_enabled"
         private const val KEY_SPOKEN_NAV = "spoken_nav_guidance"
         private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"

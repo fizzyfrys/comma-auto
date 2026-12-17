@@ -28,11 +28,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Accept Android SDK licenses
         run: |
@@ -95,6 +95,36 @@ jobs:
           cp app/build/outputs/apk/release/app-release-unsigned.apk dist/CommaAuto-release-unsigned.apk
           ls -lh dist/
 
+      - name: Sign Release APK (when keystore secrets configured)
+        id: sign_release
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "${SIGNING_KEYSTORE_B64:-}" ] && [ -n "${SIGNING_KEY_ALIAS:-}" ] && [ -n "${SIGNING_STORE_PASSWORD:-}" ] && [ -n "${SIGNING_KEY_PASSWORD:-}" ]; then
+            BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+            KEYSTORE_PATH="$(mktemp /tmp/commaauto-keystore.XXXXXX.jks)"
+            trap 'rm -f "$KEYSTORE_PATH"' EXIT
+            echo "$SIGNING_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+            "${BUILD_TOOLS_DIR}/zipalign" -f 4 \
+              dist/CommaAuto-release-unsigned.apk \
+              dist/CommaAuto-release-aligned.apk
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$SIGNING_KEY_ALIAS" \
+              --ks-pass "env:SIGNING_STORE_PASSWORD" \
+              --key-pass "env:SIGNING_KEY_PASSWORD" \
+              --out dist/CommaAuto-release-signed.apk \
+              dist/CommaAuto-release-aligned.apk
+            rm -f dist/CommaAuto-release-aligned.apk
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            ls -lh dist/CommaAuto-release-signed.apk
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
@@ -110,6 +140,24 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload Signed Release APK
+        if: steps.sign_release.outputs.signed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/CommaAuto-release-signed.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload generated screenshots on PRs
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-screenshots
+          path: docs/screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload test & lint reports on failure
         if: failure()
@@ -136,7 +184,7 @@ jobs:
             echo ""
             echo "### SHA-256 Checksums"
             echo '```text'
-            sha256sum dist/CommaAuto-debug.apk dist/CommaAuto-release-unsigned.apk
+            sha256sum dist/*.apk
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

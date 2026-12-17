@@ -19,6 +19,7 @@ import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
 import ai.comma.auto.model.SpeedLimitStyle
 import ai.comma.auto.model.VideoScaleMode
+import ai.comma.auto.model.WebRtcLinkStats
 import ai.comma.auto.render.OpenpilotCanvasRenderer
 import ai.comma.auto.ui.DetailsDashboardView
 import android.graphics.Bitmap
@@ -232,6 +233,7 @@ class ReadmeScreenshotGeneratorTest {
     private fun buildDetailsDashboardSnapshot(base: OpenpilotUiSnapshot): OpenpilotUiSnapshot {
         val state = OpenpilotUiState()
         state.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.168.43.1", port = 5001)
+        state.applyLinkStats(WebRtcLinkStats(rttMs = 12, videoBitrateKbps = 4200, packetsLost = 0L, jitterMs = 2))
         state.setPreferences(
             isMetric = false,
             cameraMode = base.cameraMode,
@@ -581,6 +583,7 @@ class ReadmeScreenshotGeneratorTest {
             brakeDisengageProb = 0.04,
             steerOverrideProb = 0.03,
         )
+        state.applyLinkStats(WebRtcLinkStats(rttMs = 12, videoBitrateKbps = 4200, packetsLost = 0L, jitterMs = 2))
         state.addConnectionStatus("[08:15:02] Found comma 4 (192.168.43.1) via mDNS")
         state.addConnectionStatus("[08:15:03] Signaling http://192.168.43.1:5001/stream...")
         state.addConnectionStatus("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)")
@@ -990,6 +993,7 @@ class ReadmeScreenshotGeneratorTest {
 
         canvas.drawColor(0xFF0B0E14.toInt())
 
+        // Status bar
         text.color = 0xFFCBD5E1.toInt()
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.textSize = 18f
@@ -998,16 +1002,17 @@ class ReadmeScreenshotGeneratorTest {
         canvas.drawText("5G  Wi-Fi  94%", w - 32f, 36f, text)
         text.textAlign = Paint.Align.LEFT
 
+        // App Header
         text.color = 0xFFF4F7FB.toInt()
-        text.textSize = 34f
-        canvas.drawText("CommaAuto", 32f, 92f, text)
+        text.textSize = 32f
+        canvas.drawText("CommaAuto", 32f, 88f, text)
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         text.color = 0xFF9BA6B8.toInt()
         text.textSize = 18f
-        canvas.drawText("openpilot Live View for Android Auto", 32f, 120f, text)
+        canvas.drawText("openpilot Live View for Android Auto", 32f, 116f, text)
 
         fill.color = 0xFF1D2432.toInt()
-        val livePill = RectF(w - 134f, 70f, w - 32f, 108f)
+        val livePill = RectF(w - 134f, 68f, w - 32f, 106f)
         canvas.drawRoundRect(livePill, 19f, 19f, fill)
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFF80D8A6.toInt()
@@ -1016,21 +1021,23 @@ class ReadmeScreenshotGeneratorTest {
         canvas.drawText("LIVE", livePill.centerX(), livePill.centerY() + 6f, text)
         text.textAlign = Paint.Align.LEFT
 
-        // Card 1: Mirror Preview + Quick Actions
-        drawCard(canvas, fill, stroke, 28f, 146f, w - 28f, 650f)
+        // Sticky Mirror Preview Card
+        drawCard(canvas, fill, stroke, 28f, 140f, w - 28f, 594f)
         text.color = 0xFF9BA6B8.toInt()
-        text.textSize = 17f
-        canvas.drawText("Head Unit Mirror Preview (800x480 Standard)", 48f, 182f, text)
+        text.textSize = 16f
+        canvas.drawText("Mirror Preview (800x480 Standard)", 48f, 176f, text)
         text.color = 0xFF00E5FF.toInt()
         text.textAlign = Paint.Align.RIGHT
         text.textSize = 15f
-        canvas.drawText("800x480 Standard", w - 48f, 182f, text)
+        canvas.drawText("800x480 Standard", w - 122f, 176f, text)
+        text.color = 0xFF80D8A6.toInt()
+        canvas.drawText("Auto", w - 48f, 176f, text)
         text.textAlign = Paint.Align.LEFT
 
         val previewW = w - 96
-        val previewH = 336
+        val previewH = 382
         canvas.save()
-        canvas.translate(48f, 200f)
+        canvas.translate(48f, 194f)
         canvas.clipRect(0, 0, previewW, previewH)
         renderer.render(
             canvas = canvas,
@@ -1044,77 +1051,76 @@ class ReadmeScreenshotGeneratorTest {
         )
         canvas.restore()
 
-        drawActionChipsRow(canvas, fill, text, 550f, listOf("Live View", "Details", "Record"), filled = true)
-        drawActionChipsRow(canvas, fill, text, 598f, listOf("Gallery", "Browser", "Navigate"), filled = false)
-
-        // Card 2: Connection + AA Topology
-        drawCard(canvas, fill, stroke, 28f, 670f, w - 28f, 1020f)
+        // Active Tab (Drive) Card 1: Live Projection & Quick Controls
+        drawCard(canvas, fill, stroke, 28f, 614f, w - 28f, 926f)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 21f
-        canvas.drawText("comma Connection (webrtcd)", 48f, 708f, text)
-        drawTextField(canvas, fill, stroke, text, 48f, 728f, 458f, 790f, "comma IP (blank = auto)", "192.168.43.1")
-        drawTextField(canvas, fill, stroke, text, 474f, 728f, 672f, 790f, "Port", "5001")
-        drawSwitchRow(canvas, fill, text, 48f, 814f, w - 48f, "Auto-discover comma on hotspot / LAN", true)
-        drawSwitchRow(canvas, fill, text, 48f, 864f, w - 48f, "Demo Simulation Mode (no comma required)", false)
+        canvas.drawText("Live Projection & Quick Controls", 48f, 654f, text)
 
-        val saveBtn = RectF(48f, 914f, 352f, 962f)
-        fill.color = 0xFF80D8A6.toInt()
-        canvas.drawRoundRect(saveBtn, 24f, 24f, fill)
-        text.color = 0xFF0B0E14.toInt()
-        text.textAlign = Paint.Align.CENTER
-        text.textSize = 18f
-        canvas.drawText("Save & Connect", saveBtn.centerX(), saveBtn.centerY() + 6f, text)
-
-        val scanBtn = RectF(368f, 914f, 672f, 962f)
-        stroke.color = 0xFF2B3548.toInt()
-        canvas.drawRoundRect(scanBtn, 24f, 24f, stroke)
-        text.color = 0xFF80D8A6.toInt()
-        canvas.drawText("Saved Hosts (2)", scanBtn.centerX(), scanBtn.centerY() + 6f, text)
-        text.textAlign = Paint.Align.LEFT
+        drawActionChipsRow(canvas, fill, text, 678f, listOf("Live View", "Details", "Record"), filled = true)
+        drawActionChipsRow(canvas, fill, text, 730f, listOf("Gallery", "Browser", "Navigate"), filled = false)
+        drawActionChipsRow(canvas, fill, text, 782f, listOf("Home: Palo Alto", "Send Work"), filled = false)
 
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        text.color = 0xFF00E5FF.toInt()
+        text.textSize = 14.5f
+        canvas.drawText("Link: 192.168.43.1 · 30 fps / 20 Hz · 12ms RTT · 4200 kbps", 48f, 858f, text)
         text.color = 0xFF80D8A6.toInt()
-        text.textSize = 13f
-        canvas.drawText("Wireless AA + Phone Hotspot (STA+AP on swlan0)", 48f, 996f, text)
+        canvas.drawText("Foreground service ready · Gestures: Fling HUD / Pinch Fit", 48f, 892f, text)
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 
-        // Card 3: Insights & Parked Spot
-        drawCard(canvas, fill, stroke, 28f, 1040f, w - 28f, 1188f)
+        // Card 2: Weekly Insights & AA Topology Summary
+        drawCard(canvas, fill, stroke, 28f, 946f, w - 28f, 1140f)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 20f
-        canvas.drawText("This Week & Vehicle Spot", 48f, 1078f, text)
+        canvas.drawText("This Week & Network Topology", 48f, 984f, text)
         text.color = 0xFF00E5FF.toInt()
-        text.textSize = 15f
-        canvas.drawText("This week: 6 drives · 142.8 mi · 118 min · 84% engaged", 48f, 1110f, text)
-        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        text.textSize = 16f
+        canvas.drawText("This week: 6 drives · 142.8 mi · 118 min · 84% engaged", 48f, 1020f, text)
+        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        text.color = 0xFF80D8A6.toInt()
+        text.textSize = 14f
+        canvas.drawText("AA Topology: Wireless AA + Phone Hotspot (STA+AP on swlan0)", 48f, 1058f, text)
+        text.color = 0xFF9BA6B8.toInt()
+        canvas.drawText("comma 4 (mici/ox03c10) · 54°C · DataWatchdog armed", 48f, 1094f, text)
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
+        // Card 3: Quick Status Log
+        drawCard(canvas, fill, stroke, 28f, 1160f, w - 28f, 1344f)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 19f
+        canvas.drawText("Recent Connection Events", 48f, 1196f, text)
+        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.color = 0xFF9BA6B8.toInt()
         text.textSize = 14f
-        canvas.drawText("Lifetime: 48 drives · 1,104.2 mi | Saved Hosts · GPX/MP4", 48f, 1142f, text)
-        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        canvas.drawText("[08:15:02] Found comma 4 (192.168.43.1) via mDNS", 48f, 1232f, text)
+        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1262f, text)
+        canvas.drawText("[08:15:05] RTCP Stats: 12ms RTT · 4200 kbps · 0 lost", 48f, 1292f, text)
+        canvas.drawText("[08:15:06] Auto-camera: ROAD active above 34 mph", 48f, 1322f, text)
 
-        // Card 4: Diagnostics
-        drawCard(canvas, fill, stroke, 28f, 1208f, w - 28f, 1446f)
-        text.color = 0xFFF4F7FB.toInt()
-        text.textSize = 20f
-        canvas.drawText("Diagnostics & Connection Log", 48f, 1244f, text)
-        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-        text.color = 0xFF00E5FF.toInt()
-        text.textSize = 13.5f
-        canvas.drawText("Host: 192.168.43.1:5001 (comma 4/ox03c10) | 30 fps | 20 Hz", 48f, 1274f, text)
-        text.color = 0xFF9BA6B8.toInt()
-        text.textSize = 13.5f
-        canvas.drawText("[08:15:02] Found comma 4 (192.168.43.1) via mDNS", 48f, 1304f, text)
-        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1328f, text)
-        canvas.drawText("[08:15:04] DataWatchdog armed (1500ms stale / 4000ms restart)", 48f, 1352f, text)
-
-        val exportBtn = RectF(48f, 1378f, 672f, 1422f)
+        // Bottom Navigation Bar (4 tabs)
+        fill.color = 0xFF141923.toInt()
+        canvas.drawRect(0f, h - 112f, w.toFloat(), h.toFloat(), fill)
         stroke.color = 0xFF2B3548.toInt()
-        canvas.drawRoundRect(exportBtn, 22f, 22f, stroke)
+        canvas.drawLine(0f, h - 112f, w.toFloat(), h - 112f, stroke)
+
+        val tabs = listOf("Drive", "Connect", "HUD", "Drives")
+        val colW = w / 4f
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        text.color = 0xFFF4F7FB.toInt()
         text.textAlign = Paint.Align.CENTER
-        text.textSize = 15f
-        canvas.drawText("Share Redacted Diagnostics Bundle", exportBtn.centerX(), exportBtn.centerY() + 5f, text)
+        for ((idx, label) in tabs.withIndex()) {
+            val cx = colW * idx + colW / 2f
+            val active = idx == 0
+            if (active) {
+                fill.color = 0xFF1D2C3A.toInt()
+                canvas.drawRoundRect(RectF(cx - 52f, h - 94f, cx + 52f, h - 46f), 24f, 24f, fill)
+            }
+            fill.color = if (active) 0xFF00E5FF.toInt() else 0xFF9BA6B8.toInt()
+            canvas.drawCircle(cx, h - 70f, 8f, fill)
+            text.color = if (active) 0xFF00E5FF.toInt() else 0xFF9BA6B8.toInt()
+            text.textSize = 15f
+            canvas.drawText(label, cx, h - 22f, text)
+        }
         text.textAlign = Paint.Align.LEFT
 
         return out

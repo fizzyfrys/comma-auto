@@ -3,4 +3,127 @@
     <string name="app_name">CommaAuto</string>
     <string name="car_app_name">CommaAuto</string>
     <string name="app_subtitle">openpilot Live View for Android Auto</string>
+
+    <!-- Foreground service notifications -->
+    <string name="fgs_channel_name">CommaAuto Active Session</string>
+    <string name="fgs_channel_desc">Keeps Live Copy recording and LAN Browser View running</string>
+    <string name="fgs_title_rec_and_browser">Recording Live Copy &amp; Browser View active</string>
+    <string name="fgs_title_rec">Recording Live Copy MP4</string>
+    <string name="fgs_title_browser">Browser View Active</string>
+    <string name="fgs_text_both">Streaming at %1$s while saving MP4</string>
+    <string name="fgs_text_rec">Saving HUD + road video to local MP4</string>
+    <string name="fgs_action_stop_rec">Stop REC</string>
+    <string name="fgs_action_stop_browser">Stop Web</string>
+
+    <!-- Bottom navigation tabs -->
+    <string name="nav_drive">Drive</string>
+    <string name="nav_connect">Connect</string>
+    <string name="nav_hud">HUD</string>
+    <string name="nav_drives">Drives</string>
+
+    <!-- Header & Mirror Preview -->
+    <string name="status_disconnected">DISCONNECTED</string>
+    <string name="status_stale_fmt">%1$s · STALE</string>
+    <string name="preview_header_default">Head Unit Mirror Preview (800x480 Standard)</string>
+    <string name="preview_header_fmt">Head Unit Mirror Preview (%1$s)</string>
+    <string name="profile_standard">800x480 Standard</string>
+    <string name="preview_night_auto">Auto</string>
+    <string name="preview_night_day">Day</string>
+    <string name="preview_night_night">Night</string>
+
+    <!-- Drive tab quick actions & nav shortcuts -->
+    <string name="section_quick_actions">Live Projection &amp; Quick Controls</string>
+    <string name="action_live_view">Live View</string>
+    <string name="action_details">Details</string>
+    <string name="action_record">Record</string>
+    <string name="action_rec_sec_fmt">REC %1$ds</string>
+    <string name="action_gallery">Gallery</string>
+    <string name="action_browser">Browser</string>
+    <string name="action_browser_on">Browser On</string>
+    <string name="action_navigate">Navigate</string>
+    <string name="action_send_home">Send Home</string>
+    <string name="action_send_work">Send Work</string>
+    <string name="action_send_home_named">Home: %1$s</string>
+    <string name="action_send_work_named">Work: %1$s</string>
+    <string name="drive_link_stats_idle">WebRTC link: waiting for comma connection</string>
+    <string name="drive_link_stats_fmt">Link: %1$s · %2$d fps / %3$d Hz · %4$s</string>
+    <string name="link_rtt_kbps_fmt">%1$dms RTT · %2$d kbps</string>
+    <string name="link_rtt_pending">measuring RTT</string>
+
+    <!-- Connect tab -->
+    <string name="section_connection">comma Connection (webrtcd)</string>
+    <string name="hint_comma_ip">comma IP (blank = auto)</string>
+    <string name="hint_port">Port</string>
+    <string name="default_port_text">5001</string>
+    <string name="switch_auto_discover">Auto-discover comma on hotspot / LAN</string>
+    <string name="switch_demo_mode">Demo Simulation Mode (no comma required)</string>
+    <string name="action_save_connect">Save &amp; Connect</string>
+    <string name="action_auto_scan">Auto-Scan LAN</string>
+    <string name="action_saved_hosts_fmt">Saved Hosts (%1$d)</string>
+    <string name="action_save_host">Save Host</string>
+    <string name="topology_checking">AA Topology: checking interfaces…</string>
+
+    <!-- HUD tab -->
+    <string name="section_hud_options">HUD &amp; Projection Options</string>
+    <string name="label_cam_fmt">Cam: %1$s</string>
+    <string name="label_theme_fmt">Theme: %1$s</string>
+    <string name="label_hud_fmt">HUD: %1$s</string>
+    <string name="label_night_fmt">Night: %1$s</string>
+    <string name="label_gen_fmt">openpilot: %1$s</string>
+    <string name="label_sign_fmt">Sign: %1$s</string>
+    <string name="label_framing_fmt">Framing: %1$s</string>
+    <string name="label_lead_fmt">Lead: %1$s</string>
+    <string name="label_clock_fmt">Clock: %1$s</string>
+    <string name="action_hud_sections">HUD Sections (Road, Limit, Torque, Nav, Bar)</string>
+    <string name="switch_metric">Use Metric Units (km/h)</string>
+    <string name="switch_badges">Show Telemetry Pills (FPS, Temp, Host)</string>
+    <string name="switch_auto_open_live">Auto-open Live View when comma connects</string>
+    <string name="switch_auto_record_drive">Auto-record Live Copy MP4 while engaged</string>
+    <string name="switch_spoken_nav">Spoken Turn-by-Turn Guidance (Phone TTS)</string>
+
+    <!-- Drives & Diagnostics tab -->
+    <string name="section_insights">This Week &amp; Vehicle Spot</string>
+    <string name="insights_summary_default" formatted="false">0 drives · 0.0 mi · 0% engaged</string>
+    <string name="insights_summary_fmt">This week: %1$d drives · %2$.1f %3$s · %4$d min · %5$d%% engaged\nLifetime: %6$d drives · %7$.1f %8$s</string>
+    <string name="unit_km">km</string>
+    <string name="unit_mi">mi</string>
+    <string name="switch_vehicle_location">Track last parked location (GPS opt-in)</string>
+    <string name="parked_spot_disabled">Parked spot: disabled (enable GPS opt-in above)</string>
+    <string name="parked_spot_waiting">Parked spot: waiting for comma GPS fix</string>
+    <string name="parked_spot_coords_fmt">%1$.5f, %2$.5f (%3$s)</string>
+    <string name="action_open_map">Open Map</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_open_recorded_drives">Open Recorded Drives &amp; Clips</string>
+    <string name="section_diagnostics">Diagnostics &amp; Connection Log</string>
+    <string name="diagnostics_default">Host: — | Video: 0 fps | Telemetry: 0 Hz</string>
+    <string name="diagnostics_summary_fmt">Host: %1$s%2$s | %3$d fps | %4$d Hz | %5$s%6$s%7$s%8$s%9$s</string>
+    <string name="action_export_bundle">Share Redacted Diagnostics Bundle</string>
+    <string name="connection_log_waiting">Waiting for connection events…</string>
+
+    <!-- Fullscreen Live View -->
+    <string name="live_status_pill_default">LIVE HUD</string>
+    <string name="action_hud_view">HUD View</string>
+    <string name="action_pip">PiP</string>
+    <string name="action_exit">Exit</string>
+    <string name="live_web_pill_fmt">Web: %1$s (tap to copy)</string>
+    <string name="live_fps_hz_fmt">%1$dfps / %2$dHz</string>
+    <string name="live_rtt_fmt">%1$dms RTT</string>
+
+    <!-- Recorded Drives Gallery -->
+    <string name="action_back">Back</string>
+    <string name="recordings_title">Recorded Drives</string>
+    <string name="recordings_summary_default">0 clips</string>
+    <string name="recordings_summary_fmt">%1$d clip(s) · %2$.1f MB used / %3$d GB limit</string>
+    <string name="recordings_empty">No recordings yet. Tap Record in Live View or Android Auto to save a Live Copy MP4.</string>
+    <string name="recordings_empty_starred">No starred clips yet. Tap Star on any drive clip to keep it highlighted.</string>
+    <string name="filter_all">All</string>
+    <string name="filter_starred">Starred</string>
+    <string name="clip_title_starred_fmt">★ %1$s</string>
+    <string name="clip_meta_fmt">%1$s · %2$ds · %3$.1f MB · %4$s (%5$dx%6$d)</string>
+    <string name="clip_action_play">Play</string>
+    <string name="clip_action_star">Star</string>
+    <string name="clip_action_unstar">Unstar</string>
+    <string name="clip_action_export">Export</string>
+    <string name="clip_action_share">Share</string>
+    <string name="clip_action_delete">Delete</string>
 </resources>

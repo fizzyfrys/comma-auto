@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+<!-- Comma webrtcd serves signaling on local LAN/Hotspot/Tailscale IPs on port 5001 (HTTP).
+     External Maps link redirects remain HTTPS-only via domain-config below. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">goo.gl</domain>
+        <domain includeSubdomains="true">g.co</domain>
+        <domain includeSubdomains="true">google.com</domain>
+    </domain-config>
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
 </network-security-config>
