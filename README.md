@@ -1,5 +1,7 @@
 # CommaAuto
 
+[![Build Android APK](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml/badge.svg)](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml)
+
 **Native Android Auto head unit UI for openpilot / comma 3 / 3X / 4** — inspired by [CommaView](https://commaview.com) and [RiView / opview](https://github.com/eFiniLan/opview).
 
 CommaAuto turns your Android phone (plugged into USB or Wireless Android Auto) into a live openpilot HUD projection system without modifying your factory head unit or buying an external CarPlay AI box.
@@ -91,6 +93,10 @@ Requirements: JDK 17 or 21 and Android SDK (Platform 35, Build Tools 35/36).
 
 The compiled APK is written to:
 `app/build/outputs/apk/debug/app-debug.apk`
+
+### GitHub Actions CI
+
+Every push to `main`, pull request against `main`, and manual **Actions -> Build Android APK -> Run workflow** dispatch runs unit tests, Android Lint, and builds both `CommaAuto-debug.apk` (ready to sideload) and `CommaAuto-release-unsigned.apk` as downloadable workflow artifacts. Pushing a `v*` tag automatically publishes both APKs to a GitHub Release.
 
 ---
 
