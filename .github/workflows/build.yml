@@ -1,0 +1,147 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, Test & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            set +o pipefail
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --no-daemon --console=plain
+
+      - name: Build Debug & Release APKs
+        run: ./gradlew assembleDebug assembleRelease --no-daemon --console=plain
+
+      - name: Prepare APK outputs
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/CommaAuto-debug.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/CommaAuto-release-unsigned.apk
+          ls -lh dist/
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/CommaAuto-debug.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Release APK (unsigned)
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/CommaAuto-release-unsigned.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload test & lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Write build summary
+        if: success()
+        run: |
+          {
+            echo "## CommaAuto Android Build"
+            echo ""
+            echo "Download \`CommaAuto-debug.apk\` from the **Artifacts** section below to sideload directly onto your Android phone:"
+            echo ""
+            echo '```bash'
+            echo 'adb install -r -i "com.android.vending" CommaAuto-debug.apk'
+            echo '```'
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            sha256sum dist/CommaAuto-debug.apk dist/CommaAuto-release-unsigned.apk
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Debug APK
+        uses: actions/download-artifact@v8
+        with:
+          name: CommaAuto-debug.apk
+          path: dist
+          skip-decompress: true
+
+      - name: Download Release APK (unsigned)
+        uses: actions/download-artifact@v8
+        with:
+          name: CommaAuto-release-unsigned.apk
+          path: dist
+          skip-decompress: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/CommaAuto-debug.apk dist/CommaAuto-release-unsigned.apk --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "$TAG" \
+              dist/CommaAuto-debug.apk \
+              dist/CommaAuto-release-unsigned.apk \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "CommaAuto ${TAG}" \
+              --generate-notes
+          fi
