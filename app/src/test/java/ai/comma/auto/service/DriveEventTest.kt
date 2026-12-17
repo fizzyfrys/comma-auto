@@ -1,0 +1,155 @@
+package ai.comma.auto.service
+
+import ai.comma.auto.model.OpenpilotUiState
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DriveEventTest {
+
+    @Test
+    fun detectorEmitsDebouncedEventsAndRespectsGpsRedaction() {
+        val state = OpenpilotUiState()
+        val detector = DriveEventDetector()
+        val t0 = 1_700_000_000_000L
+
+        state.applyGps(hasFix = true, latitude = 37.4419, longitude = -122.1430, speedMs = 25.0, bearingDeg = 310.0)
+        state.applyLiveMapDataSP(false, 0.0, 0.0, roadName = "I-280 N")
+        state.applyCarState(vEgo = 25.0, vEgoCluster = 25.0, vCruiseCluster = 112.0, cruiseEnabled = true)
+        state.applySelfdriveState(true, false, "", "", 0, 0, "enabled")
+        assertTrue(detector.evaluate(state.snapshot(), nowMs = t0, activeClipId = "clip1", clipOffsetSec = 10).isEmpty())
+
+        // 1. Disengagement while moving
+        state.applyCarState(vEgo = 24.0, vEgoCluster = 24.0, vCruiseCluster = 112.0, cruiseEnabled = false, brakePressed = true)
+        state.applySelfdriveState(false, false, "", "", 0, 0, "disabled")
+        val disengageEvents = detector.evaluate(state.snapshot(), nowMs = t0 + 1_000L, activeClipId = "clip1", clipOffsetSec = 11)
+        assertEquals(listOf(DriveEventType.DISENGAGEMENT), disengageEvents.map { it.type })
+        assertNull(disengageEvents.first().latitude) // redacted when locationOptIn=false
+        assertEquals("clip1", disengageEvents.first().clipId)
+        assertEquals(11, disengageEvents.first().clipOffsetSec)
+
+        // 2. Blind-spot + blinker conflict
+        state.applyCarState(
+            vEgo = 25.0,
+            vEgoCluster = 25.0,
+            vCruiseCluster = 112.0,
+            cruiseEnabled = true,
+            leftBlinker = true,
+            leftBlindspot = true,
+        )
+        state.applySelfdriveState(true, false, "", "", 0, 0, "enabled")
+        val blindspotEvents = detector.evaluate(state.snapshot(), nowMs = t0 + 2_000L, locationOptIn = true)
+        assertTrue(blindspotEvents.any { it.type == DriveEventType.BLINDSPOT_CONFLICT })
+        assertEquals(37.4419, blindspotEvents.first { it.type == DriveEventType.BLINDSPOT_CONFLICT }.latitude!!, 1e-4)
+
+        // Within cooldown, repeated blind-spot does not re-emit immediately
+        val supressed = detector.evaluate(state.snapshot(), nowMs = t0 + 3_000L)
+        assertFalse(supressed.any { it.type == DriveEventType.BLINDSPOT_CONFLICT })
+
+        // 3. Hard brake
+        state.applyCarState(vEgo = 20.0, vEgoCluster = 20.0, vCruiseCluster = 112.0, aEgo = -4.2, cruiseEnabled = true)
+        val hardBrakeEvents = detector.evaluate(state.snapshot(), nowMs = t0 + 4_000L)
+        assertTrue(hardBrakeEvents.any { it.type == DriveEventType.HARD_BRAKE })
+
+        // 4. Critical alert rising edge
+        state.applyCarState(vEgo = 20.0, vEgoCluster = 20.0, vCruiseCluster = 112.0, aEgo = -0.2, cruiseEnabled = true)
+        state.applySelfdriveState(
+            enabled = true,
+            experimentalMode = false,
+            alertText1 = "BRAKE!",
+            alertText2 = "Risk of Collision",
+            alertSize = OpenpilotUiState.ALERT_SIZE_FULL,
+            alertStatus = OpenpilotUiState.ALERT_STATUS_CRITICAL,
+            openpilotState = "enabled",
+        )
+        val criticalEvents = detector.evaluate(state.snapshot(), nowMs = t0 + 5_000L)
+        assertTrue(criticalEvents.any { it.type == DriveEventType.CRITICAL_ALERT })
+
+        // 5. Sustained steering saturation >= 1.5s & Thermal warning
+        state.applySelfdriveState(true, false, "", "", 0, 0, "enabled")
+        state.applyControlsState(112.0, 0.002, 0.005, "torqueState", lateralSaturated = true)
+        state.applyDeviceState("mici", maxTempC = 88.0, thermalStatus = "red")
+        val firstSatCheck = detector.evaluate(state.snapshot(), nowMs = t0 + 6_000L)
+        assertTrue(firstSatCheck.any { it.type == DriveEventType.THERMAL_WARNING })
+        assertFalse(firstSatCheck.any { it.type == DriveEventType.STEER_SATURATED })
+
+        val secondSatCheck = detector.evaluate(state.snapshot(), nowMs = t0 + 7_800L)
+        assertTrue(secondSatCheck.any { it.type == DriveEventType.STEER_SATURATED })
+
+        // 6. Manual bookmark preserves GPS only when opted in
+        val redactedMark = detector.createManualBookmark(state.snapshot(), nowMs = t0 + 8_000L, locationOptIn = false)
+        assertNull(redactedMark.latitude)
+        val gpsMark = detector.createManualBookmark(state.snapshot(), note = "Scenic overlook", nowMs = t0 + 9_000L, locationOptIn = true)
+        assertNotNull(gpsMark.latitude)
+        assertEquals("Scenic overlook", gpsMark.detail)
+    }
+
+    @Test
+    fun repositoryPersistsFiltersAndExportsCsvAndJsonWithLocationToggle() {
+        val tempFile = File.createTempFile("drive_events_test", ".json")
+        tempFile.delete()
+        try {
+            val repo = DriveEventRepository(tempFile)
+            val bookmark = DriveEvent(
+                id = "ev_1",
+                timestampMs = 1_700_000_005_000L,
+                type = DriveEventType.MANUAL_BOOKMARK,
+                title = "Drive Bookmark",
+                detail = "Manual mark",
+                speedMs = 26.8224,
+                roadName = "I-280 N",
+                latitude = 37.4419,
+                longitude = -122.1430,
+                clipId = "clip_a",
+                clipOffsetSec = 14,
+            )
+            val disengage = DriveEvent(
+                id = "ev_2",
+                timestampMs = 1_700_000_001_000L,
+                type = DriveEventType.DISENGAGEMENT,
+                title = "openpilot Disengaged",
+                detail = "55 mph",
+                speedMs = 24.5,
+                roadName = "Page Mill Rd",
+                clipId = "clip_a",
+                clipOffsetSec = 6,
+            )
+            repo.addEvent(disengage)
+            repo.addEvent(bookmark)
+
+            val all = repo.listEvents()
+            assertEquals(listOf("ev_1", "ev_2"), all.map { it.id })
+            assertEquals(listOf("ev_1"), repo.listEvents(setOf(DriveEventType.MANUAL_BOOKMARK)).map { it.id })
+            assertEquals(listOf("ev_2", "ev_1"), repo.eventsForClip("clip_a").map { it.id })
+
+            val csvRedacted = repo.exportCsv(isMetric = false, includeLocation = false)
+            assertFalse(csvRedacted.contains("37.4419"))
+            assertTrue(csvRedacted.contains("I-280 N"))
+
+            val csvWithLocation = repo.exportCsv(isMetric = true, includeLocation = true)
+            assertTrue(csvWithLocation.contains("37.441900"))
+            assertTrue(csvWithLocation.contains("speed_km/h"))
+
+            val jsonRedacted = JSONArray(repo.exportJson(includeLocation = false))
+            assertEquals(2, jsonRedacted.length())
+            assertFalse(jsonRedacted.getJSONObject(0).has("latitude"))
+
+            assertTrue(repo.deleteEvent("ev_2"))
+            assertEquals(1, repo.listEvents().size)
+            repo.clearAll()
+            assertTrue(repo.listEvents().isEmpty())
+        } finally {
+            tempFile.delete()
+        }
+    }
+}

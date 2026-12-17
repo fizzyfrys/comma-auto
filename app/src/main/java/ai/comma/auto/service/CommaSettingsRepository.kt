@@ -3,6 +3,7 @@ package ai.comma.auto.service
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
@@ -65,7 +66,69 @@ data class CommaSettings(
     val vehicleLocationEnabled: Boolean = false,
     val spokenNavGuidance: Boolean = false,
     val recordingStorageLimitGb: Int = 4,
+    val activePreset: HudPreset = HudPreset.HIGHWAY,
+    val audioSafetyChimes: Boolean = false,
+    val overspeedTolerance: Int = 0,
+    val autoStarOnEvent: Boolean = true,
+    val fallbackToSavedHosts: Boolean = true,
 ) {
+    fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
+        HudPreset.HIGHWAY -> copy(
+            activePreset = preset,
+            hudLayout = HudLayout.FULL,
+            nightMode = NightMode.AUTO,
+            cameraMode = CameraMode.AUTO,
+            pathTheme = PathColorTheme.AUTOSPEED,
+            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
+            showTelemetryBadges = true,
+            hudSections = HudSectionVisibility(),
+        )
+        HudPreset.TELEMETRY_PRO -> copy(
+            activePreset = preset,
+            hudLayout = HudLayout.DETAILED,
+            nightMode = NightMode.OFF,
+            cameraMode = CameraMode.AUTO,
+            pathTheme = PathColorTheme.SUNNY_CYAN,
+            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            leadIndicatorStyle = LeadIndicatorStyle.BOX,
+            showTelemetryBadges = true,
+            hudSections = HudSectionVisibility(),
+        )
+        HudPreset.NIGHT_STEALTH -> copy(
+            activePreset = preset,
+            hudLayout = HudLayout.MINIMAL,
+            nightMode = NightMode.ALWAYS,
+            cameraMode = CameraMode.ROAD,
+            pathTheme = PathColorTheme.STOCK_GREEN,
+            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
+            showTelemetryBadges = false,
+            hudSections = HudSectionVisibility(
+                showRoadName = false,
+                showSpeedLimit = true,
+                showTorqueBar = false,
+                showConfidenceBall = false,
+                showNavGuidance = true,
+                showStatusBar = false,
+                showGForceMeter = false,
+                showCompass = false,
+                showTripStrip = false,
+            ),
+        )
+        HudPreset.CITY_WIDE -> copy(
+            activePreset = preset,
+            hudLayout = HudLayout.FULL,
+            nightMode = NightMode.AUTO,
+            cameraMode = CameraMode.WIDE_ROAD,
+            pathTheme = PathColorTheme.DRAGON_RAINBOW,
+            videoScaleMode = VideoScaleMode.FULL_CAMERA,
+            leadIndicatorStyle = LeadIndicatorStyle.BOX,
+            showTelemetryBadges = true,
+            hudSections = HudSectionVisibility(),
+        )
+    }
+
     companion object {
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
         const val DISPLAY_WIDESCREEN_1280X720 = "1280x720 Widescreen"
@@ -87,6 +150,9 @@ class CommaSettingsRepository(context: Context) {
             showConfidenceBall = prefs.getBoolean(KEY_SEC_CONFIDENCE_BALL, true),
             showNavGuidance = prefs.getBoolean(KEY_SEC_NAV_GUIDANCE, true),
             showStatusBar = prefs.getBoolean(KEY_SEC_STATUS_BAR, true),
+            showGForceMeter = prefs.getBoolean(KEY_SEC_GFORCE_METER, true),
+            showCompass = prefs.getBoolean(KEY_SEC_COMPASS, true),
+            showTripStrip = prefs.getBoolean(KEY_SEC_TRIP_STRIP, true),
         )
         return CommaSettings(
             manualHost = prefs.getString(KEY_MANUAL_HOST, "").orEmpty(),
@@ -120,6 +186,12 @@ class CommaSettingsRepository(context: Context) {
             vehicleLocationEnabled = prefs.getBoolean(KEY_VEHICLE_LOCATION, false),
             spokenNavGuidance = prefs.getBoolean(KEY_SPOKEN_NAV, false),
             recordingStorageLimitGb = prefs.getInt(KEY_RECORD_STORAGE_GB, 4).coerceIn(1, 64),
+            activePreset = runCatching { HudPreset.valueOf(prefs.getString(KEY_ACTIVE_PRESET, "")!!) }
+                .getOrDefault(HudPreset.HIGHWAY),
+            audioSafetyChimes = prefs.getBoolean(KEY_AUDIO_CHIMES, false),
+            overspeedTolerance = prefs.getInt(KEY_OVERSPEED_TOLERANCE, 0).coerceIn(0, 30),
+            autoStarOnEvent = prefs.getBoolean(KEY_AUTO_STAR_EVENT, true),
+            fallbackToSavedHosts = prefs.getBoolean(KEY_FALLBACK_SAVED_HOSTS, true),
         )
     }
 
@@ -150,11 +222,19 @@ class CommaSettingsRepository(context: Context) {
             .putBoolean(KEY_SEC_CONFIDENCE_BALL, next.hudSections.showConfidenceBall)
             .putBoolean(KEY_SEC_NAV_GUIDANCE, next.hudSections.showNavGuidance)
             .putBoolean(KEY_SEC_STATUS_BAR, next.hudSections.showStatusBar)
+            .putBoolean(KEY_SEC_GFORCE_METER, next.hudSections.showGForceMeter)
+            .putBoolean(KEY_SEC_COMPASS, next.hudSections.showCompass)
+            .putBoolean(KEY_SEC_TRIP_STRIP, next.hudSections.showTripStrip)
             .putBoolean(KEY_AUTO_OPEN_LIVE, next.autoOpenLiveView)
             .putBoolean(KEY_AUTO_RECORD_DRIVE, next.autoRecordOnDrive)
             .putBoolean(KEY_VEHICLE_LOCATION, next.vehicleLocationEnabled)
             .putBoolean(KEY_SPOKEN_NAV, next.spokenNavGuidance)
             .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb.coerceIn(1, 64))
+            .putString(KEY_ACTIVE_PRESET, next.activePreset.name)
+            .putBoolean(KEY_AUDIO_CHIMES, next.audioSafetyChimes)
+            .putInt(KEY_OVERSPEED_TOLERANCE, next.overspeedTolerance.coerceIn(0, 30))
+            .putBoolean(KEY_AUTO_STAR_EVENT, next.autoStarOnEvent)
+            .putBoolean(KEY_FALLBACK_SAVED_HOSTS, next.fallbackToSavedHosts)
 
         if (!next.vehicleLocationEnabled) {
             editor.remove(KEY_PARKED_LOCATION)
@@ -361,11 +441,19 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_SEC_CONFIDENCE_BALL = "sec_confidence_ball"
         private const val KEY_SEC_NAV_GUIDANCE = "sec_nav_guidance"
         private const val KEY_SEC_STATUS_BAR = "sec_status_bar"
+        private const val KEY_SEC_GFORCE_METER = "sec_gforce_meter"
+        private const val KEY_SEC_COMPASS = "sec_compass"
+        private const val KEY_SEC_TRIP_STRIP = "sec_trip_strip"
         private const val KEY_AUTO_OPEN_LIVE = "auto_open_live_view"
         private const val KEY_AUTO_RECORD_DRIVE = "auto_record_on_drive"
         private const val KEY_VEHICLE_LOCATION = "vehicle_location_enabled"
         private const val KEY_SPOKEN_NAV = "spoken_nav_guidance"
         private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"
+        private const val KEY_ACTIVE_PRESET = "active_hud_preset"
+        private const val KEY_AUDIO_CHIMES = "audio_safety_chimes"
+        private const val KEY_OVERSPEED_TOLERANCE = "overspeed_tolerance"
+        private const val KEY_AUTO_STAR_EVENT = "auto_star_on_event"
+        private const val KEY_FALLBACK_SAVED_HOSTS = "fallback_saved_hosts"
         private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"

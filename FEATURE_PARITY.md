@@ -21,6 +21,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Data channel watchdog (`TELEMETRY PAUSED` + exponential reconnect) | RiView | Yes | Yes | `DataWatchdog` flags stale at `1500ms` and restarts from `4000ms` up to `30000ms` |
 | [x] | Multi-comma / saved device profiles | CommaView | Display | Yes | `SavedCommaHost` CRUD via `Saved Hosts` / `Save Host` in `MainActivity` |
 | [x] | Graceful takeover disconnect handling | RiView | Yes | Yes | `DataWatchdog.isTakeover` pauses 15s before reconnecting when another viewer connects |
+| [x] | Saved-host auto-failover (e.g., Tailscale fallback) & `Test Link` probe | CommaAuto | Yes | Yes | `resolveTargetHost()` falls back through `SavedCommaHost` entries; `probeWebrtcdWithLatency()` checks TCP+HTTP `/schema` RTT |
 | [x] | Wired USB AA & Wireless AA P2P coexistence | CommaAuto | Yes | Yes | `CommaDiscoveryManager` prioritizes SoftAP (`swlan*`/`ap*`) ahead of `wlan*`, excludes `p2p*`/cellular/VPN from `/24` scans; `NetworkCallback` drops `NET_CAPABILITY_INTERNET`/`NET_CAPABILITY_NOT_VPN` and preserves healthy streams on secondary link churn; surfaces `AA Topology` diagnostic |
 | [–] | Guided SSH key pairing & custom device runtime installer | CommaView | N/A | Out of scope | CommaAuto works directly with stock/fork `webrtcd` without installing custom device hooks |
 
@@ -41,20 +42,24 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 |---|---|---|---|---|---|
 | [x] | Calibrated 3D path, 4x lane lines, 2x road edges projection | Both | Yes | Yes | `CameraProjector` with 3x3 intrinsics & Euler calibration (`extrinsicsCalibration` / `liveCalibration`) |
 | [x] | Path themes (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`) | Both | Yes | Yes | Cycleable from Car `MapActionStrip`, Display Settings, and Phone UI |
+| [x] | One-tap HUD Presets (`Highway Cruise`, `Telemetry Pro`, `Night Stealth`, `City Wide`) | CommaAuto | Yes (`preset` API) | Yes | Bundle layout, theme, lead style, badges & HUD sections for instant switching |
 | [x] | openpilot 1.0+ `MAX` + `AUTO` target speed & legacy `EXP` mode | Both | Yes | Yes | Supports `1.0+ Autospeed` and `Legacy 0.9–0.11` |
 | [x] | Engagement status border (Engaged, Override, MADS/Lat-Only) | Both | Yes | Yes | Color-coded full-perimeter glow |
 | [x] | `LONG_ONLY` purple engagement border & state | RiView | Yes | Yes | Longitudinal control active without lateral steering (`status == LONG_ONLY`) |
 | [x] | Curved steering torque arc + EVPilot `laneGuard` overlay | Both | Yes | Yes | Bottom curved arc with road-roll compensation (`torqueBarValue`) & `carControlSP.laneGuard` ticks/marks |
-| [x] | Regional Speed Limit Sign (`US MUTCD`, `Canada MAX`, `EU Vienna`, `Auto`, `Off`) + ahead warning | Both | Yes | Yes | Overspeed tint, offset badge, active/pending styling, upcoming limit chip |
-| [x] | Road name tab from `liveMapDataSP` | RiView | Yes | Yes | Top-center hanging pill displaying current street/highway name |
+| [x] | Regional Speed Limit Sign (`US MUTCD`, `Canada MAX`, `EU Vienna`, `Auto`, `Off`) + tolerance | Both | Yes | Yes | Configurable `+0 / +5 / +10 / +15` overspeed tolerance, pending/active styling, upcoming limit chip |
+| [x] | Road name & GPS heading compass (`liveMapDataSP` + bearing) | Both | Yes | Yes | Top-center hanging pill displaying compass cardinal (`N`–`NW`) + street/highway name |
+| [x] | 2D G-Force friction circle meter (`Detailed` HUD & Details view) | CommaAuto | Yes | Yes | 24-sample fading lateral/longitudinal G trail with live magnitude readout |
+| [x] | Live Trip strip on `Detailed` HUD | CommaAuto | Yes | Yes | Compact session distance, engagement %, and action toasts (`★ BOOKMARKED`, `SNAP SAVED`) |
 | [x] | Lead indicator style toggle (`Chevron` vs `Box`) + radar badge | Both | Yes | Yes | Perspective-scaled `CameraProjector.buildLeadBox`, distance, time gap, relative speed, and `RADAR` indicator |
+| [x] | Stopped Lead Departure Alert (`LEAD MOVING ▲` + chime) | CommaAuto | Yes | Yes | `LeadDepartureDetector` alerts when a stopped lead vehicle pulls ahead at a green light |
 | [x] | Driver monitoring rotating awareness cone + Model Confidence Ball | Both | Yes | Yes | 100° head-pose cone (`visionPolicyState`) & smoothed confidence dot from `disengagePredictions` |
-| [x] | Turn-signal blinkers, blind-spot edge glow & pulsing inward ripples | RiView | Yes | Yes | Animated inward ripple waves when blind spot is occupied |
-| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) | Both | Yes | Yes | Respects Android Auto `visibleArea`, `stableArea`, and Coolwalk compact mode |
+| [x] | Turn-signal blinkers, blind-spot glow & blinker+blindspot red escalation | RiView | Yes | Yes | Escalates to urgent red edge pulse + `◄ BLIND SPOT ►` pill + chime when turn signal conflicts with occupied blind spot |
+| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) + safety audio chimes | Both | Yes | Yes | Respects Android Auto `visibleArea`/`stableArea`; optional `SafetyAudioEngine` tones & critical TTS |
 | [x] | `Detailed` HUD layout (Steering & Lead bottom pills + Bottom Status Bar) | RiView | Yes | Yes | `STEER`/`TARGET`/`ACTUAL`, `GAP`/`REL`/`LEAD`, and clock/CPU/MEM/DISK/PWR/Wi-Fi/Calib/Gear bar |
-| [x] | Per-section HUD visibility toggles | RiView | N/A | Yes | Toggle road name, speed limit, torque arc, confidence ball, nav guidance, status bar via `HudSectionVisibility` |
+| [x] | Per-section HUD visibility toggles (9 independent flags) | RiView | N/A | Yes | Toggle road name, speed limit, torque arc, confidence ball, nav guidance, status bar, G-force, compass & trip strip |
 | [x] | Night dimming (`Off`, `Auto`, `Always`) synced to head unit dark mode | CommaView | Yes | Yes | Follows `carContext.isDarkMode` or sunset/sunrise schedule |
-| [x] | 20 Hz Demo Simulation Mode (no comma required) | CommaAuto | Yes | Yes | Generates synthetic telemetry across speed limits, nav turns, torque, laneGuard, DM pose, and confidence |
+| [x] | 20 Hz Demo Simulation Mode (no comma required) | CommaAuto | Yes | Yes | Generates synthetic telemetry across speed limits, nav turns, torque, laneGuard, G-force, trip stats & DM pose |
 | [~] | True speed (`TrueVEgoUI`) & live speed correction offset | RiView | Yes | Yes | Honors `opviewParams` true-speed & offset correction telemetry fields; parameter editing stays on comma device |
 | [–] | Fork-specific community overlay pack store & custom UI hook | CommaView | N/A | Out of scope | Requires custom runtime injection on the comma device |
 
@@ -69,30 +74,33 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Share place from Google Maps (`ACTION_SEND` / `geo:`) & short-link resolution | Both | N/A | Yes | `SharedPlaceParser` parses coordinates/URLs and resolves `maps.app.goo.gl` redirects on `Dispatchers.IO` |
 | [x] | Send / clear `navDestination` over WebRTC DataChannel | Both | N/A | Yes | Transmit or clear destination directly on comma `navd` |
 | [x] | Saved Places (`Home`, `Work`, favorites, recents) | Both | N/A | Yes | Quick-send saved destinations in companion `Navigate` dialog |
-| [x] | Spoken turn-by-turn voice prompts (Android TTS) | CommaView | Yes (via Phone) | Yes | `NavSpeechEngine` + `NavPromptTracker` speak once per approach (`<=250m`), imminent (`<=60m`), and arrival (`<=35m`) |
+| [x] | Spoken turn-by-turn voice prompts & critical safety TTS alerts | CommaView | Yes (via Phone) | Yes | `NavSpeechEngine` speaks once per approach (`<=250m`), imminent (`<=60m`), arrival (`<=35m`) & critical alerts |
 | [~] | Google Maps / Waze background routing & Heads-Up Notification coexistence | CommaAuto | Adapted | Yes | Omits `NavigationManager.navigationStarted()` so Google Maps or Waze keeps routing focus, voice prompts, and turn HUN banners atop CommaAuto |
 | [~] | Embedded mini-map & Mapbox/Stadia token routing | Both | Limited | Limited | Android Auto `NavigationTemplate` forbids third-party embedded map canvases inside the video surface; `navd` telemetry & destination sending work without external SDK keys |
 
 ---
 
-## 5. Telemetry Details & Diagnostics
+## 5. Telemetry Details, Event Logs & Diagnostics
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | 4-Card Live Telemetry Details View + PiP camera window | RiView | N/A | Yes | `DetailsDashboardView`: Steering, Longitudinal, Lead, Driver & Road cards with 10s dual-trace graphs (`200` samples @ 20 Hz) |
-| [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), bitrate (`kbps`) & thermal badge | Both | Yes | Yes | Periodic `PeerConnection.getStats()` (`WebRtcStatsParser`) in HUD pills, Details card, Drive tab & Diagnostics |
+| [x] | 4-Card Live Telemetry Details View + 2D G-Force Circle + PiP camera window | RiView | N/A | Yes | `DetailsDashboardView`: Steering (incl. 2D G-force circle), Longitudinal, Lead, Driver & Road cards (`LINK`, `TRIP`) |
+| [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), link quality grade & thermal badge | Both | Yes | Yes | `EXCELLENT`/`GOOD`/`FAIR`/`POOR` grading from `PeerConnection.getStats()` surfaced across HUD, Details, Drive tab & Browser |
+| [x] | Automatic Safety Event Detector & Manual Moment Bookmarking | CommaAuto | Yes (`★` / Fling Up) | Yes | Logs disengagements, critical alerts, blind-spot conflicts, hard braking, steer saturation, thermal warnings & manual bookmarks |
+| [x] | Trip Analytics & Filterable Event Timeline (`TripHistoryActivity`) + CSV export | CommaAuto | N/A | Yes | `DriveSummaryChartView` 4 KPI cards + 7-trip chart, event filter pills, trip history & location-redacted CSV export |
 | [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible on companion Drives tab and disconnected AA surface (with AA network topology hint) |
 | [x] | Support Diagnostics Bundle export | CommaView | N/A | Yes | `DiagnosticsBundleBuilder` creates redacted JSON support bundle via `ACTION_SEND` |
 
 ---
 
-## 6. Recording, Replays & Clip Gallery
+## 6. Recording, Snapshots & Clip Gallery
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` (`lockHardwareCanvas`) encodes live camera + HUD Canvas directly to local MP4 |
+| [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` (`lockHardwareCanvas`) encodes live camera + HUD Canvas directly to local MP4 with road & event metadata |
+| [x] | Instant HUD PNG Snapshots & `Pictures/CommaAuto` export | CommaAuto | Vertical Fling / Browser | Yes | `HudSnapshotCapturer` captures single-frame PNG overlays and JPEG frames (`/snapshot.jpg`) |
 | [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop REC` / `Stop Web` actions |
-| [x] | Auto-record Live Copy MP4 while openpilot is engaged | CommaAuto | N/A | Yes | Opt-in toggle starts recording automatically above ~4 mph when engaged and saves cleanly on disconnect |
-| [x] | Clip Gallery (`RecordingsActivity`) with async thumbnails, filters & quota bar | Both | N/A | Yes | Async MP4 thumbnails (`MediaMetadataRetriever`), `All` / `Starred` filter tabs, quota `LinearProgressIndicator`, export to `Movies/CommaAuto` |
-| [x] | Quick Record toggle from Android Auto `MapActionStrip` & Live View | Both | Yes | Yes | 4th `MapActionStrip` icon + `LiveViewActivity` / `MainActivity` toggle with `REC MM:SS` HUD pill |
+| [x] | Auto-record engaged drives & auto-star clips on logged safety events | CommaAuto | N/A | Yes | Auto-records above ~4 mph when engaged and protects event-tagged clips by starring automatically |
+| [x] | Clip & Snapshot Gallery (`RecordingsActivity`) with filters & interactive quota cap | Both | N/A | Yes | Async MP4/PNG thumbnails, **All / Starred / Events / Snaps** filter tabs, tap-to-cycle `2–16 GB` cap & export/share/delete |
+| [x] | Quick Record & Bookmark toggles from Android Auto & Live View | Both | Yes | Yes | AA 4th `★` Bookmark star + `MapActionStrip` REC + `LiveViewActivity` buttons & double-tap |
 | [x] | Auto-prune oldest unstarred clips at configurable storage limit | Both | N/A | Yes | `ClipStore.enforceStorageLimit` protects starred clips |
 | [–] | Replay raw comma `rlog`/video segments downloaded via SSH | CommaView | N/A | Out of scope | Requires SSH access & runtime daemon on comma |
 
@@ -102,13 +110,14 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
 | [x] | Native Android Auto `CarAppService` (`NavigationTemplate` + `SurfaceCallback`) | CommaAuto | Yes | N/A | Drives factory Android Auto screens without AI boxes (`minCarApiLevel = 2`) |
-| [x] | Android Auto surface fling & pinch gestures | CommaAuto | Yes | N/A | Horizontal fling cycles `Full -> Detailed -> Minimal` HUD layout; pinch scale toggles `Fill Screen` / `Full Camera` |
+| [x] | Android Auto horizontal/vertical fling & pinch gestures | CommaAuto | Yes | N/A | Horizontal fling cycles HUD layout; vertical fling UP bookmarks & DOWN cycles camera; pinch toggles framing |
 | [x] | Coolwalk split-screen compact tile adaptation (alongside Spotify / media) | CommaAuto | Yes | N/A | Width-aware `hudScale` & `isCompactTile` layout stack Speed Limit below `MAX`, plus `720x688 Coolwalk Tile` preview in companion app |
-| [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 3 levels (`Settings` 6 rows -> `Display` 6 rows -> `More HUD & Capture` 5 rows) respecting Car App limits |
-| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview with Day/Night/Auto override, one-tap `Send Home` / `Send Work`, link telemetry & monochrome adaptive icon |
-| [x] | Fullscreen immersive phone/tablet `LiveViewActivity` | Both | N/A | Yes | Keep-screen-on landscape/portrait viewer with `DetailsDashboardView` toggle and auto-hiding controls |
+| [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 3 levels (`Settings` 6 rows -> `Display` 6 rows -> `More HUD & Capture` 6 rows incl. Safety Chimes) respecting Car App limits |
+| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview, one-tap HUD presets, overspeed tolerance, `★ Mark`, `Snapshot`, `Test Link` & monochrome icon |
+| [x] | Settings, Saved Hosts & Places JSON Backup / Restore | CommaAuto | N/A | Yes | `SettingsBackupCodec` exports and restores complete app config via clipboard or `ACTION_SEND` |
+| [x] | Fullscreen immersive phone/tablet `LiveViewActivity` with touch gestures | Both | N/A | Yes | Keep-screen-on viewer with `DetailsDashboardView` toggle, double-tap bookmark, swipe HUD cycle & `Snap` capture |
 | [x] | Android Picture-in-Picture (PiP) floating live HUD mode | RiView | N/A | Yes | Compact floating HUD via `isPipMode` (`onUserLeaveHint()` auto-enters PiP while connected) |
-| [x] | Interactive Browser View MJPEG + Remote Action Server | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG, `/api/state` JSON, and `POST /api/action` controls (Camera, HUD Layout, Path Theme, Record) over LAN |
+| [x] | Browser View Cockpit v2 (MJPEG + Telemetry Sidebar + Events + Actions) | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG, `/snapshot.jpg`, `/api/state`, `/api/events`, `/api/trips`, and 9 remote actions |
 | [x] | Auto-open Live View on connect setting | CommaView | N/A | Yes | Launches fullscreen `LiveViewActivity` once per connection session |
 | [–] | YouTube / RTMP 1080p live streaming & cloud account sync | CommaView | N/A | Out of scope | CommaAuto remains local-network-only with zero cloud accounts |
 
@@ -117,7 +126,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 ## 8. Drive Insights, Vehicle Location & Ecosystem
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | Weekly & lifetime drive stats (drives, distance, duration, engagement %) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with ISO week rollover |
+| [x] | Weekly, lifetime & per-session drive stats (`TripSessionRecord`) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with ISO week rollover, max speed, peak G, engagement % & CSV export |
 | [x] | Opt-in Vehicle / Parked Location tracking (`gpsLocationExternal`) | CommaView | N/A | Yes | Saves last parked spot while enabled (`Open Map` via `geo:`); deletes stored coords when turned off and redacts diagnostics |
 | [–] | Community driving leaderboard & achievements | CommaView | N/A | Out of scope | Requires central cloud backend |
 | [–] | Fork param editor & offline OSM speed-limit tile downloader | Both | N/A | Out of scope | Managed directly on comma device (`webrtcd` bridge) |

@@ -146,6 +146,36 @@
                 app:strokeColor="@color/comma_border" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveBookmark"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/action_bookmark"
+                android:textColor="@color/comma_amber"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_amber" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLiveSnapshot"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/action_snap_short"
+                android:textColor="@color/comma_green_muted"
+                android:textSize="12sp"
+                app:strokeColor="@color/comma_border" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnLiveExit"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"

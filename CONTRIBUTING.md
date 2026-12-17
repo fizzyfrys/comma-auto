@@ -15,7 +15,7 @@ Thanks for helping improve CommaAuto for comma / openpilot and Android Auto driv
 
 ## Android Auto & Design Guardrails
 
-- **Car App Library Template Quotas**: Keep `CommaCarSettingsScreen` (`<= 6` rows), `CommaCarDisplaySettingsScreen` (`<= 6` rows), `CommaCarMoreSettingsScreen` (`<= 5` rows), and `MapActionStrip` (`<= 4` actions) within Android Auto host template limits (`minCarApiLevel = 2`).
+- **Car App Library Template Quotas**: Keep `CommaCarSettingsScreen` (`<= 6` rows), `CommaCarDisplaySettingsScreen` (`<= 6` rows), `CommaCarMoreSettingsScreen` (`<= 6` rows), `ActionStrip` (`<= 4` actions), and `MapActionStrip` (`<= 4` actions) within Android Auto host template limits (`minCarApiLevel = 2`).
 - **Bitmap Lifecycle Safety**: Never call `.recycle()` explicitly on bitmaps published by `I420BitmapConverter` because `CarSurfaceRenderer`, `HudVideoRecorder`, and `BrowserViewServer` may read a published frame across threads.
 - **No Unapproved Network/Auth Proxies**: Keep LAN WebRTC signaling (`webrtcd` on port `5001`) scoped gracefully without adding cleartext traffic for public internet domains (`network_security_config.xml`).
 - **Lint Cleanliness**: `lint.abortOnError` is enabled. Use `strings.xml` for user-visible UI labels and string formatting.

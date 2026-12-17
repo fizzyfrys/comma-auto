@@ -98,6 +98,33 @@ class OpenpilotCanvasRendererTest {
             accelerationX = DoubleArray(10) { 0.2 },
         )
 
+        state.applyGps(hasFix = true, latitude = 37.44, longitude = -122.14, speedMs = 29.0, bearingDeg = 315.0)
+        state.applyLiveMapDataSP(false, 0.0, 0.0, roadName = "I-280 N")
+        state.updateLiveTrip(
+            ai.comma.auto.model.LiveTripMetrics(
+                active = true,
+                distanceMeters = 12874.7,
+                durationSec = 900,
+                engagedSec = 810,
+                maxSpeedMs = 31.0,
+                peakLatG = 0.24,
+                peakLongG = 0.19,
+                bookmarks = 2,
+            ),
+        )
+        state.showHudToast("★ BOOKMARKED · 65 mph", accentColor = 0xFFFFD54F.toInt())
+        state.setLeadDeparting(true)
+        state.applyCarState(
+            vEgo = 29.0,
+            vEgoCluster = 29.0,
+            vCruiseCluster = 112.0,
+            steeringAngleDeg = -5.0,
+            leftBlinker = true,
+            leftBlindspot = true,
+            aEgo = 1.2,
+            cruiseEnabled = true,
+        )
+
         for (layout in HudLayout.entries) {
             for (night in listOf(NightMode.OFF, NightMode.ALWAYS)) {
                 state.setPreferences(
@@ -112,6 +139,7 @@ class OpenpilotCanvasRendererTest {
                     leadIndicatorStyle = LeadIndicatorStyle.BOX,
                     clockMode = ClockMode.HOUR_12,
                     hudSections = HudSectionVisibility(),
+                    overspeedTolerance = 5,
                 )
                 renderer.render(
                     canvas = canvas,

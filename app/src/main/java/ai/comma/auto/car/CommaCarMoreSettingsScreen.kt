@@ -13,7 +13,7 @@ import androidx.car.app.model.Toggle
 
 /**
  * Secondary head unit options pushed from [CommaCarDisplaySettingsScreen].
- * Kept strictly at 5 rows to respect Android Auto's 6-item driving list cap.
+ * Kept strictly at 6 rows to respect Android Auto's 6-item driving list cap.
  */
 class CommaCarMoreSettingsScreen(
     carContext: CarContext,
@@ -53,6 +53,19 @@ class CommaCarMoreSettingsScreen(
                     invalidate()
                 }
                     .setChecked(settings.showTelemetryBadges)
+                    .build(),
+            )
+            .build()
+
+        val chimesToggleRow = Row.Builder()
+            .setTitle("Safety Chimes")
+            .addText("Audio cues for engage, blind-spot & lead move")
+            .setToggle(
+                Toggle.Builder { checked ->
+                    orchestrator.updateSettings { it.copy(audioSafetyChimes = checked) }
+                    invalidate()
+                }
+                    .setChecked(settings.audioSafetyChimes)
                     .build(),
             )
             .build()
@@ -97,6 +110,7 @@ class CommaCarMoreSettingsScreen(
             .addItem(generationRow)
             .addItem(leadRow)
             .addItem(badgesToggleRow)
+            .addItem(chimesToggleRow)
             .addItem(recordToggleRow)
             .addItem(browserToggleRow)
             .build()

@@ -9,6 +9,7 @@ import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.LateralSteeringMode
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.LeadVehicleData
+import ai.comma.auto.model.LinkQualityGrade
 import ai.comma.auto.model.NavLaneData
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
@@ -37,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -648,11 +650,18 @@ class OpenpilotCanvasRenderer {
         canvas.drawRect(safeRect.left, safeRect.top, safeRect.right, safeRect.top + headerHeight, fillPaint)
         fillPaint.shader = null
 
-        val showRoadTab = snapshot.hudSections.showRoadName &&
-            snapshot.roadName.isNotEmpty() &&
-            snapshot.hudLayout != HudLayout.MINIMAL
+        val hasRoad = snapshot.hudSections.showRoadName && snapshot.roadName.isNotEmpty()
+        val cardinal = if (snapshot.hudSections.showCompass) snapshot.compassCardinal else ""
+        val showRoadTab = snapshot.hudLayout != HudLayout.MINIMAL && (hasRoad || cardinal.isNotEmpty())
         if (showRoadTab) {
-            drawRoadNameTab(canvas, safeRect, scale, snapshot.roadName)
+            drawRoadNameTab(
+                canvas = canvas,
+                safeRect = safeRect,
+                scale = scale,
+                roadName = if (hasRoad) snapshot.roadName else "",
+                compassCardinal = cardinal,
+                bearingDeg = snapshot.gpsBearingDeg,
+            )
         }
 
         val boxTop = safeRect.top + 42f * scale
@@ -781,15 +790,38 @@ class OpenpilotCanvasRenderer {
         }
     }
 
-    private fun drawRoadNameTab(canvas: Canvas, safeRect: RectF, scale: Float, roadName: String) {
+    private fun drawRoadNameTab(
+        canvas: Canvas,
+        safeRect: RectF,
+        scale: Float,
+        roadName: String,
+        compassCardinal: String,
+        bearingDeg: Double,
+    ) {
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textPaint.textSize = max(11f, 30f * scale)
-        textPaint.textAlign = Paint.Align.CENTER
-        val maxW = safeRect.width() * 0.42f
+        val maxW = safeRect.width() * 0.44f
         val padH = 26f * scale
         val tabH = 48f * scale
-        val rawW = textPaint.measureText(roadName) + padH * 2f
-        val tabW = rawW.coerceIn(180f * scale, maxW)
+
+        val prefix = when {
+            compassCardinal.isNotEmpty() && roadName.isNotEmpty() -> "$compassCardinal \u00B7 "
+            compassCardinal.isNotEmpty() -> compassCardinal
+            else -> ""
+        }
+        val suffix = when {
+            roadName.isNotEmpty() -> roadName
+            compassCardinal.isNotEmpty() -> " ${(((bearingDeg % 360.0) + 360.0) % 360.0).roundToInt()}\u00B0"
+            else -> ""
+        }
+
+        val prefixW = if (prefix.isNotEmpty()) textPaint.measureText(prefix) else 0f
+        val maxSuffixW = (maxW - padH * 1.6f - prefixW).coerceAtLeast(40f * scale)
+        val clippedSuffix = if (suffix.isNotEmpty()) ellipsizeText(suffix, maxSuffixW) else ""
+        val suffixW = if (clippedSuffix.isNotEmpty()) textPaint.measureText(clippedSuffix) else 0f
+        val contentW = prefixW + suffixW
+        val tabW = (contentW + padH * 2f).coerceIn(180f * scale, maxW)
+
         val rect = RectF(
             safeRect.centerX() - tabW / 2f,
             safeRect.top + 10f * scale,
@@ -803,9 +835,18 @@ class OpenpilotCanvasRenderer {
         strokePaint.strokeWidth = max(1f, 2f * scale)
         canvas.drawRoundRect(rect, 14f * scale, 14f * scale, strokePaint)
 
-        textPaint.color = 0xEAFFFFFF.toInt()
-        val clipped = ellipsizeText(roadName, tabW - padH * 1.6f)
-        canvas.drawText(clipped, rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
+        val textY = rect.centerY() + textPaint.textSize * 0.35f
+        val startX = rect.centerX() - contentW * 0.5f
+        textPaint.textAlign = Paint.Align.LEFT
+        if (prefix.isNotEmpty()) {
+            textPaint.color = COLOR_LAT_CYAN
+            canvas.drawText(prefix, startX, textY, textPaint)
+        }
+        if (clippedSuffix.isNotEmpty()) {
+            textPaint.color = 0xEAFFFFFF.toInt()
+            canvas.drawText(clippedSuffix, startX + prefixW, textY, textPaint)
+        }
+        textPaint.textAlign = Paint.Align.CENTER
     }
 
     private fun drawSpeedLimitSign(
@@ -1211,8 +1252,9 @@ class OpenpilotCanvasRenderer {
         } else {
             ""
         }
-        val rttPart = if (snapshot.linkStats.rttMs >= 0) " • ${snapshot.linkStats.rttMs}ms" else ""
-        val prefixText = "$camLabel • $fpsStr$devicePart$rttPart"
+        val prefixText = "$camLabel • $fpsStr$devicePart"
+        val rttText = if (snapshot.linkStats.rttMs >= 0) " • ${snapshot.linkStats.rttMs}ms" else ""
+        val rttColor = linkQualityColor(snapshot.linkQuality)
         val tempText = if (snapshot.maxTempC > 0.0) " • ${snapshot.maxTempC.roundToInt()}°C" else ""
         val tempColor = when {
             snapshot.maxTempC >= 92.0 || snapshot.thermalStatus == "red" || snapshot.thermalStatus == "danger" ->
@@ -1225,14 +1267,16 @@ class OpenpilotCanvasRenderer {
         textPaint.textSize = max(9f, 25f * scale)
         textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         var prefixW = textPaint.measureText(prefixText)
+        var rttW = if (rttText.isNotEmpty()) textPaint.measureText(rttText) else 0f
         var tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
-        var detailW = prefixW + tempW + padH * 1.4f
+        var detailW = prefixW + rttW + tempW + padH * 1.4f
         val maxPillW = safeRect.width() * 0.36f
         if (detailW > maxPillW && detailW > 1f) {
             textPaint.textSize = (textPaint.textSize * (maxPillW / detailW)).coerceAtLeast(8f)
             prefixW = textPaint.measureText(prefixText)
+            rttW = if (rttText.isNotEmpty()) textPaint.measureText(rttText) else 0f
             tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
-            detailW = prefixW + tempW + padH * 1.2f
+            detailW = prefixW + rttW + tempW + padH * 1.2f
         }
         val detailTop = statusRect.bottom + 14f * scale
         val detailH = 50f * scale
@@ -1242,16 +1286,28 @@ class OpenpilotCanvasRenderer {
         canvas.drawRoundRect(detailRect, detailH * 0.45f, detailH * 0.45f, fillPaint)
 
         val textY = detailRect.centerY() + textPaint.textSize * 0.35f
-        val startX = detailRect.centerX() - (prefixW + tempW) * 0.5f
+        val startX = detailRect.centerX() - (prefixW + rttW + tempW) * 0.5f
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = 0xDDFFFFFF.toInt()
         canvas.drawText(prefixText, startX, textY, textPaint)
+        if (rttText.isNotEmpty()) {
+            textPaint.color = rttColor
+            canvas.drawText(rttText, startX + prefixW, textY, textPaint)
+        }
         if (tempText.isNotEmpty()) {
             textPaint.color = tempColor
-            canvas.drawText(tempText, startX + prefixW, textY, textPaint)
+            canvas.drawText(tempText, startX + prefixW + rttW, textY, textPaint)
         }
         textPaint.textAlign = Paint.Align.CENTER
         return detailRect.bottom
+    }
+
+    private fun linkQualityColor(grade: LinkQualityGrade): Int = when (grade) {
+        LinkQualityGrade.EXCELLENT -> 0xFF80D8A6.toInt()
+        LinkQualityGrade.GOOD -> 0xFF00E5FF.toInt()
+        LinkQualityGrade.FAIR -> 0xFFFFB74D.toInt()
+        LinkQualityGrade.POOR -> 0xFFFF5252.toInt()
+        LinkQualityGrade.UNKNOWN -> 0xDDFFFFFF.toInt()
     }
 
     private fun drawAlertBanner(
@@ -1354,21 +1410,37 @@ class OpenpilotCanvasRenderer {
         snapshot: OpenpilotUiSnapshot,
     ) {
         val w = 165f * scale
-        if (snapshot.leftBlindspot) drawEdgeGlow(canvas, safeRect, w, left = true)
-        if (snapshot.rightBlindspot) drawEdgeGlow(canvas, safeRect, w, left = false)
+        if (snapshot.leftBlindspot) {
+            drawEdgeGlow(canvas, safeRect, w, left = true, danger = snapshot.isBlindspotDangerLeft)
+        }
+        if (snapshot.rightBlindspot) {
+            drawEdgeGlow(canvas, safeRect, w, left = false, danger = snapshot.isBlindspotDangerRight)
+        }
     }
 
-    private fun drawEdgeGlow(canvas: Canvas, safeRect: RectF, width: Float, left: Boolean) {
-        val t = ((timeProvider() % 1400L) / 1400.0).toFloat()
-        val glowAlpha = ((0.5 + 0.15 * sin(2.0 * PI * t)) * 255.0).roundToInt().coerceIn(80, 190)
-        val glowColor = Color.argb(glowAlpha, 255, 150, 40)
+    private fun drawEdgeGlow(
+        canvas: Canvas,
+        safeRect: RectF,
+        width: Float,
+        left: Boolean,
+        danger: Boolean,
+    ) {
+        val period = if (danger) 700L else 1400L
+        val t = ((timeProvider() % period) / period.toDouble()).toFloat()
+        val glowAlpha = ((0.55 + 0.2 * sin(2.0 * PI * t)) * 255.0).roundToInt()
+            .coerceIn(if (danger) 110 else 80, if (danger) 220 else 190)
+        val r = 255
+        val g = if (danger) 48 else 150
+        val b = if (danger) 48 else 40
+        val transparentRgb = if (danger) 0x00FF3030 else 0x00FF9628
+        val glowColor = Color.argb(glowAlpha, r, g, b)
 
         val rectLeft = if (left) safeRect.left else safeRect.right - width
         val rectRight = if (left) safeRect.left + width else safeRect.right
         val x0 = if (left) rectLeft else rectRight
         val x1 = if (left) rectRight else rectLeft
 
-        fillPaint.shader = LinearGradient(x0, 0f, x1, 0f, glowColor, 0x00FF9628, Shader.TileMode.CLAMP)
+        fillPaint.shader = LinearGradient(x0, 0f, x1, 0f, glowColor, transparentRgb, Shader.TileMode.CLAMP)
         canvas.drawRect(rectLeft, safeRect.top, rectRight, safeRect.bottom, fillPaint)
 
         // 3 traveling inward ripple waves
@@ -1376,8 +1448,8 @@ class OpenpilotCanvasRenderer {
         for (i in 0 until 3) {
             val phase = ((t + i / 3.0f) % 1.0f)
             val center = if (left) rectLeft + phase * width else rectRight - phase * width
-            val rAlpha = (((1f - phase) * 0.65f) * 255f).roundToInt().coerceIn(0, 180)
-            val bandColor = Color.argb(rAlpha, 255, 168, 56)
+            val rAlpha = (((1f - phase) * (if (danger) 0.80f else 0.65f)) * 255f).roundToInt().coerceIn(0, 210)
+            val bandColor = Color.argb(rAlpha, r, if (danger) 64 else 168, if (danger) 64 else 56)
             val bx0 = (center - band * 0.5f).coerceAtLeast(rectLeft)
             val bx1 = (center + band * 0.5f).coerceAtMost(rectRight)
             if (bx1 > bx0) {
@@ -1386,7 +1458,7 @@ class OpenpilotCanvasRenderer {
                     0f,
                     bx1,
                     0f,
-                    intArrayOf(0x00FF9628, bandColor, 0x00FF9628),
+                    intArrayOf(transparentRgb, bandColor, transparentRgb),
                     floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP,
                 )
@@ -1412,13 +1484,15 @@ class OpenpilotCanvasRenderer {
         drawBlinkers(canvas, safeRect, scale, isCompactTile, snapshot)
 
         // Center status pill below speed readout (priority order from safety & motion cues)
-        val showRoadTab = snapshot.hudSections.showRoadName &&
-            snapshot.roadName.isNotEmpty() &&
-            notMinimal
+        val hasRoad = snapshot.hudSections.showRoadName && snapshot.roadName.isNotEmpty()
+        val hasCompass = snapshot.hudSections.showCompass && snapshot.compassCardinal.isNotEmpty()
+        val showRoadTab = notMinimal && (hasRoad || hasCompass)
         val pillOffsetY = if (showRoadTab) 18f * scale else 0f
         val pill: Pair<String, Int>? = when {
             snapshot.telemetryStale -> "TELEMETRY PAUSED" to 0xFFFFA000.toInt()
             snapshot.isCalibrating -> "CALIBRATING ${snapshot.calPerc}%" to 0xFFFFA000.toInt()
+            snapshot.isBlindspotDangerLeft -> "\u25C0 BLIND SPOT" to 0xFFFF4040.toInt()
+            snapshot.isBlindspotDangerRight -> "BLIND SPOT \u25B6" to 0xFFFF4040.toInt()
             snapshot.lateralSaturated -> "STEER SATURATED" to 0xFFFFA000.toInt()
             snapshot.isLaneChanging -> {
                 val msg = when (snapshot.laneChangeDirection) {
@@ -1427,6 +1501,7 @@ class OpenpilotCanvasRenderer {
                 }
                 msg to 0xFF2EA8FF.toInt()
             }
+            snapshot.leadDeparting -> "LEAD MOVING \u25B2" to 0xFF3ADB6D.toInt()
             snapshot.isStopped -> "STOPPED" to 0xFFE53935.toInt()
             snapshot.isStopping -> "STOPPING" to 0xFFE53935.toInt()
             snapshot.isEngaged && snapshot.gasPressed -> "GAS OVERRIDE" to 0xFFFFA000.toInt()
@@ -1434,8 +1509,15 @@ class OpenpilotCanvasRenderer {
             isDriverCam -> "DRIVER CAMERA" to 0xFF7E8A97.toInt()
             else -> null
         }
+        val basePillTop = safeRect.top + 286f * scale + pillOffsetY
         if (pill != null) {
-            drawCenterPill(canvas, safeRect.centerX(), safeRect.top + 286f * scale + pillOffsetY, scale, pill.first, pill.second)
+            drawCenterPill(canvas, safeRect.centerX(), basePillTop, scale, pill.first, pill.second)
+        }
+
+        val toast = snapshot.hudToast
+        if (toast.text.isNotEmpty() && timeProvider() < toast.expiresAtMs && toast.text != pill?.first) {
+            val toastTop = if (pill != null) basePillTop + 70f * scale else basePillTop
+            drawCenterPill(canvas, safeRect.centerX(), toastTop, scale * 0.90f, toast.text, toast.accentColor)
         }
 
         if (!notMinimal) return
@@ -1458,12 +1540,146 @@ class OpenpilotCanvasRenderer {
         }
 
         if (snapshot.hudLayout == HudLayout.DETAILED) {
+            if (snapshot.hudSections.showTripStrip &&
+                snapshot.liveTrip.active &&
+                !isCompactTile &&
+                snapshot.effectiveAlertSize == OpenpilotUiState.ALERT_SIZE_NONE
+            ) {
+                val maxTripRight = safeRect.centerX() - 165f * scale
+                drawLiveTripPill(canvas, dmEnd, bottomBase, maxTripRight, scale, snapshot)
+            }
+            if (snapshot.hudSections.showGForceMeter && !isCompactTile && !isDriverCam) {
+                drawGForceMeter(canvas, safeRect, insetRect, scale, snapshot)
+            }
             drawDetailedSteeringPills(canvas, safeRect, bottomBase - 116f * scale, scale, isCompactTile, snapshot)
             drawDetailedLeadPills(canvas, insetRect, bottomBase, scale, isCompactTile, snapshot)
             if (snapshot.hudSections.showStatusBar) {
                 drawBottomStatusBar(canvas, insetRect, scale, isCompactTile, snapshot)
             }
         }
+    }
+
+    private fun drawGForceMeter(
+        canvas: Canvas,
+        safeRect: RectF,
+        insetRect: RectF,
+        scale: Float,
+        snapshot: OpenpilotUiSnapshot,
+    ) {
+        val radius = 64f * scale
+        val cx = insetRect.right - 156f * scale
+        val cy = safeRect.top + safeRect.height() * 0.42f
+        val maxG = 0.6f
+
+        fillPaint.shader = null
+        fillPaint.color = 0xAA0C1018.toInt()
+        canvas.drawCircle(cx, cy, radius, fillPaint)
+
+        strokePaint.color = 0x33FFFFFF
+        strokePaint.strokeWidth = max(1.2f, 2f * scale)
+        canvas.drawCircle(cx, cy, radius, strokePaint)
+
+        // 0.25G and 0.50G concentric reticle rings
+        strokePaint.color = 0x24FFFFFF
+        strokePaint.strokeWidth = max(1f, 1.5f * scale)
+        canvas.drawCircle(cx, cy, radius * (0.25f / maxG), strokePaint)
+        canvas.drawCircle(cx, cy, radius * (0.50f / maxG), strokePaint)
+
+        // Crosshairs
+        canvas.drawLine(cx - radius * 0.88f, cy, cx + radius * 0.88f, cy, strokePaint)
+        canvas.drawLine(cx, cy - radius * 0.88f, cx, cy + radius * 0.88f, strokePaint)
+
+        // Trail dots
+        val latHist = snapshot.gForceLatHistory
+        val longHist = snapshot.gForceLongHistory
+        val histCount = min(latHist.size, longHist.size)
+        if (histCount > 1) {
+            for (i in 0 until histCount) {
+                val frac = (i + 1f) / histCount.toFloat()
+                var px = (latHist[i] / maxG).coerceIn(-0.92f, 0.92f)
+                var py = (-longHist[i] / maxG).coerceIn(-0.92f, 0.92f)
+                val mag = hypot(px, py)
+                if (mag > 0.92f) {
+                    px *= 0.92f / mag
+                    py *= 0.92f / mag
+                }
+                fillPaint.color = Color.argb((frac * 90f).roundToInt(), 0, 229, 255)
+                canvas.drawCircle(cx + px * radius, cy + py * radius, max(1.5f, 3.2f * scale), fillPaint)
+            }
+        }
+
+        // Current live G vector dot
+        var gx = (snapshot.lateralG.toFloat() / maxG)
+        var gy = (-snapshot.longitudinalG.toFloat() / maxG)
+        val gMag = hypot(gx, gy)
+        if (gMag > 0.90f) {
+            gx *= 0.90f / gMag
+            gy *= 0.90f / gMag
+        }
+        val dotX = cx + gx * radius
+        val dotY = cy + gy * radius
+        val totalG = snapshot.totalG
+        val dotColor = when {
+            totalG > 0.45 -> 0xFFFF5252.toInt()
+            totalG > 0.25 -> 0xFFFFB74D.toInt()
+            else -> COLOR_ENGAGED
+        }
+        fillPaint.color = Color.argb(72, Color.red(dotColor), Color.green(dotColor), Color.blue(dotColor))
+        canvas.drawCircle(dotX, dotY, max(5f, 12f * scale), fillPaint)
+        fillPaint.color = dotColor
+        canvas.drawCircle(dotX, dotY, max(3f, 7f * scale), fillPaint)
+
+        // Readout badge directly beneath circle
+        val label = String.format(Locale.US, "%.2fG", totalG)
+        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textPaint.textSize = max(9f, 22f * scale)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = 0xEAFFFFFF.toInt()
+        canvas.drawText(label, cx, cy + radius + 24f * scale, textPaint)
+    }
+
+    private fun drawLiveTripPill(
+        canvas: Canvas,
+        left: Float,
+        bottom: Float,
+        maxRight: Float,
+        scale: Float,
+        snapshot: OpenpilotUiSnapshot,
+    ) {
+        val availW = maxRight - left
+        if (availW < 110f * scale) return
+        val trip = snapshot.liveTrip
+        val dist = if (snapshot.isMetric) trip.distanceKm else trip.distanceMiles
+        val unit = if (snapshot.isMetric) "km" else "mi"
+        val label = String.format(Locale.US, "%.1f %s \u00B7 %d%% ENG", dist, unit, trip.engagementPercent)
+
+        val h = 56f * scale
+        val top = bottom - h
+        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.textSize = max(9f, 23f * scale)
+        val padH = 20f * scale
+        val dotSpace = 20f * scale
+        var w = textPaint.measureText(label) + padH * 2f + dotSpace
+        if (w > availW) {
+            textPaint.textSize = (textPaint.textSize * ((availW - dotSpace - padH) / textPaint.measureText(label).coerceAtLeast(1f)))
+                .coerceAtLeast(8.5f)
+            w = min(availW, textPaint.measureText(label) + padH * 2f + dotSpace)
+        }
+        val rect = RectF(left, top, left + w, bottom)
+        fillPaint.shader = null
+        fillPaint.color = 0xB3000000.toInt()
+        canvas.drawRoundRect(rect, h * 0.48f, h * 0.48f, fillPaint)
+        strokePaint.color = 0x33FFFFFF
+        strokePaint.strokeWidth = max(1f, 2f * scale)
+        canvas.drawRoundRect(rect, h * 0.48f, h * 0.48f, strokePaint)
+
+        fillPaint.color = COLOR_ENGAGED
+        canvas.drawCircle(rect.left + padH + 4f * scale, rect.centerY(), max(3f, 5.5f * scale), fillPaint)
+
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = 0xEAFFFFFF.toInt()
+        canvas.drawText(label, rect.left + padH + dotSpace, rect.centerY() + textPaint.textSize * 0.35f, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
     }
 
     private fun drawBlinkers(

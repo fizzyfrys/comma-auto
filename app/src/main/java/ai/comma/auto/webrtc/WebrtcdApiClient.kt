@@ -93,24 +93,60 @@ class WebrtcdApiClient(
         }
     }
 
+    data class ProbeResult(
+        val reachable: Boolean,
+        val latencyMs: Int,
+        val detail: String,
+    )
+
     fun probeWebrtcd(host: String, port: Int = DEFAULT_PORT, timeoutMs: Int = 900): Boolean {
+        return probeWebrtcdWithLatency(host, port, timeoutMs).reachable
+    }
+
+    fun probeWebrtcdWithLatency(
+        host: String,
+        port: Int = DEFAULT_PORT,
+        timeoutMs: Int = 1500,
+    ): ProbeResult {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) {
+            return ProbeResult(reachable = false, latencyMs = -1, detail = "Host is empty")
+        }
+        val t0 = System.nanoTime()
         return try {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                socket.connect(InetSocketAddress(cleanHost, port), timeoutMs)
             }
             val probeClient = httpClient.newBuilder()
                 .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .build()
             val req = Request.Builder()
-                .url("http://$host:$port/schema")
+                .url("http://$cleanHost:$port/schema")
                 .get()
                 .build()
             probeClient.newCall(req).execute().use { resp ->
-                resp.isSuccessful
+                val elapsedMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                if (resp.isSuccessful) {
+                    ProbeResult(
+                        reachable = true,
+                        latencyMs = elapsedMs,
+                        detail = "webrtcd ready (${elapsedMs}ms)",
+                    )
+                } else {
+                    ProbeResult(
+                        reachable = false,
+                        latencyMs = elapsedMs,
+                        detail = "HTTP ${resp.code} from $cleanHost:$port",
+                    )
+                }
             }
-        } catch (_: Exception) {
-            false
+        } catch (e: Exception) {
+            ProbeResult(
+                reachable = false,
+                latencyMs = -1,
+                detail = e.message ?: e.javaClass.simpleName,
+            )
         }
     }
 

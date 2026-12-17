@@ -15,6 +15,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -24,7 +26,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /**
  * Dedicated full-screen HUD & telemetry dashboard viewer with Picture-in-Picture (PiP),
@@ -45,6 +52,8 @@ class LiveViewActivity : AppCompatActivity() {
     private lateinit var btnLiveRecord: MaterialButton
     private lateinit var btnLivePip: MaterialButton
     private lateinit var btnLiveBrowser: MaterialButton
+    private lateinit var btnLiveBookmark: MaterialButton
+    private lateinit var btnLiveSnapshot: MaterialButton
 
     private val handler = Handler(Looper.getMainLooper())
     private var detailsMode: Boolean = false
@@ -78,6 +87,8 @@ class LiveViewActivity : AppCompatActivity() {
         btnLiveRecord = findViewById(R.id.btnLiveRecord)
         btnLivePip = findViewById(R.id.btnLivePip)
         btnLiveBrowser = findViewById(R.id.btnLiveBrowser)
+        btnLiveBookmark = findViewById(R.id.btnLiveBookmark)
+        btnLiveSnapshot = findViewById(R.id.btnLiveSnapshot)
 
         val toggleOverlayClickListener = View.OnClickListener {
             if (!isInPictureInPictureMode) {
@@ -85,8 +96,45 @@ class LiveViewActivity : AppCompatActivity() {
             }
         }
         liveViewRoot.setOnClickListener(toggleOverlayClickListener)
-        liveHudView.setOnClickListener(toggleOverlayClickListener)
         detailsDashboardView.setOnClickListener(toggleOverlayClickListener)
+
+        val hudGestureDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    liveHudView.performClick()
+                    if (!isInPictureInPictureMode) {
+                        setControlsVisible(!controlsVisible)
+                    }
+                    return true
+                }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    orchestrator.bookmarkMoment()
+                    Toast.makeText(this@LiveViewActivity, "★ Moment bookmarked", Toast.LENGTH_SHORT).show()
+                    refreshOverlayLabels()
+                    return true
+                }
+
+                override fun onFling(
+                    e1: MotionEvent?,
+                    e2: MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float,
+                ): Boolean {
+                    if (abs(velocityX) > 450f && abs(velocityX) > abs(velocityY) * 1.4f) {
+                        val next = orchestrator.cycleHudLayout()
+                        Toast.makeText(this@LiveViewActivity, "HUD Layout: ${next.displayName}", Toast.LENGTH_SHORT).show()
+                        refreshOverlayLabels()
+                        return true
+                    }
+                    return false
+                }
+            },
+        )
+        installHudGestures(hudGestureDetector)
 
         txtLiveStatusPill.setOnClickListener {
             val url = orchestrator.uiState.snapshot().browserViewUrl
@@ -143,6 +191,24 @@ class LiveViewActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG,
             ).show()
             refreshOverlayLabels()
+            scheduleControlsHide()
+        }
+
+        btnLiveBookmark.setOnClickListener {
+            orchestrator.bookmarkMoment()
+            Toast.makeText(this, "★ Moment bookmarked", Toast.LENGTH_SHORT).show()
+            refreshOverlayLabels()
+            scheduleControlsHide()
+        }
+
+        btnLiveSnapshot.setOnClickListener {
+            lifecycleScope.launch {
+                val snap = withContext(Dispatchers.IO) {
+                    orchestrator.captureHudSnapshot(exportToGallery = false)
+                }
+                val msg = if (snap != null) "Saved ${snap.fileName}" else "Snapshot failed"
+                Toast.makeText(this@LiveViewActivity, msg, Toast.LENGTH_SHORT).show()
+            }
             scheduleControlsHide()
         }
 
@@ -218,6 +284,11 @@ class LiveViewActivity : AppCompatActivity() {
             .setAspectRatio(Rational(16, 9))
             .build()
         enterPictureInPictureMode(params)
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun installHudGestures(detector: GestureDetector) {
+        liveHudView.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
     }
 
     private fun applyModeVisibility() {

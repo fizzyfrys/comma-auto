@@ -268,6 +268,34 @@
                                 android:textSize="12sp" />
                         </LinearLayout>
 
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnBookmarkMoment"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:text="@string/action_bookmark"
+                                android:textColor="@color/comma_amber"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnCaptureSnapshot"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/action_snapshot"
+                                android:textColor="@color/comma_green_muted"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
                         <TextView
                             android:id="@+id/txtDriveLinkStats"
                             android:layout_width="match_parent"
@@ -276,6 +304,16 @@
                             android:fontFamily="monospace"
                             android:text="@string/drive_link_stats_idle"
                             android:textColor="@color/comma_cyan"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/txtDriveTripSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:fontFamily="monospace"
+                            android:text="@string/drive_trip_summary_idle"
+                            android:textColor="@color/comma_green_muted"
                             android:textSize="11sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -366,6 +404,13 @@
                             android:text="@string/switch_demo_mode"
                             android:textColor="@color/comma_text_primary" />
 
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchFallbackSavedHosts"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/switch_fallback_saved"
+                            android:textColor="@color/comma_text_primary" />
+
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -404,19 +449,29 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="4dp"
-                                android:layout_weight="1"
+                                android:layout_weight="1.2"
                                 android:text="@string/action_saved_hosts_fmt"
-                                android:textSize="12sp" />
+                                android:textSize="11sp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnSaveCurrentHost"
                                 style="@style/Widget.Material3.Button.TonalButton"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="4dp"
+                                android:layout_marginEnd="4dp"
                                 android:layout_weight="1"
                                 android:text="@string/action_save_host"
-                                android:textSize="12sp" />
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnTestConnection"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/action_test_link"
+                                android:textColor="@color/comma_cyan"
+                                android:textSize="11sp" />
                         </LinearLayout>
 
                         <TextView
@@ -462,6 +517,76 @@
                             android:textColor="@color/comma_text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingBottom="4dp"
+                            android:text="@string/label_presets_row"
+                            android:textColor="@color/comma_text_secondary"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPresetHighway"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
+                                android:text="@string/preset_highway"
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPresetPro"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
+                                android:text="@string/preset_pro"
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPresetStealth"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
+                                android:text="@string/preset_stealth"
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPresetCity"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
+                                android:text="@string/preset_city"
+                                android:textSize="11sp" />
+                        </LinearLayout>
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -576,6 +701,15 @@
                         </LinearLayout>
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOverspeedTolerance"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/label_overspeed_fmt"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnHudSections"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="match_parent"
@@ -619,6 +753,29 @@
                             android:layout_height="wrap_content"
                             android:text="@string/switch_spoken_nav"
                             android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchAudioChimes"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/switch_audio_chimes"
+                            android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchAutoStarEvent"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/switch_auto_star_event"
+                            android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSettingsBackup"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/action_settings_backup"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
@@ -661,6 +818,15 @@
                             android:text="@string/insights_summary_default"
                             android:textColor="@color/comma_cyan"
                             android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/txtEventsSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/events_summary_fmt"
+                            android:textColor="@color/comma_green_muted"
+                            android:textSize="12sp" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/switchVehicleLocation"
@@ -708,11 +874,21 @@
                         </LinearLayout>
 
                         <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnDrivesGallery"
+                            android:id="@+id/btnTripAnalytics"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
+                            android:text="@string/action_open_trip_analytics"
+                            android:textColor="@color/comma_cyan"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnDrivesGallery"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
                             android:text="@string/action_open_recorded_drives"
                             android:textSize="12sp" />
                     </LinearLayout>

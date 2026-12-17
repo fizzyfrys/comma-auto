@@ -45,10 +45,15 @@
     <string name="action_send_work">Send Work</string>
     <string name="action_send_home_named">Home: %1$s</string>
     <string name="action_send_work_named">Work: %1$s</string>
+    <string name="action_bookmark">★ Mark</string>
+    <string name="action_snapshot">Snapshot</string>
+    <string name="action_snap_short">Snap</string>
     <string name="drive_link_stats_idle">WebRTC link: waiting for comma connection</string>
     <string name="drive_link_stats_fmt">Link: %1$s · %2$d fps / %3$d Hz · %4$s</string>
-    <string name="link_rtt_kbps_fmt">%1$dms RTT · %2$d kbps</string>
+    <string name="link_rtt_kbps_fmt">%1$s · %2$dms RTT · %3$d kbps</string>
     <string name="link_rtt_pending">measuring RTT</string>
+    <string name="drive_trip_summary_idle">Trip: waiting for drive telemetry</string>
+    <string name="drive_trip_summary_fmt">Trip: %1$.1f %2$s · %3$d%% engaged · %4$.2fG peak · %5$d marks</string>
 
     <!-- Connect tab -->
     <string name="section_connection">comma Connection (webrtcd)</string>
@@ -57,14 +62,21 @@
     <string name="default_port_text">5001</string>
     <string name="switch_auto_discover">Auto-discover comma on hotspot / LAN</string>
     <string name="switch_demo_mode">Demo Simulation Mode (no comma required)</string>
+    <string name="switch_fallback_saved">Auto-failover to Saved Hosts (e.g. Tailscale)</string>
     <string name="action_save_connect">Save &amp; Connect</string>
     <string name="action_auto_scan">Auto-Scan LAN</string>
+    <string name="action_test_link">Test Link</string>
     <string name="action_saved_hosts_fmt">Saved Hosts (%1$d)</string>
     <string name="action_save_host">Save Host</string>
     <string name="topology_checking">AA Topology: checking interfaces…</string>
 
     <!-- HUD tab -->
     <string name="section_hud_options">HUD &amp; Projection Options</string>
+    <string name="label_presets_row">One-Tap HUD Presets</string>
+    <string name="preset_highway">Highway</string>
+    <string name="preset_pro">Pro</string>
+    <string name="preset_stealth">Stealth</string>
+    <string name="preset_city">City</string>
     <string name="label_cam_fmt">Cam: %1$s</string>
     <string name="label_theme_fmt">Theme: %1$s</string>
     <string name="label_hud_fmt">HUD: %1$s</string>
@@ -74,17 +86,22 @@
     <string name="label_framing_fmt">Framing: %1$s</string>
     <string name="label_lead_fmt">Lead: %1$s</string>
     <string name="label_clock_fmt">Clock: %1$s</string>
-    <string name="action_hud_sections">HUD Sections (Road, Limit, Torque, Nav, Bar)</string>
+    <string name="label_overspeed_fmt">Overspeed: +%1$d %2$s</string>
+    <string name="action_hud_sections">HUD Sections (Road, Limit, Torque, G-Force, Compass)</string>
+    <string name="action_settings_backup">Backup / Restore Settings JSON</string>
     <string name="switch_metric">Use Metric Units (km/h)</string>
     <string name="switch_badges">Show Telemetry Pills (FPS, Temp, Host)</string>
     <string name="switch_auto_open_live">Auto-open Live View when comma connects</string>
     <string name="switch_auto_record_drive">Auto-record Live Copy MP4 while engaged</string>
-    <string name="switch_spoken_nav">Spoken Turn-by-Turn Guidance (Phone TTS)</string>
+    <string name="switch_spoken_nav">Spoken Turn-by-Turn &amp; Critical Alerts (TTS)</string>
+    <string name="switch_audio_chimes">Safety Audio Chimes (Engage, Blind-Spot, Lead Move)</string>
+    <string name="switch_auto_star_event">Auto-star MP4 clips on logged safety events</string>
 
     <!-- Drives & Diagnostics tab -->
     <string name="section_insights">This Week &amp; Vehicle Spot</string>
     <string name="insights_summary_default" formatted="false">0 drives · 0.0 mi · 0% engaged</string>
     <string name="insights_summary_fmt">This week: %1$d drives · %2$.1f %3$s · %4$d min · %5$d%% engaged\nLifetime: %6$d drives · %7$.1f %8$s</string>
+    <string name="events_summary_fmt">Saved logs: %1$d drive event(s) · %2$d trip session(s)</string>
     <string name="unit_km">km</string>
     <string name="unit_mi">mi</string>
     <string name="switch_vehicle_location">Track last parked location (GPS opt-in)</string>
@@ -93,7 +110,8 @@
     <string name="parked_spot_coords_fmt">%1$.5f, %2$.5f (%3$s)</string>
     <string name="action_open_map">Open Map</string>
     <string name="action_clear">Clear</string>
-    <string name="action_open_recorded_drives">Open Recorded Drives &amp; Clips</string>
+    <string name="action_open_trip_analytics">Trip Analytics &amp; Event Timeline</string>
+    <string name="action_open_recorded_drives">Open Recorded Drives &amp; Snapshots</string>
     <string name="section_diagnostics">Diagnostics &amp; Connection Log</string>
     <string name="diagnostics_default">Host: — | Video: 0 fps | Telemetry: 0 Hz</string>
     <string name="diagnostics_summary_fmt">Host: %1$s%2$s | %3$d fps | %4$d Hz | %5$s%6$s%7$s%8$s%9$s</string>
@@ -109,15 +127,19 @@
     <string name="live_fps_hz_fmt">%1$dfps / %2$dHz</string>
     <string name="live_rtt_fmt">%1$dms RTT</string>
 
-    <!-- Recorded Drives Gallery -->
+    <!-- Recorded Drives & Snapshots Gallery -->
     <string name="action_back">Back</string>
-    <string name="recordings_title">Recorded Drives</string>
+    <string name="recordings_title">Recordings &amp; Snapshots</string>
     <string name="recordings_summary_default">0 clips</string>
-    <string name="recordings_summary_fmt">%1$d clip(s) · %2$.1f MB used / %3$d GB limit</string>
+    <string name="recordings_summary_fmt">%1$d clip(s) · %2$.1f MB / %3$d GB limit (tap)</string>
     <string name="recordings_empty">No recordings yet. Tap Record in Live View or Android Auto to save a Live Copy MP4.</string>
     <string name="recordings_empty_starred">No starred clips yet. Tap Star on any drive clip to keep it highlighted.</string>
+    <string name="recordings_empty_events">No clips with logged safety events or bookmarks yet.</string>
+    <string name="snapshots_empty">No HUD snapshots yet. Tap Snapshot in Drive or Live View to save a PNG.</string>
     <string name="filter_all">All</string>
     <string name="filter_starred">Starred</string>
+    <string name="filter_events">Events</string>
+    <string name="filter_snaps">Snaps</string>
     <string name="clip_title_starred_fmt">★ %1$s</string>
     <string name="clip_meta_fmt">%1$s · %2$ds · %3$.1f MB · %4$s (%5$dx%6$d)</string>
     <string name="clip_action_play">Play</string>
@@ -126,4 +148,15 @@
     <string name="clip_action_export">Export</string>
     <string name="clip_action_share">Share</string>
     <string name="clip_action_delete">Delete</string>
+
+    <!-- Trip Analytics & Event Timeline -->
+    <string name="trip_analytics_title">Trip Analytics &amp; Events</string>
+    <string name="action_export_csv">Export CSV</string>
+    <string name="filter_bookmarks">Bookmarks</string>
+    <string name="filter_disengages">Disengages</string>
+    <string name="filter_safety">Safety</string>
+    <string name="section_event_timeline">Event Timeline</string>
+    <string name="section_recent_trips">Recent Trips</string>
+    <string name="events_empty">No matching events yet. Bookmarks and safety events will appear here.</string>
+    <string name="trips_empty">No saved trip sessions yet. Connect on a drive to record session stats.</string>
 </resources>

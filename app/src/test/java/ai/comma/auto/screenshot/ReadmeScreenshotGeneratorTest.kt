@@ -21,7 +21,12 @@ import ai.comma.auto.model.SpeedLimitStyle
 import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.model.WebRtcLinkStats
 import ai.comma.auto.render.OpenpilotCanvasRenderer
+import ai.comma.auto.service.DriveEvent
+import ai.comma.auto.service.DriveEventType
+import ai.comma.auto.service.DriveInsightsSummary
+import ai.comma.auto.service.TripSessionRecord
 import ai.comma.auto.ui.DetailsDashboardView
+import ai.comma.auto.ui.DriveSummaryChartView
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -47,7 +52,8 @@ import kotlin.math.sin
 
 /**
  * Generates high-resolution README UI screenshots using Robolectric Native Graphics
- * and the production [OpenpilotCanvasRenderer] + [CameraProjector].
+ * and the production [OpenpilotCanvasRenderer], [DetailsDashboardView], [DriveSummaryChartView],
+ * and [CameraProjector].
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -82,6 +88,7 @@ class ReadmeScreenshotGeneratorTest {
             dmAwareness = 0.92,
             dmDistracted = false,
             leftBlinker = false,
+            leftBlindspot = false,
             rightBlindspot = false,
             laneChangeState = 0,
             laneChangeDir = 0,
@@ -93,6 +100,7 @@ class ReadmeScreenshotGeneratorTest {
             roadName = "I-280 North",
             speedLimitMs = 29.0576, // 65 mph
             torqueOutput = -0.24,
+            bearingDeg = 318.0, // NW
         )
 
         val autospeedSnap = buildHighwaySnapshot(
@@ -116,7 +124,8 @@ class ReadmeScreenshotGeneratorTest {
             dmAwareness = 0.42,
             dmDistracted = true,
             leftBlinker = true,
-            rightBlindspot = true,
+            leftBlindspot = true,
+            rightBlindspot = false,
             laneChangeState = 1,
             laneChangeDir = 1,
             alertText1 = "Autospeed: Slowing for Curve",
@@ -135,6 +144,7 @@ class ReadmeScreenshotGeneratorTest {
             navModifier = "right",
             navDistanceM = 240.0,
             torqueOutput = 0.42,
+            bearingDeg = 318.0,
         )
 
         val detailedSnap = buildHighwaySnapshot(
@@ -153,11 +163,12 @@ class ReadmeScreenshotGeneratorTest {
             vTargetKph = 104.607,
             planSource = "turnSpeedControl",
             personality = DrivingPersonality.AGGRESSIVE,
-            aEgo = 0.15,
-            actuatorsAccel = 0.18,
+            aEgo = 0.95,
+            actuatorsAccel = 0.90,
             dmAwareness = 0.96,
             dmDistracted = false,
             leftBlinker = false,
+            leftBlindspot = false,
             rightBlindspot = false,
             laneChangeState = 0,
             laneChangeDir = 0,
@@ -175,6 +186,64 @@ class ReadmeScreenshotGeneratorTest {
             navType = "fork",
             navModifier = "left",
             navDistanceM = 320.0,
+            bearingDeg = 285.0, // W
+            liveTrip = ai.comma.auto.model.LiveTripMetrics(
+                active = true,
+                distanceMeters = 29_612.0, // 18.4 mi
+                durationSec = 1320,
+                engagedSec = 1214, // 92%
+                maxSpeedMs = 31.3,
+                peakLatG = 0.28,
+                peakLongG = 0.22,
+                disengagements = 0,
+                bookmarks = 2,
+            ),
+            hudToastText = "★ BOOKMARKED · 68 mph",
+            hudToastColor = 0xFFFFD54F.toInt(),
+        )
+
+        val nightLeadSnap = buildHighwaySnapshot(
+            speedMs = 0.0,
+            cruiseKph = 56.327, // 35 mph
+            leadDist = 9.5,
+            leadVRel = 3.2,
+            leadRadar = true,
+            curve = 0.0,
+            steeringAngleDeg = 0.5,
+            experimental = false,
+            streamType = CameraStreamType.WIDE_ROAD,
+            theme = PathColorTheme.STOCK_GREEN,
+            hudLayout = HudLayout.FULL,
+            leadIndicatorStyle = LeadIndicatorStyle.BOX,
+            plannedSpeedKph = null,
+            vTargetKph = null,
+            planSource = "e2e",
+            personality = DrivingPersonality.RELAXED,
+            aEgo = 0.0,
+            actuatorsAccel = 0.0,
+            dmAwareness = 0.98,
+            dmDistracted = false,
+            leftBlinker = false,
+            leftBlindspot = false,
+            rightBlindspot = false,
+            laneChangeState = 0,
+            laneChangeDir = 0,
+            alertText1 = "",
+            alertText2 = "",
+            alertSize = OpenpilotUiState.ALERT_SIZE_NONE,
+            alertStatus = OpenpilotUiState.ALERT_STATUS_NORMAL,
+            tempC = 48.0,
+            roadName = "University Ave",
+            speedLimitMs = 15.6464, // 35 mph
+            torqueOutput = 0.02,
+            bearingDeg = 90.0, // E
+            nightMode = NightMode.ALWAYS,
+            standstill = true,
+            leadDeparting = true,
+            recording = true,
+            recordingSec = 258,
+            hudToastText = "★ BOOKMARKED · 0 mph",
+            hudToastColor = 0xFFFFD54F.toInt(),
         )
 
         val liveFile = File(outDir, "head-unit-live-hud.png")
@@ -196,6 +265,11 @@ class ReadmeScreenshotGeneratorTest {
         val coolwalkHeadUnit = renderCoolwalkSplitScreenshot(renderer, liveSnap, liveRoadFrame)
         savePng(coolwalkHeadUnit, coolwalkFile)
 
+        val nightLeadFile = File(outDir, "head-unit-lead-departure-night.png")
+        val nightRoadFrame = createSyntheticRoadCameraBitmap(1280, 720, nightLeadSnap, isNight = true)
+        val nightHeadUnit = renderHeadUnitScreenshot(renderer, nightLeadSnap, nightRoadFrame, "Cam: Wide", systemNightMode = true)
+        savePng(nightHeadUnit, nightLeadFile)
+
         val detailsSnap = buildDetailsDashboardSnapshot(detailedSnap)
         val detailsFile = File(outDir, "phone-details-dashboard.png")
         val detailsBmp = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
@@ -212,22 +286,37 @@ class ReadmeScreenshotGeneratorTest {
         val phoneBmp = renderPhoneCompanionScreenshot(renderer, liveSnap, liveRoadFrame)
         savePng(phoneBmp, phoneFile)
 
+        val analyticsFile = File(outDir, "phone-trip-analytics.png")
+        val analyticsBmp = renderPhoneTripAnalyticsScreenshot()
+        savePng(analyticsBmp, analyticsFile)
+
+        val browserFile = File(outDir, "browser-view-cockpit.png")
+        val browserBmp = renderBrowserViewCockpitScreenshot(renderer, detailedSnap, detailedRoadFrame)
+        savePng(browserBmp, browserFile)
+
         liveRoadFrame.recycle()
         autospeedRoadFrame.recycle()
         detailedRoadFrame.recycle()
+        nightRoadFrame.recycle()
         liveHeadUnit.recycle()
         autospeedHeadUnit.recycle()
         detailedHeadUnit.recycle()
         coolwalkHeadUnit.recycle()
+        nightHeadUnit.recycle()
         detailsBmp.recycle()
         phoneBmp.recycle()
+        analyticsBmp.recycle()
+        browserBmp.recycle()
 
         assertTrue(liveFile.exists() && liveFile.length() > 10_000L)
         assertTrue(autospeedFile.exists() && autospeedFile.length() > 10_000L)
         assertTrue(detailedFile.exists() && detailedFile.length() > 10_000L)
         assertTrue(coolwalkFile.exists() && coolwalkFile.length() > 10_000L)
+        assertTrue(nightLeadFile.exists() && nightLeadFile.length() > 10_000L)
         assertTrue(detailsFile.exists() && detailsFile.length() > 10_000L)
         assertTrue(phoneFile.exists() && phoneFile.length() > 10_000L)
+        assertTrue(analyticsFile.exists() && analyticsFile.length() > 10_000L)
+        assertTrue(browserFile.exists() && browserFile.length() > 10_000L)
     }
 
     private fun buildDetailsDashboardSnapshot(base: OpenpilotUiSnapshot): OpenpilotUiSnapshot {
@@ -281,6 +370,14 @@ class ReadmeScreenshotGeneratorTest {
             speedLimitAheadDistanceM = base.speedLimitAheadDistanceM,
             roadName = base.roadName,
         )
+        state.applyGps(
+            hasFix = true,
+            latitude = 37.4419,
+            longitude = -122.1430,
+            speedMs = base.vEgo,
+            bearingDeg = base.gpsBearingDeg,
+        )
+        state.updateLiveTrip(base.liveTrip)
         state.applyDriverMonitoring(
             faceDetected = true,
             isDistracted = false,
@@ -364,7 +461,8 @@ class ReadmeScreenshotGeneratorTest {
         dmAwareness: Double,
         dmDistracted: Boolean,
         leftBlinker: Boolean,
-        rightBlindspot: Boolean,
+        leftBlindspot: Boolean = false,
+        rightBlindspot: Boolean = false,
         laneChangeState: Int,
         laneChangeDir: Int,
         alertText1: String,
@@ -384,6 +482,16 @@ class ReadmeScreenshotGeneratorTest {
         navDistanceM: Double = 0.0,
         torqueOutput: Double = 0.0,
         laneGuardActive: Boolean = false,
+        bearingDeg: Double? = null,
+        nightMode: NightMode = NightMode.OFF,
+        standstill: Boolean = false,
+        leadVRel: Double = -0.8,
+        leadDeparting: Boolean = false,
+        recording: Boolean = false,
+        recordingSec: Int = 0,
+        liveTrip: ai.comma.auto.model.LiveTripMetrics = ai.comma.auto.model.LiveTripMetrics(),
+        hudToastText: String = "",
+        hudToastColor: Int = 0xFF00E5FF.toInt(),
     ): OpenpilotUiSnapshot {
         val state = OpenpilotUiState()
         state.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.168.43.1", port = 5001)
@@ -392,7 +500,7 @@ class ReadmeScreenshotGeneratorTest {
             cameraMode = CameraMode.AUTO,
             pathTheme = theme,
             hudLayout = hudLayout,
-            nightMode = NightMode.OFF,
+            nightMode = nightMode,
             generation = OpenpilotGeneration.V1_AUTOSPEED,
             videoScaleMode = VideoScaleMode.FILL_SCREEN,
             speedLimitStyle = SpeedLimitStyle.MUTCD_US,
@@ -420,27 +528,43 @@ class ReadmeScreenshotGeneratorTest {
             calibHeight = doubleArrayOf(1.22),
             calPerc = 100,
         )
-        state.applyCarState(
-            vEgo = speedMs,
-            vEgoCluster = speedMs,
-            vCruiseCluster = cruiseKph,
-            steeringAngleDeg = steeringAngleDeg,
-            leftBlinker = leftBlinker,
-            rightBlinker = false,
-            leftBlindspot = false,
-            rightBlindspot = rightBlindspot,
-            aEgo = aEgo,
-            steeringTorque = torqueOutput * 4.0,
-            gearShifter = "drive",
-            cruiseEnabled = true,
-        )
-        state.applyControlsState(
-            vCruiseDeprecated = cruiseKph,
-            curvature = curve * 2.0,
-            desiredCurvature = curve * 2.1,
-            lateralControlKind = "torqueState",
-            lateralSaturated = false,
-        )
+        if (bearingDeg != null) {
+            state.applyGps(
+                hasFix = true,
+                latitude = 37.4419,
+                longitude = -122.1430,
+                speedMs = maxOf(speedMs, 3.0),
+                bearingDeg = bearingDeg,
+            )
+        }
+        // Populate 16 samples of realistic G-force history for the friction circle
+        for (k in 0 until 16) {
+            val frac = k / 15.0
+            val sampleCurve = curve * frac
+            val sampleAccel = aEgo * frac
+            state.applyCarState(
+                vEgo = speedMs,
+                vEgoCluster = speedMs,
+                vCruiseCluster = cruiseKph,
+                steeringAngleDeg = steeringAngleDeg,
+                leftBlinker = leftBlinker,
+                rightBlinker = false,
+                leftBlindspot = leftBlindspot,
+                rightBlindspot = rightBlindspot,
+                aEgo = sampleAccel,
+                standstill = standstill,
+                steeringTorque = torqueOutput * 4.0,
+                gearShifter = "drive",
+                cruiseEnabled = true,
+            )
+            state.applyControlsState(
+                vCruiseDeprecated = cruiseKph,
+                curvature = sampleCurve * 2.0,
+                desiredCurvature = sampleCurve * 2.1,
+                lateralControlKind = "torqueState",
+                lateralSaturated = false,
+            )
+        }
         state.applyCarControl(
             longActive = true,
             latActive = true,
@@ -479,7 +603,7 @@ class ReadmeScreenshotGeneratorTest {
         )
         state.applyLongitudinalPlan(
             allowThrottle = aEgo >= -0.2,
-            shouldStop = false,
+            shouldStop = standstill,
             aTarget = aEgo,
             fcw = false,
             plannedSpeedKph = plannedSpeedKph,
@@ -563,9 +687,19 @@ class ReadmeScreenshotGeneratorTest {
         val leadIdx = CameraProjector.getPathLengthIdx(pathX, leadDist)
         val leadY = -pathY[leadIdx]
         state.applyRadarState(
-            leadOne = LeadVehicleData(status = true, dRel = leadDist, vRel = -0.8, yRel = leadY, radar = leadRadar),
+            leadOne = LeadVehicleData(status = true, dRel = leadDist, vRel = leadVRel, yRel = leadY, radar = leadRadar),
             leadTwo = null,
         )
+        state.setLeadDeparting(leadDeparting)
+        if (recording) state.setRecordingState(true, recordingSec)
+        if (liveTrip.active) state.updateLiveTrip(liveTrip)
+        if (hudToastText.isNotEmpty()) {
+            state.showHudToast(
+                text = hudToastText,
+                accentColor = hudToastColor,
+                durationMs = 60_000L,
+            )
+        }
         state.updateFps(telemetryFps = 20, videoFps = 30)
         state.applyModelV2(
             pathX = pathX,
@@ -590,7 +724,12 @@ class ReadmeScreenshotGeneratorTest {
         return state.snapshot()
     }
 
-    private fun createSyntheticRoadCameraBitmap(w: Int, h: Int, snapshot: OpenpilotUiSnapshot): Bitmap {
+    private fun createSyntheticRoadCameraBitmap(
+        w: Int,
+        h: Int,
+        snapshot: OpenpilotUiSnapshot,
+        isNight: Boolean = false,
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -598,7 +737,11 @@ class ReadmeScreenshotGeneratorTest {
 
         paint.shader = LinearGradient(
             0f, 0f, 0f, horizonY,
-            intArrayOf(0xFF0A1424.toInt(), 0xFF1D3554.toInt(), 0xFF395678.toInt()),
+            if (isNight) {
+                intArrayOf(0xFF020409.toInt(), 0xFF091221.toInt(), 0xFF142138.toInt())
+            } else {
+                intArrayOf(0xFF0A1424.toInt(), 0xFF1D3554.toInt(), 0xFF395678.toInt())
+            },
             floatArrayOf(0f, 0.65f, 1f),
             Shader.TileMode.CLAMP,
         )
@@ -615,17 +758,30 @@ class ReadmeScreenshotGeneratorTest {
             lineTo(w.toFloat(), horizonY)
             close()
         }
-        paint.color = 0xFF132033.toInt()
+        paint.color = if (isNight) 0xFF070C15.toInt() else 0xFF132033.toInt()
         canvas.drawPath(ridge, paint)
 
         paint.shader = LinearGradient(
             0f, horizonY, 0f, h.toFloat(),
-            intArrayOf(0xFF282E38.toInt(), 0xFF1A1E26.toInt(), 0xFF111318.toInt()),
+            if (isNight) {
+                intArrayOf(0xFF12161E.toInt(), 0xFF0C0E14.toInt(), 0xFF07080C.toInt())
+            } else {
+                intArrayOf(0xFF282E38.toInt(), 0xFF1A1E26.toInt(), 0xFF111318.toInt())
+            },
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP,
         )
         canvas.drawRect(0f, horizonY, w.toFloat(), h.toFloat(), paint)
         paint.shader = null
+
+        if (isNight) {
+            // Subtle streetlamp reflections on wet night asphalt
+            paint.color = 0x33FFD180
+            canvas.drawCircle(w * 0.22f, horizonY - 18f, 12f, paint)
+            canvas.drawCircle(w * 0.76f, horizonY - 22f, 14f, paint)
+            paint.color = 0x220DF87A
+            canvas.drawCircle(w * 0.38f, horizonY - 36f, 18f, paint)
+        }
 
         val transform = CameraProjector.calcFrameMatrix(w.toFloat(), h.toFloat(), snapshot)
         val clip = RectF(-500f, -500f, w + 500f, h + 500f)
@@ -644,7 +800,7 @@ class ReadmeScreenshotGeneratorTest {
                 val carW = (3600f / lead.dRel.toFloat()).coerceIn(60f, 240f)
                 val carH = carW * 0.62f
                 val body = RectF(pt.x - carW / 2f, pt.y - carH * 0.78f, pt.x + carW / 2f, pt.y + carH * 0.22f)
-                paint.color = 0xFF2E3848.toInt()
+                paint.color = if (isNight) 0xFF1A202B.toInt() else 0xFF2E3848.toInt()
                 canvas.drawRoundRect(body, 14f, 14f, paint)
 
                 val glass = RectF(
@@ -653,10 +809,10 @@ class ReadmeScreenshotGeneratorTest {
                     body.right - carW * 0.14f,
                     body.top + carH * 0.44f,
                 )
-                paint.color = 0xFF141B26.toInt()
+                paint.color = if (isNight) 0xFF0B0F17.toInt() else 0xFF141B26.toInt()
                 canvas.drawRoundRect(glass, 8f, 8f, paint)
 
-                paint.color = 0xDDFF3B30.toInt()
+                paint.color = if (isNight) 0xFFFF453A.toInt() else 0xDDFF3B30.toInt()
                 canvas.drawRoundRect(
                     RectF(body.left + carW * 0.08f, body.top + carH * 0.54f, body.left + carW * 0.24f, body.top + carH * 0.68f),
                     4f, 4f, paint,
@@ -675,6 +831,7 @@ class ReadmeScreenshotGeneratorTest {
         snapshot: OpenpilotUiSnapshot,
         roadFrame: Bitmap,
         cameraActionLabel: String,
+        systemNightMode: Boolean = false,
     ): Bitmap {
         val w = 1280
         val h = 720
@@ -698,7 +855,7 @@ class ReadmeScreenshotGeneratorTest {
             videoBitmap = roadFrame,
             showTelemetryBadges = true,
             stableArea = surfaceStable,
-            systemNightMode = false,
+            systemNightMode = systemNightMode,
         )
         canvas.restore()
 
@@ -715,7 +872,7 @@ class ReadmeScreenshotGeneratorTest {
             color = 0x44FFFFFF
         }
 
-        // Top NavigationTemplate ActionStrip
+        // Top NavigationTemplate ActionStrip (3 titled actions + 4th icon-only Bookmark star)
         val pills = listOf(cameraActionLabel, if (snapshot.legacyExperimental) "Live" else "Demo", "Setup")
         var px = visibleArea.left + 20f
         val py = 16f
@@ -729,6 +886,14 @@ class ReadmeScreenshotGeneratorTest {
             canvas.drawText(label, rect.centerX(), rect.centerY() + 6f, textPaint)
             px += pw + 12f
         }
+        // 4th ActionStrip item: icon-only ★ Bookmark button
+        val starRect = RectF(px, py, px + 48f, py + 44f)
+        paint.color = 0xDC141923.toInt()
+        canvas.drawRoundRect(starRect, 22f, 22f, paint)
+        canvas.drawRoundRect(starRect, 22f, 22f, strokePaint)
+        textPaint.color = 0xFFFFD54F.toInt()
+        textPaint.textSize = 20f
+        canvas.drawText("★", starRect.centerX(), starRect.centerY() + 7f, textPaint)
 
         // 4-action MapActionStrip (Theme, Layout, Record, Reconnect)
         val bx = w - 72f
@@ -851,7 +1016,6 @@ class ReadmeScreenshotGeneratorTest {
         cardStroke.color = 0xFF283449.toInt()
         canvas.drawRoundRect(mediaRect, 24f, 24f, cardStroke)
 
-        // Spotify green badge
         paint.color = 0xFF1DB954.toInt()
         canvas.drawCircle(mediaRect.left + 38f, mediaRect.top + 38f, 14f, paint)
         text.color = 0xFFE2E8F0.toInt()
@@ -859,7 +1023,6 @@ class ReadmeScreenshotGeneratorTest {
         text.textSize = 17f
         canvas.drawText("Spotify", mediaRect.left + 64f, mediaRect.top + 44f, text)
 
-        // Album art square
         val artRect = RectF(mediaRect.left + 28f, mediaRect.top + 76f, mediaRect.right - 28f, mediaRect.top + 390f)
         paint.shader = LinearGradient(
             artRect.left, artRect.top, artRect.right, artRect.bottom,
@@ -878,18 +1041,15 @@ class ReadmeScreenshotGeneratorTest {
         text.color = 0xFF9BA6B8.toInt()
         canvas.drawText("M83 · Hurry Up, We're Dreaming", mediaRect.left + 28f, mediaRect.top + 472f, text)
 
-        // Progress bar
         val barTop = mediaRect.top + 514f
         paint.color = 0xFF2A3447.toInt()
         canvas.drawRoundRect(RectF(mediaRect.left + 28f, barTop, mediaRect.right - 28f, barTop + 6f), 3f, 3f, paint)
         paint.color = 0xFF1DB954.toInt()
         canvas.drawRoundRect(RectF(mediaRect.left + 28f, barTop, mediaRect.left + 210f, barTop + 6f), 3f, 3f, paint)
 
-        // Vector transport controls (Prev / Pause / Next)
         val ctrlY = mediaRect.top + 594f
         val ctrlCx = mediaRect.centerX()
 
-        // Previous track icon
         paint.color = 0xFFE2E8F0.toInt()
         val prevX = ctrlCx - 96f
         canvas.drawRoundRect(RectF(prevX - 13f, ctrlY - 11f, prevX - 9f, ctrlY + 11f), 2f, 2f, paint)
@@ -901,14 +1061,12 @@ class ReadmeScreenshotGeneratorTest {
         }
         canvas.drawPath(prevTri, paint)
 
-        // Pause circle
         paint.color = Color.WHITE
         canvas.drawCircle(ctrlCx, ctrlY, 32f, paint)
         paint.color = 0xFF0B0E14.toInt()
         canvas.drawRoundRect(RectF(ctrlCx - 10f, ctrlY - 12f, ctrlCx - 3f, ctrlY + 12f), 2f, 2f, paint)
         canvas.drawRoundRect(RectF(ctrlCx + 3f, ctrlY - 12f, ctrlCx + 10f, ctrlY + 12f), 2f, 2f, paint)
 
-        // Next track icon
         paint.color = 0xFFE2E8F0.toInt()
         val nextX = ctrlCx + 96f
         val nextTri = Path().apply {
@@ -941,7 +1099,6 @@ class ReadmeScreenshotGeneratorTest {
         textPaint.textSize = 11f
         canvas.drawText(subLabel, railW / 2f, 68f, textPaint)
 
-        // CommaAuto tile badge
         paint.color = 0xFF1E293B.toInt()
         canvas.drawRoundRect(RectF(16f, 120f, 76f, 180f), 16f, 16f, paint)
         paint.color = 0xFF0DF87A.toInt()
@@ -956,7 +1113,6 @@ class ReadmeScreenshotGeneratorTest {
         }
         canvas.drawPath(logoPath, paint)
 
-        // Spotify & Maps quick icons in dock
         paint.color = 0xFF192434.toInt()
         canvas.drawRoundRect(RectF(16f, 200f, 76f, 260f), 16f, 16f, paint)
         paint.color = 0xFF1DB954.toInt()
@@ -1009,10 +1165,10 @@ class ReadmeScreenshotGeneratorTest {
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         text.color = 0xFF9BA6B8.toInt()
         text.textSize = 18f
-        canvas.drawText("openpilot Live View for Android Auto", 32f, 116f, text)
+        canvas.drawText("openpilot Live View for Android Auto", 32f, 114f, text)
 
         fill.color = 0xFF1D2432.toInt()
-        val livePill = RectF(w - 134f, 68f, w - 32f, 106f)
+        val livePill = RectF(w - 134f, 66f, w - 32f, 104f)
         canvas.drawRoundRect(livePill, 19f, 19f, fill)
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFF80D8A6.toInt()
@@ -1022,22 +1178,22 @@ class ReadmeScreenshotGeneratorTest {
         text.textAlign = Paint.Align.LEFT
 
         // Sticky Mirror Preview Card
-        drawCard(canvas, fill, stroke, 28f, 140f, w - 28f, 594f)
+        drawCard(canvas, fill, stroke, 28f, 134f, w - 28f, 578f)
         text.color = 0xFF9BA6B8.toInt()
         text.textSize = 16f
-        canvas.drawText("Mirror Preview (800x480 Standard)", 48f, 176f, text)
+        canvas.drawText("Mirror Preview (800x480 Standard)", 48f, 170f, text)
         text.color = 0xFF00E5FF.toInt()
         text.textAlign = Paint.Align.RIGHT
         text.textSize = 15f
-        canvas.drawText("800x480 Standard", w - 122f, 176f, text)
+        canvas.drawText("800x480 Standard", w - 122f, 170f, text)
         text.color = 0xFF80D8A6.toInt()
-        canvas.drawText("Auto", w - 48f, 176f, text)
+        canvas.drawText("Auto", w - 48f, 170f, text)
         text.textAlign = Paint.Align.LEFT
 
         val previewW = w - 96
-        val previewH = 382
+        val previewH = 368
         canvas.save()
-        canvas.translate(48f, 194f)
+        canvas.translate(48f, 188f)
         canvas.clipRect(0, 0, previewW, previewH)
         renderer.render(
             canvas = canvas,
@@ -1051,52 +1207,62 @@ class ReadmeScreenshotGeneratorTest {
         )
         canvas.restore()
 
-        // Active Tab (Drive) Card 1: Live Projection & Quick Controls
-        drawCard(canvas, fill, stroke, 28f, 614f, w - 28f, 926f)
+        // Active Tab (Drive) Card 1: Live Projection & Quick Controls (with ★ Mark + Snapshot + Trip readout)
+        drawCard(canvas, fill, stroke, 28f, 594f, w - 28f, 964f)
         text.color = 0xFFF4F7FB.toInt()
-        text.textSize = 21f
-        canvas.drawText("Live Projection & Quick Controls", 48f, 654f, text)
+        text.textSize = 20f
+        canvas.drawText("Live Projection & Quick Controls", 48f, 632f, text)
 
-        drawActionChipsRow(canvas, fill, text, 678f, listOf("Live View", "Details", "Record"), filled = true)
-        drawActionChipsRow(canvas, fill, text, 730f, listOf("Gallery", "Browser", "Navigate"), filled = false)
-        drawActionChipsRow(canvas, fill, text, 782f, listOf("Home: Palo Alto", "Send Work"), filled = false)
+        drawActionChipsRow(canvas, fill, text, 652f, listOf("Live View", "Details", "Record"), filled = true)
+        drawActionChipsRow(canvas, fill, text, 700f, listOf("Gallery", "Browser", "Navigate"), filled = false)
+        drawActionChipsRow(canvas, fill, text, 748f, listOf("Home: Palo Alto", "Send Work"), filled = false)
+        drawActionChipsRow(
+            canvas,
+            fill,
+            text,
+            796f,
+            listOf("★ Mark", "Snapshot"),
+            filled = false,
+            textColors = listOf(0xFFFFD54F.toInt(), 0xFF80D8A6.toInt()),
+        )
 
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.color = 0xFF00E5FF.toInt()
-        text.textSize = 14.5f
-        canvas.drawText("Link: 192.168.43.1 · 30 fps / 20 Hz · 12ms RTT · 4200 kbps", 48f, 858f, text)
+        text.textSize = 14f
+        canvas.drawText("Link: 192.168.43.1 · 30 fps / 20 Hz · EXCELLENT · 12ms · 4200 kbps", 48f, 864f, text)
         text.color = 0xFF80D8A6.toInt()
-        canvas.drawText("Foreground service ready · Gestures: Fling HUD / Pinch Fit", 48f, 892f, text)
+        canvas.drawText("Trip: 18.4 mi · 92% engaged · 0.28G peak · 2 marks", 48f, 896f, text)
+        text.color = 0xFF9BA6B8.toInt()
+        canvas.drawText("Preset: Highway Cruise · Chimes ON · Auto-Star Events", 48f, 928f, text)
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 
         // Card 2: Weekly Insights & AA Topology Summary
-        drawCard(canvas, fill, stroke, 28f, 946f, w - 28f, 1140f)
-        text.color = 0xFFF4F7FB.toInt()
-        text.textSize = 20f
-        canvas.drawText("This Week & Network Topology", 48f, 984f, text)
-        text.color = 0xFF00E5FF.toInt()
-        text.textSize = 16f
-        canvas.drawText("This week: 6 drives · 142.8 mi · 118 min · 84% engaged", 48f, 1020f, text)
-        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
-        text.color = 0xFF80D8A6.toInt()
-        text.textSize = 14f
-        canvas.drawText("AA Topology: Wireless AA + Phone Hotspot (STA+AP on swlan0)", 48f, 1058f, text)
-        text.color = 0xFF9BA6B8.toInt()
-        canvas.drawText("comma 4 (mici/ox03c10) · 54°C · DataWatchdog armed", 48f, 1094f, text)
-        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-
-        // Card 3: Quick Status Log
-        drawCard(canvas, fill, stroke, 28f, 1160f, w - 28f, 1344f)
+        drawCard(canvas, fill, stroke, 28f, 980f, w - 28f, 1156f)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 19f
-        canvas.drawText("Recent Connection Events", 48f, 1196f, text)
+        canvas.drawText("This Week & Network Topology", 48f, 1016f, text)
+        text.color = 0xFF00E5FF.toInt()
+        text.textSize = 15.5f
+        canvas.drawText("This week: 6 drives · 142.8 mi · 118 min · 84% engaged", 48f, 1050f, text)
+        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        text.color = 0xFF80D8A6.toInt()
+        text.textSize = 13.5f
+        canvas.drawText("AA Topology: Wireless AA + Phone Hotspot (STA+AP on swlan0)", 48f, 1086f, text)
+        text.color = 0xFF9BA6B8.toInt()
+        canvas.drawText("Saved logs: 12 drive event(s) · 8 trip session(s)", 48f, 1120f, text)
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
+        // Card 3: Recent Connection Events
+        drawCard(canvas, fill, stroke, 28f, 1172f, w - 28f, 1348f)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 19f
+        canvas.drawText("Recent Connection Events", 48f, 1208f, text)
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.color = 0xFF9BA6B8.toInt()
-        text.textSize = 14f
-        canvas.drawText("[08:15:02] Found comma 4 (192.168.43.1) via mDNS", 48f, 1232f, text)
-        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1262f, text)
-        canvas.drawText("[08:15:05] RTCP Stats: 12ms RTT · 4200 kbps · 0 lost", 48f, 1292f, text)
-        canvas.drawText("[08:15:06] Auto-camera: ROAD active above 34 mph", 48f, 1322f, text)
+        text.textSize = 13.5f
+        canvas.drawText("[08:15:02] Found comma 4 (192.168.43.1) via mDNS", 48f, 1244f, text)
+        canvas.drawText("[08:15:03] PeerConnection: CONNECTED (H.264 + DataChannel)", 48f, 1276f, text)
+        canvas.drawText("[08:15:05] Auto-camera: ROAD · Event detector armed", 48f, 1308f, text)
 
         // Bottom Navigation Bar (4 tabs)
         fill.color = 0xFF141923.toInt()
@@ -1126,6 +1292,321 @@ class ReadmeScreenshotGeneratorTest {
         return out
     }
 
+    private fun renderPhoneTripAnalyticsScreenshot(): Bitmap {
+        val w = 720
+        val h = 1480
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val text = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        canvas.drawColor(0xFF0B0E14.toInt())
+
+        // Status bar
+        text.color = 0xFFCBD5E1.toInt()
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.textSize = 18f
+        canvas.drawText("9:41", 32f, 36f, text)
+        text.textAlign = Paint.Align.RIGHT
+        canvas.drawText("5G  Wi-Fi  94%", w - 32f, 36f, text)
+        text.textAlign = Paint.Align.LEFT
+
+        // Top Bar
+        text.color = 0xFF00E5FF.toInt()
+        text.textSize = 19f
+        canvas.drawText("← Back", 32f, 92f, text)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 25f
+        canvas.drawText("Trip Analytics & Events", 128f, 94f, text)
+
+        fill.color = 0xFF1A2332.toInt()
+        val exportBtn = RectF(w - 156f, 64f, w - 28f, 104f)
+        canvas.drawRoundRect(exportBtn, 20f, 20f, fill)
+        stroke.color = 0xFF2B3548.toInt()
+        canvas.drawRoundRect(exportBtn, 20f, 20f, stroke)
+        text.textAlign = Paint.Align.CENTER
+        text.textSize = 15f
+        text.color = 0xFF00E5FF.toInt()
+        canvas.drawText("Export CSV", exportBtn.centerX(), exportBtn.centerY() + 5f, text)
+        text.textAlign = Paint.Align.LEFT
+
+        // Build realistic sample trips & events using production DriveSummaryChartView
+        val baseTime = 1_765_400_000_000L
+        val sampleTrips = listOf(
+            TripSessionRecord("t7", baseTime, baseTime + 1320_000, 45_705.0, 1320, 1214, 32.0, 0.28, 0.21, 0, 2, 58.0, "US-101 Express", "comma 4", "RIVIAN"),
+            TripSessionRecord("t6", baseTime - 86_400_000, baseTime - 85_100_000, 31_540.0, 1140, 1003, 30.5, 0.24, 0.19, 1, 2, 56.0, "I-280 North", "comma 4", "RIVIAN"),
+            TripSessionRecord("t5", baseTime - 172_800_000, baseTime - 171_900_000, 19_600.0, 960, 710, 26.0, 0.34, 0.25, 1, 1, 59.0, "Page Mill Rd", "comma 4", "RIVIAN"),
+            TripSessionRecord("t4", baseTime - 259_200_000, baseTime - 257_800_000, 38_900.0, 1480, 1346, 31.2, 0.21, 0.16, 0, 2, 55.0, "CA-85 South", "comma 4", "RIVIAN"),
+            TripSessionRecord("t3", baseTime - 345_600_000, baseTime - 344_800_000, 14_200.0, 780, 412, 22.0, 0.31, 0.29, 2, 1, 53.0, "University Ave", "comma 4", "RIVIAN"),
+            TripSessionRecord("t2", baseTime - 432_000_000, baseTime - 430_600_000, 42_100.0, 1390, 1251, 31.5, 0.22, 0.17, 0, 1, 57.0, "I-280 South", "comma 4", "RIVIAN"),
+            TripSessionRecord("t1", baseTime - 518_400_000, baseTime - 517_200_000, 27_400.0, 1080, 896, 29.0, 0.25, 0.18, 1, 0, 54.0, "Foothill Expy", "comma 4", "RIVIAN"),
+        )
+        val sampleEvents = listOf(
+            DriveEvent("e1", baseTime, DriveEventType.MANUAL_BOOKMARK, "Drive Bookmark", "68 mph · US-101 Express · ENABLED", 30.4, "US-101 Express", clipId = "c1", clipOffsetSec = 42),
+            DriveEvent("e2", baseTime - 3600_000, DriveEventType.BLINDSPOT_CONFLICT, "Left Blind-Spot Conflict", "Blinker active at 61 mph · I-280 North", 27.3, "I-280 North", clipId = "c2", clipOffsetSec = 18),
+            DriveEvent("e3", baseTime - 7200_000, DriveEventType.HARD_BRAKE, "Hard Braking", "-3.9 m/s² at 48 mph · Page Mill Rd", 21.5, "Page Mill Rd"),
+            DriveEvent("e4", baseTime - 10800_000, DriveEventType.DISENGAGEMENT, "openpilot Disengaged", "41 mph · Brake · University Ave", 18.3, "University Ave"),
+        ) + (0 until 8).map {
+            DriveEvent("bm_$it", baseTime - 86_400_000L * it, DriveEventType.MANUAL_BOOKMARK, "Bookmark", "Saved", 25.0, "Highway")
+        }
+        val insights = DriveInsightsSummary(
+            weekDrives = 7,
+            weekDistanceMeters = 229_814.0, // ~142.8 mi
+            weekDurationSec = 8150L,
+            weekEngagedSec = 7009L, // 86%
+            lifetimeDrives = 48,
+            lifetimeDistanceMeters = 1_450_000.0,
+        )
+
+        val chartTop = 128f
+        val chartH = 380f
+        canvas.save()
+        canvas.translate(28f, chartTop)
+        DriveSummaryChartView(RuntimeEnvironment.getApplication()).renderChart(
+            canvas = canvas,
+            w = w - 56f,
+            h = chartH,
+            trips = sampleTrips,
+            events = sampleEvents,
+            insights = insights,
+            isMetric = false,
+        )
+        canvas.restore()
+
+        // Filter row
+        drawActionChipsRow(
+            canvas = canvas,
+            fill = fill,
+            text = text,
+            top = 528f,
+            labels = listOf("All", "Bookmarks", "Disengages", "Safety"),
+            filled = false,
+            textColors = listOf(0xFF00E5FF.toInt(), 0xFF9BA6B8.toInt(), 0xFF9BA6B8.toInt(), 0xFF9BA6B8.toInt()),
+        )
+
+        // Event Timeline section
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 20f
+        canvas.drawText("Event Timeline", 32f, 602f, text)
+
+        var ey = 618f
+        for (ev in sampleEvents.take(4)) {
+            drawCard(canvas, fill, stroke, 28f, ey, w - 28f, ey + 96f)
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            text.textSize = 15f
+            text.color = ev.type.badgeColor
+            canvas.drawText("${ev.type.label.uppercase(java.util.Locale.US)}  ·  ${ev.title}", 48f, ey + 34f, text)
+
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            text.textSize = 14f
+            text.color = 0xFF9BA6B8.toInt()
+            val clipTag = if (!ev.clipId.isNullOrEmpty()) " · Clip @${ev.clipOffsetSec}s" else ""
+            canvas.drawText("${ev.detail}$clipTag", 48f, ey + 68f, text)
+            ey += 108f
+        }
+
+        // Recent Trips section
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 20f
+        canvas.drawText("Recent Trips", 32f, ey + 34f, text)
+        var ty = ey + 52f
+        for (trip in sampleTrips.take(3)) {
+            drawCard(canvas, fill, stroke, 28f, ty, w - 28f, ty + 96f)
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            text.textSize = 16f
+            text.color = 0xFFF4F7FB.toInt()
+            canvas.drawText(
+                String.format(
+                    java.util.Locale.US,
+                    "%s · %.1f mi · %d%% engaged",
+                    trip.roadName,
+                    trip.distanceMiles,
+                    trip.engagementPercent,
+                ),
+                48f,
+                ty + 36f,
+                text,
+            )
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            text.textSize = 13.5f
+            text.color = 0xFF9BA6B8.toInt()
+            canvas.drawText(
+                String.format(
+                    java.util.Locale.US,
+                    "%d min · max %d mph · %.2fG peak · %d marks · %d disengages",
+                    trip.durationSec / 60L,
+                    (trip.maxSpeedMs * 2.23694).toInt(),
+                    maxOf(trip.peakLatG, trip.peakLongG),
+                    trip.bookmarks,
+                    trip.disengagements,
+                ),
+                48f,
+                ty + 68f,
+                text,
+            )
+            ty += 108f
+        }
+
+        return out
+    }
+
+    private fun renderBrowserViewCockpitScreenshot(
+        renderer: OpenpilotCanvasRenderer,
+        snapshot: OpenpilotUiSnapshot,
+        roadFrame: Bitmap,
+    ): Bitmap {
+        val w = 1440
+        val h = 860
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        val text = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        canvas.drawColor(0xFF0B0E14.toInt())
+
+        // Browser Top Chrome Bar
+        fill.color = 0xFF121722.toInt()
+        canvas.drawRect(0f, 0f, w.toFloat(), 84f, fill)
+        stroke.color = 0xFF232C3F.toInt()
+        canvas.drawLine(0f, 84f, w.toFloat(), 84f, stroke)
+
+        fill.color = 0xFF0DF87A.toInt()
+        canvas.drawCircle(38f, 42f, 9f, fill)
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 22f
+        canvas.drawText("CommaAuto · Browser View Cockpit", 60f, 49f, text)
+
+        // Control pills along top right of cockpit header
+        val ctrlLabels = listOf("Cam", "HUD", "Theme", "Preset", "Night", "★ Mark", "Snap", "● REC")
+        var px = w - 28f
+        text.textAlign = Paint.Align.CENTER
+        text.textSize = 14f
+        for (idx in ctrlLabels.indices.reversed()) {
+            val lbl = ctrlLabels[idx]
+            val bw = text.measureText(lbl) + 30f
+            val left = px - bw
+            val btnRect = RectF(left, 22f, px, 62f)
+            fill.color = if (lbl == "★ Mark") 0xFF2B2312.toInt() else 0xFF1B2333.toInt()
+            canvas.drawRoundRect(btnRect, 20f, 20f, fill)
+            stroke.color = if (lbl == "★ Mark") 0xFFFFD54F.toInt() else 0xFF2E3B52.toInt()
+            canvas.drawRoundRect(btnRect, 20f, 20f, stroke)
+            text.color = when (lbl) {
+                "★ Mark" -> 0xFFFFD54F.toInt()
+                "● REC" -> 0xFFFF5252.toInt()
+                "Snap" -> 0xFF80D8A6.toInt()
+                else -> 0xFFE2E8F0.toInt()
+            }
+            canvas.drawText(lbl, btnRect.centerX(), btnRect.centerY() + 5f, text)
+            px = left - 10f
+        }
+        text.textAlign = Paint.Align.LEFT
+
+        // Left: Live HUD Video Stream Frame (rendered with production OpenpilotCanvasRenderer)
+        val streamRect = RectF(28f, 108f, 976f, 642f)
+        val streamClip = Path().apply { addRoundRect(streamRect, 18f, 18f, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(streamClip)
+        canvas.translate(streamRect.left, streamRect.top)
+        renderer.render(
+            canvas = canvas,
+            width = streamRect.width().toInt(),
+            height = streamRect.height().toInt(),
+            visibleArea = null,
+            snapshot = snapshot,
+            videoBitmap = roadFrame,
+            showTelemetryBadges = true,
+            systemNightMode = false,
+        )
+        canvas.restore()
+        stroke.color = 0xFF2B3548.toInt()
+        canvas.drawRoundRect(streamRect, 18f, 18f, stroke)
+
+        // Bottom Left: Recent Event Timeline Cards under MJPEG player
+        drawCard(canvas, fill, stroke, 28f, 660f, 976f, 832f)
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 17f
+        canvas.drawText("Live Safety & Bookmark Feed (/api/events)", 48f, 694f, text)
+        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        text.textSize = 13.5f
+        text.color = 0xFFFFD54F.toInt()
+        canvas.drawText("★ BOOKMARK   [12:15] 68 mph · US-101 Express · Clip @42s", 48f, 732f, text)
+        text.color = 0xFFFF7043.toInt()
+        canvas.drawText("! BLINDSPOT  [12:11] Left blinker + blind spot · I-280 North", 48f, 764f, text)
+        text.color = 0xFF80D8A6.toInt()
+        canvas.drawText("◈ SNAPSHOT   [12:08] Saved snap_20261217_1208.png · GET /snapshot.jpg", 48f, 796f, text)
+
+        // Right Sidebar: Cockpit Telemetry Panel
+        drawCard(canvas, fill, stroke, 996f, 108f, w - 28f, 832f)
+        var sy = 148f
+        val sx = 1022f
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFF00E5FF.toInt()
+        text.textSize = 14f
+        canvas.drawText("VEHICLE & WEBRTC LINK", sx, sy, text)
+        sy += 24f
+
+        val kvPairs = listOf(
+            Triple("SPEED / SET", "68 mph / MAX 70", 0xFFF4F7FB.toInt()),
+            Triple("ROAD / COMPASS", "US-101 Express · W", 0xFF00E5FF.toInt()),
+            Triple("LINK QUALITY", "EXCELLENT · 12ms · 4200 kbps", 0xFF0DF87A.toInt()),
+            Triple("LEAD GAP", "0.9 s · -2 mph", 0xFF80D8A6.toInt()),
+            Triple("CPU / DEVICE", "62°C · comma 4", 0xFFF4F7FB.toInt()),
+            Triple("2D G-FORCE", "-0.28G lat · +0.12G long", 0xFF00E5FF.toInt()),
+            Triple("LIVE TRIP", "18.4 mi · 22m · 92% · 2 ★", 0xFFFFD54F.toInt()),
+        )
+        for ((k, v, c) in kvPairs) {
+            fill.color = 0xFF0E131D.toInt()
+            val rowRect = RectF(sx, sy, w - 54f, sy + 48f)
+            canvas.drawRoundRect(rowRect, 12f, 12f, fill)
+            text.textSize = 12f
+            text.color = 0xFF9BA6B8.toInt()
+            text.textAlign = Paint.Align.LEFT
+            canvas.drawText(k, rowRect.left + 14f, rowRect.centerY() + 4f, text)
+            text.textSize = 14f
+            text.color = c
+            text.textAlign = Paint.Align.RIGHT
+            canvas.drawText(v, rowRect.right - 14f, rowRect.centerY() + 5f, text)
+            sy += 56f
+        }
+        text.textAlign = Paint.Align.LEFT
+
+        // LAN Server URL footer box in sidebar
+        fill.color = 0xFF0E131D.toInt()
+        val urlBox = RectF(sx, 574f, w - 54f, 810f)
+        canvas.drawRoundRect(urlBox, 14f, 14f, fill)
+        stroke.color = 0xFF243047.toInt()
+        canvas.drawRoundRect(urlBox, 14f, 14f, stroke)
+
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFFF4F7FB.toInt()
+        text.textSize = 15f
+        canvas.drawText("Cockpit Endpoints (Port 8088)", urlBox.left + 16f, urlBox.top + 30f, text)
+        text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        text.color = 0xFF80D8A6.toInt()
+        text.textSize = 13f
+        canvas.drawText("http://192.168.43.100:8088/", urlBox.left + 16f, urlBox.top + 62f, text)
+        text.color = 0xFF9BA6B8.toInt()
+        canvas.drawText("GET  /stream.mjpg   (MJPEG 12fps)", urlBox.left + 16f, urlBox.top + 92f, text)
+        canvas.drawText("GET  /snapshot.jpg  (HUD JPEG)", urlBox.left + 16f, urlBox.top + 120f, text)
+        canvas.drawText("GET  /api/state     (G-force/Trip)", urlBox.left + 16f, urlBox.top + 148f, text)
+        canvas.drawText("GET  /api/events    (Safety logs)", urlBox.left + 16f, urlBox.top + 176f, text)
+        canvas.drawText("POST /api/action?cmd=bookmark", urlBox.left + 16f, urlBox.top + 204f, text)
+
+        return out
+    }
+
     private fun drawActionChipsRow(
         canvas: Canvas,
         fill: Paint,
@@ -1133,6 +1614,7 @@ class ReadmeScreenshotGeneratorTest {
         top: Float,
         labels: List<String>,
         filled: Boolean,
+        textColors: List<Int>? = null,
     ) {
         val left = 48f
         val totalW = 720f - 96f
@@ -1145,7 +1627,7 @@ class ReadmeScreenshotGeneratorTest {
             val rect = RectF(l, top, l + btnW, top + 38f)
             fill.color = if (filled) 0xFF1D2432.toInt() else 0xFF10151F.toInt()
             canvas.drawRoundRect(rect, 19f, 19f, fill)
-            text.color = if (filled) 0xFF00E5FF.toInt() else 0xFFF4F7FB.toInt()
+            text.color = textColors?.getOrNull(i) ?: if (filled) 0xFF00E5FF.toInt() else 0xFFF4F7FB.toInt()
             canvas.drawText(label, rect.centerX(), rect.centerY() + 5f, text)
         }
         text.textAlign = Paint.Align.LEFT

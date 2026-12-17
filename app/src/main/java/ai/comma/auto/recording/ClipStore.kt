@@ -19,6 +19,8 @@ data class RecordedClip(
     val height: Int,
     val deviceName: String,
     val starred: Boolean = false,
+    val roadName: String = "",
+    val eventCount: Int = 0,
 )
 
 /**
@@ -63,6 +65,8 @@ class ClipStore(
                     height = obj.optInt("height", 720),
                     deviceName = obj.optString("deviceName", "comma"),
                     starred = obj.optBoolean("starred", false),
+                    roadName = obj.optString("roadName", ""),
+                    eventCount = obj.optInt("eventCount", 0),
                 )
             }.getOrNull()
         }.sortedByDescending { it.createdAtMs }
@@ -85,6 +89,8 @@ class ClipStore(
             put("height", updated.height)
             put("deviceName", updated.deviceName)
             put("starred", updated.starred)
+            put("roadName", updated.roadName)
+            put("eventCount", updated.eventCount)
         }
         metaFile.writeText(json.toString(2))
         updated
@@ -93,6 +99,16 @@ class ClipStore(
     fun setStarred(id: String, starred: Boolean): RecordedClip? = synchronized(lock) {
         val current = listClips().firstOrNull { it.id == id } ?: return null
         return saveMetadata(current.copy(starred = starred))
+    }
+
+    fun incrementEventCount(id: String, autoStar: Boolean = false): RecordedClip? = synchronized(lock) {
+        val current = listClips().firstOrNull { it.id == id } ?: return null
+        return saveMetadata(
+            current.copy(
+                eventCount = current.eventCount + 1,
+                starred = current.starred || autoStar,
+            ),
+        )
     }
 
     fun deleteClip(id: String): Boolean = synchronized(lock) {

@@ -60,10 +60,21 @@ class CommaCarScreen(
             }
             .build()
 
+        val bookmarkAction = Action.Builder()
+            .setIcon(
+                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_bookmark)).build(),
+            )
+            .setOnClickListener {
+                orchestrator.bookmarkMoment()
+                CarToast.makeText(carContext, "\u2605 Moment bookmarked", CarToast.LENGTH_SHORT).show()
+            }
+            .build()
+
         val actionStrip = ActionStrip.Builder()
             .addAction(cameraAction)
             .addAction(demoAction)
             .addAction(setupAction)
+            .addAction(bookmarkAction)
             .build()
 
         val themeAction = Action.Builder()

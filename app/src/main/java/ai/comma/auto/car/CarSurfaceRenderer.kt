@@ -119,14 +119,28 @@ class CarSurfaceRenderer(
 
     override fun onFling(velocityX: Float, velocityY: Float) {
         val now = System.currentTimeMillis()
-        if (kotlin.math.abs(velocityX) > 400f &&
-            kotlin.math.abs(velocityX) > kotlin.math.abs(velocityY) * 1.4f &&
-            now - lastGestureMs >= 500L
-        ) {
-            lastGestureMs = now
-            val next = orchestrator.cycleHudLayout()
-            CarToast.makeText(carContext, "HUD layout: ${next.displayName}", CarToast.LENGTH_SHORT).show()
-            dirtySignals.trySend(Unit)
+        if (now - lastGestureMs < 500L) return
+        val absX = kotlin.math.abs(velocityX)
+        val absY = kotlin.math.abs(velocityY)
+        when {
+            absX > 400f && absX > absY * 1.4f -> {
+                lastGestureMs = now
+                val next = orchestrator.cycleHudLayout()
+                CarToast.makeText(carContext, "HUD layout: ${next.displayName}", CarToast.LENGTH_SHORT).show()
+                dirtySignals.trySend(Unit)
+            }
+            velocityY < -450f && absY > absX * 1.4f -> {
+                lastGestureMs = now
+                orchestrator.bookmarkMoment()
+                CarToast.makeText(carContext, "\u2605 Moment bookmarked", CarToast.LENGTH_SHORT).show()
+                dirtySignals.trySend(Unit)
+            }
+            velocityY > 450f && absY > absX * 1.4f -> {
+                lastGestureMs = now
+                val next = orchestrator.cycleCameraMode()
+                CarToast.makeText(carContext, "Camera: ${next.displayName}", CarToast.LENGTH_SHORT).show()
+                dirtySignals.trySend(Unit)
+            }
         }
     }
 

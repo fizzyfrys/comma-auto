@@ -6,21 +6,26 @@ import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
+import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
 import ai.comma.auto.model.SpeedLimitStyle
 import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.protocol.CerealJsonAdapter
+import ai.comma.auto.recording.CapturedSnapshot
 import ai.comma.auto.recording.ClipStore
+import ai.comma.auto.recording.HudSnapshotCapturer
 import ai.comma.auto.recording.HudVideoRecorder
 import ai.comma.auto.recording.RecordedClip
 import ai.comma.auto.server.BrowserViewServer
 import ai.comma.auto.simulation.DemoTelemetrySimulator
 import ai.comma.auto.webrtc.WebRtcListener
 import ai.comma.auto.webrtc.WebRtcStreamClient
+import ai.comma.auto.webrtc.WebrtcdApiClient
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
@@ -34,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.webrtc.PeerConnection
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,11 +47,12 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 /**
  * Coordinates discovery, WebRTC video + cereal data-channel streaming, DataWatchdog recovery,
- * DriveInsights tracking, Live Copy MP4 recording, Browser View server, spoken nav prompts,
- * speed-based camera switching, and Demo Mode.
+ * DriveInsights tracking, DriveEvent detection, safety audio cues, Live Copy MP4 recording,
+ * PNG snapshots, Browser View v2 server, spoken nav prompts, speed-based camera switching, and Demo Mode.
  * Shared across both Android Auto CarAppService and the companion phone UI.
  */
 class CommaConnectionOrchestrator(
@@ -58,11 +65,16 @@ class CommaConnectionOrchestrator(
     val uiState = OpenpilotUiState()
     val clipStore = ClipStore(appContext)
     val driveInsights = DriveInsightsRepository(appContext)
+    val eventRepo = DriveEventRepository(appContext)
+    val snapshotCapturer = HudSnapshotCapturer(appContext)
 
     private val discoveryManager = CommaDiscoveryManager(appContext)
     private val simulator = DemoTelemetrySimulator(uiState)
     private val watchdog = DataWatchdog()
+    private val eventDetector = DriveEventDetector()
+    private val safetyAudio = SafetyAudioEngine(appContext)
     private val navSpeechEngine = NavSpeechEngine(appContext)
+    private val probeClient = WebrtcdApiClient()
     private val latestVideoBitmap = AtomicReference<Bitmap?>(null)
 
     private val lastInsightSampleMs = AtomicLong(0L)
@@ -91,6 +103,16 @@ class CommaConnectionOrchestrator(
         ipAddressProvider = { discoveryManager.selectBestLanIpv4() },
         onAction = { cmd -> handleBrowserAction(cmd) },
         onLog = { msg -> logStatus(msg) },
+        eventsProvider = { eventRepo.listEvents() },
+        tripsProvider = { driveInsights.listRecentTrips() },
+        insightsProvider = { driveInsights.summary() },
+        snapshotJpegProvider = {
+            snapshotCapturer.renderJpegBytes(
+                snapshot = uiState.snapshot(),
+                videoBitmap = latestVideoBitmap.get(),
+                showBadges = activeSettings.showTelemetryBadges,
+            )
+        },
     )
 
     private val adapter = CerealJsonAdapter(
@@ -150,13 +172,15 @@ class CommaConnectionOrchestrator(
                             phase = ConnectionPhase.CONNECTED,
                             connected = true,
                             host = uiState.snapshot().activeHost,
-                            port = activeSettings.port,
+                            port = uiState.snapshot().activePort,
                         )
                     }
                     PeerConnection.PeerConnectionState.FAILED,
                     PeerConnection.PeerConnectionState.DISCONNECTED,
                     PeerConnection.PeerConnectionState.CLOSED -> {
                         driveInsights.markSessionEnded()
+                        eventDetector.reset()
+                        safetyAudio.reset()
                         navSpeechEngine.reset()
                         if (!activeSettings.demoMode && clientRefCount.get() > 0) {
                             scheduleReconnect("WebRTC $state")
@@ -295,6 +319,38 @@ class CommaConnectionOrchestrator(
         return next
     }
 
+    fun applyPreset(preset: HudPreset): CommaSettings {
+        val updated = updateSettings { it.applyPreset(preset) }
+        uiState.showHudToast("PRESET · ${preset.shortName}", accentColor = 0xFF00E5FF.toInt())
+        logStatus("HUD Preset -> ${preset.displayName}")
+        return updated
+    }
+
+    fun cyclePreset(): HudPreset {
+        val next = activeSettings.activePreset.next()
+        applyPreset(next)
+        return next
+    }
+
+    fun cycleOverspeedTolerance(): Int {
+        val next = when (activeSettings.overspeedTolerance) {
+            0 -> 5
+            5 -> 10
+            10 -> 15
+            else -> 0
+        }
+        updateSettings { it.copy(overspeedTolerance = next) }
+        logStatus("Overspeed tolerance -> +$next")
+        return next
+    }
+
+    fun toggleAudioSafetyChimes(): Boolean {
+        val next = !activeSettings.audioSafetyChimes
+        updateSettings { it.copy(audioSafetyChimes = next) }
+        logStatus("Safety audio chimes -> ${if (next) "ON" else "OFF"}")
+        return next
+    }
+
     fun toggleDemoMode(): Boolean {
         val next = !activeSettings.demoMode
         updateSettings { it.copy(demoMode = next) }
@@ -305,6 +361,88 @@ class CommaConnectionOrchestrator(
         val next = !activeSettings.isMetric
         updateSettings { it.copy(isMetric = next) }
         return next
+    }
+
+    fun bookmarkMoment(note: String = ""): DriveEvent {
+        val snap = uiState.snapshot()
+        val now = System.currentTimeMillis()
+        val activeClipId = videoRecorder.activeClipId()
+        val clipOffset = videoRecorder.activeElapsedSec()
+        val ev = eventDetector.createManualBookmark(
+            snap = snap,
+            note = note,
+            nowMs = now,
+            locationOptIn = activeSettings.vehicleLocationEnabled,
+            activeClipId = activeClipId,
+            clipOffsetSec = clipOffset,
+        )
+        eventRepo.addEvent(ev)
+        driveInsights.recordSessionBookmark()
+        if (activeClipId != null) {
+            videoRecorder.noteClipEvent(autoStar = activeSettings.autoStarOnEvent)
+        }
+        val unit = if (snap.isMetric) "km/h" else "mph"
+        uiState.showHudToast(
+            text = "\u2605 BOOKMARKED \u00B7 ${snap.displaySpeed.roundToInt()} $unit",
+            accentColor = 0xFFFFD54F.toInt(),
+        )
+        logStatus("Bookmarked drive moment (${ev.detail})")
+        return ev
+    }
+
+    fun captureHudSnapshot(exportToGallery: Boolean = false): CapturedSnapshot? {
+        val snap = uiState.snapshot()
+        val captured = snapshotCapturer.capturePng(
+            snapshot = snap,
+            videoBitmap = latestVideoBitmap.get(),
+            showBadges = activeSettings.showTelemetryBadges,
+        )
+        if (captured != null) {
+            if (exportToGallery) {
+                snapshotCapturer.exportToPublicPictures(appContext, captured)
+            }
+            uiState.showHudToast("SNAP SAVED", accentColor = 0xFF80D8A6.toInt())
+            logStatus("Captured HUD snapshot ${captured.fileName}")
+        } else {
+            logStatus("Snapshot capture failed")
+        }
+        return captured
+    }
+
+    suspend fun testHostConnection(host: String, port: Int): WebrtcdApiClient.ProbeResult {
+        return withContext(Dispatchers.IO) {
+            probeClient.probeWebrtcdWithLatency(host, port, timeoutMs = 1800)
+        }
+    }
+
+    fun exportSettingsBackup(): String {
+        return SettingsBackupCodec.exportJson(
+            settings = activeSettings,
+            hosts = settingsRepo.getSavedHosts(),
+            home = settingsRepo.getHomePlace(),
+            work = settingsRepo.getWorkPlace(),
+            savedPlaces = settingsRepo.getSavedPlaces(),
+        )
+    }
+
+    fun importSettingsBackup(rawJson: String): Boolean {
+        val restored = SettingsBackupCodec.importJson(rawJson) ?: return false
+        settingsRepo.update { restored.settings }
+        activeSettings = settingsRepo.load()
+        applySettingsToState(activeSettings)
+        for (h in restored.hosts.reversed()) {
+            settingsRepo.saveHost(h)
+        }
+        restored.home?.let { settingsRepo.setHomePlace(it) }
+        restored.work?.let { settingsRepo.setWorkPlace(it) }
+        for (p in restored.savedPlaces.reversed()) {
+            settingsRepo.addSavedPlace(p)
+        }
+        logStatus("Restored settings backup (${restored.hosts.size} hosts, ${restored.savedPlaces.size} places)")
+        if (clientRefCount.get() > 0) {
+            reconnectNow()
+        }
+        return true
     }
 
     fun startRecording(): Boolean {
@@ -370,6 +508,11 @@ class CommaConnectionOrchestrator(
         "layout" -> cycleHudLayout().displayName
         "theme" -> cyclePathTheme().displayName
         "record" -> if (toggleRecording()) "recording" else "stopped"
+        "bookmark" -> bookmarkMoment().title
+        "snapshot" -> captureHudSnapshot()?.fileName ?: "failed"
+        "preset" -> cyclePreset().displayName
+        "night" -> cycleNightMode().displayName
+        "scale" -> cycleVideoScaleMode().displayName
         else -> null
     }
 
@@ -404,6 +547,8 @@ class CommaConnectionOrchestrator(
             insights = driveInsights.summary(),
             watchdogStale = watchdog.isStale,
             watchdogRestarts = watchdog.restarts,
+            recentEventsCount = eventRepo.listEvents().size,
+            recentTripsCount = driveInsights.listRecentTrips().size,
         )
     }
 
@@ -443,6 +588,7 @@ class CommaConnectionOrchestrator(
             leadIndicatorStyle = settings.leadIndicatorStyle,
             clockMode = settings.clockMode,
             hudSections = settings.hudSections,
+            overspeedTolerance = settings.overspeedTolerance,
         )
     }
 
@@ -458,9 +604,23 @@ class CommaConnectionOrchestrator(
             val dtSec = (now - prev) / 1000.0
             if (dtSec >= 0.45) {
                 lastInsightSampleMs.set(now)
-                driveInsights.recordLiveSample(snap.vEgo, snap.isEngaged, dtSec, now)
+                driveInsights.recordLiveSample(
+                    vEgoMs = snap.vEgo,
+                    engaged = snap.isEngaged,
+                    dtSec = dtSec,
+                    nowMs = now,
+                    roadName = snap.roadName,
+                    deviceName = snap.friendlyDeviceName,
+                    carBrand = snap.carBrand,
+                    latG = snap.lateralG,
+                    longG = snap.longitudinalG,
+                    maxTempC = snap.maxTempC,
+                )
+                uiState.updateLiveTrip(driveInsights.currentTripMetrics())
             }
         }
+
+        evaluateSafetyAndEvents(snap, isDemo = false, nowMs = now)
 
         if (activeSettings.vehicleLocationEnabled && snap.gpsFix) {
             val minInterval = if (snap.vEgo < 0.8) 3_000L else 10_000L
@@ -489,6 +649,41 @@ class CommaConnectionOrchestrator(
         }
     }
 
+    private fun evaluateSafetyAndEvents(
+        snap: OpenpilotUiSnapshot,
+        isDemo: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val cues = safetyAudio.evaluate(snap, activeSettings.audioSafetyChimes, nowMs)
+        uiState.setLeadDeparting(safetyAudio.isLeadDeparting(nowMs))
+        if (SafetyCue.LEAD_DEPARTED in cues) {
+            uiState.showHudToast("LEAD MOVING \u25B2", accentColor = 0xFF0DF87A.toInt(), durationMs = 2_500L, nowMs = nowMs)
+            logStatus("Lead vehicle moving ahead")
+        }
+        if (SafetyCue.CRITICAL_ALERT in cues && activeSettings.spokenNavGuidance) {
+            navSpeechEngine.speakAlert(snap.effectiveAlertText1, enabled = true, nowMs = nowMs)
+        }
+        if (isDemo) return
+
+        val newEvents = eventDetector.evaluate(
+            snap = snap,
+            nowMs = nowMs,
+            locationOptIn = activeSettings.vehicleLocationEnabled,
+            activeClipId = videoRecorder.activeClipId(),
+            clipOffsetSec = videoRecorder.activeElapsedSec(),
+        )
+        for (ev in newEvents) {
+            eventRepo.addEvent(ev)
+            if (ev.type == DriveEventType.DISENGAGEMENT) {
+                driveInsights.recordSessionDisengagement()
+            }
+            if (videoRecorder.isRecording()) {
+                videoRecorder.noteClipEvent(autoStar = activeSettings.autoStarOnEvent)
+            }
+            logStatus("Event: ${ev.title} (${ev.detail})")
+        }
+    }
+
     private fun startConnectionLoop() {
         val settings = activeSettings
         if (settings.demoMode) {
@@ -496,6 +691,8 @@ class CommaConnectionOrchestrator(
             webRtcClient.close()
             adapter.reset()
             watchdog.reset()
+            eventDetector.reset()
+            safetyAudio.reset()
             uiState.resetTelemetry()
             simulator.start(scope)
             return
@@ -517,29 +714,32 @@ class CommaConnectionOrchestrator(
                 val cfg = activeSettings
                 adapter.reset()
                 watchdog.reset()
+                eventDetector.reset()
+                safetyAudio.reset()
                 latestVideoBitmap.set(null)
                 lastInsightSampleMs.set(0L)
 
-                val targetHost = resolveTargetHost(cfg)
-                if (targetHost == null) {
+                val target = resolveTargetHost(cfg)
+                if (target == null) {
                     uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = cfg.port)
                     logStatus("comma device not found on LAN; retrying in 4s...")
                     delay(4_000L)
                     continue
                 }
+                val (targetHost, targetPort) = target
 
                 uiState.setConnectionState(
                     phase = ConnectionPhase.CONNECTING,
                     connected = false,
                     host = targetHost,
-                    port = cfg.port,
+                    port = targetPort,
                 )
 
                 val streamType = uiState.snapshot().streamType
                 val connectSucceeded = try {
                     webRtcClient.connect(
                         host = targetHost,
-                        port = cfg.port,
+                        port = targetPort,
                         camera = streamType.wireName,
                     )
                     settingsRepo.update { it.copy(lastKnownHost = targetHost) }
@@ -547,7 +747,7 @@ class CommaConnectionOrchestrator(
                     watchdog.connected()
                     true
                 } catch (e: Exception) {
-                    logStatus("Connect failed ($targetHost): ${e.message ?: e.javaClass.simpleName}")
+                    logStatus("Connect failed ($targetHost:$targetPort): ${e.message ?: e.javaClass.simpleName}")
                     false
                 }
 
@@ -587,15 +787,15 @@ class CommaConnectionOrchestrator(
         }
     }
 
-    private suspend fun resolveTargetHost(settings: CommaSettings): String? {
+    private suspend fun resolveTargetHost(settings: CommaSettings): Pair<String, Int>? {
         val manual = settings.manualHost.trim()
         if (manual.isNotEmpty()) {
             logStatus("Using configured host $manual:${settings.port}")
-            return manual
+            return manual to settings.port
         }
         if (!settings.autoDiscover) {
             val last = settings.lastKnownHost.trim()
-            if (last.isNotEmpty()) return last
+            if (last.isNotEmpty()) return last to settings.port
         }
 
         uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = settings.port)
@@ -607,7 +807,17 @@ class CommaConnectionOrchestrator(
         )
         if (discovered != null) {
             logStatus("Found ${discovered.displayName} via ${discovered.source}")
-            return discovered.host
+            return discovered.host to settings.port
+        }
+
+        if (settings.fallbackToSavedHosts) {
+            val savedHosts = settingsRepo.getSavedHosts()
+            for (h in savedHosts) {
+                if (probeClient.probeWebrtcd(h.host, h.port, timeoutMs = 1200)) {
+                    logStatus("Connected via saved host ${h.name} (${h.host}:${h.port})")
+                    return h.host to h.port
+                }
+            }
         }
         return null
     }
@@ -663,6 +873,8 @@ class CommaConnectionOrchestrator(
         latestVideoBitmap.set(null)
         webRtcClient.close()
         driveInsights.markSessionEnded()
+        eventDetector.reset()
+        safetyAudio.reset()
         navSpeechEngine.reset()
         lastInsightSampleMs.set(0L)
         if (autoStartedRecording && videoRecorder.isRecording()) {

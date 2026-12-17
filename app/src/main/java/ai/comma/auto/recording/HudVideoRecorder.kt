@@ -20,6 +20,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Encodes live HUD frames rendered by [OpenpilotCanvasRenderer] directly into local H.264 MP4 clips
@@ -35,16 +36,34 @@ class HudVideoRecorder(
 ) {
     private val renderer = OpenpilotCanvasRenderer()
     private val recording = AtomicBoolean(false)
+    private val pendingEventCount = AtomicInteger(0)
+    private val pendingAutoStar = AtomicBoolean(false)
 
     private var recordJob: Job? = null
     private var activeId: String = ""
     private var activeFile: File? = null
     private var activeStartedAtMs: Long = 0L
     private var activeDeviceName: String = "comma"
+    private var activeRoadName: String = ""
     private var activeWidth: Int = DEFAULT_WIDTH
     private var activeHeight: Int = DEFAULT_HEIGHT
 
     fun isRecording(): Boolean = recording.get()
+
+    fun activeClipId(): String? = if (recording.get()) activeId.takeIf { it.isNotEmpty() } else null
+
+    fun activeElapsedSec(): Int {
+        if (!recording.get() || activeStartedAtMs <= 0L) return 0
+        return ((System.currentTimeMillis() - activeStartedAtMs) / 1000L).toInt().coerceAtLeast(0)
+    }
+
+    fun noteClipEvent(autoStar: Boolean) {
+        if (!recording.get()) return
+        pendingEventCount.incrementAndGet()
+        if (autoStar) {
+            pendingAutoStar.set(true)
+        }
+    }
 
     fun start(
         scope: CoroutineScope,
@@ -60,10 +79,14 @@ class HudVideoRecorder(
 
         val now = System.currentTimeMillis()
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
+        val snap = snapshotProvider()
         activeId = "comma_${stamp}_$now"
         activeFile = clipStore.allocateClipFile(activeId)
         activeStartedAtMs = now
-        activeDeviceName = snapshotProvider().friendlyDeviceName.ifEmpty { "comma" }
+        activeDeviceName = snap.friendlyDeviceName.ifEmpty { "comma" }
+        activeRoadName = snap.roadName
+        pendingEventCount.set(0)
+        pendingAutoStar.set(false)
 
         onStateChanged(true, 0)
         onLog("Recording started -> ${activeFile?.name}")
@@ -100,7 +123,9 @@ class HudVideoRecorder(
                 width = activeWidth,
                 height = activeHeight,
                 deviceName = activeDeviceName,
-                starred = false,
+                starred = pendingAutoStar.get(),
+                roadName = activeRoadName,
+                eventCount = pendingEventCount.get(),
             ),
         )
         val pruned = clipStore.enforceStorageLimit(storageLimitBytes)
@@ -137,6 +162,9 @@ class HudVideoRecorder(
 
             while (isActive && recording.get()) {
                 val snap = snapshotProvider()
+                if (activeRoadName.isEmpty() && snap.roadName.isNotEmpty()) {
+                    activeRoadName = snap.roadName
+                }
                 val bmp = videoBitmapProvider()?.takeUnless { it.isRecycled }
                 val showBadges = showBadgesProvider()
                 val canvas = runCatching { inputSurface.lockHardwareCanvas() }

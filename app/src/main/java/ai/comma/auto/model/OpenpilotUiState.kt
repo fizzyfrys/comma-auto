@@ -3,6 +3,7 @@ package ai.comma.auto.model
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -144,6 +145,28 @@ enum class PathColorTheme(val displayName: String) {
     }
 }
 
+enum class HudPreset(val displayName: String, val shortName: String) {
+    HIGHWAY("Highway Cruise", "Highway"),
+    TELEMETRY_PRO("Telemetry Pro", "Pro"),
+    NIGHT_STEALTH("Night Stealth", "Stealth"),
+    CITY_WIDE("City Wide", "City");
+
+    fun next(): HudPreset = when (this) {
+        HIGHWAY -> TELEMETRY_PRO
+        TELEMETRY_PRO -> NIGHT_STEALTH
+        NIGHT_STEALTH -> CITY_WIDE
+        CITY_WIDE -> HIGHWAY
+    }
+}
+
+enum class LinkQualityGrade(val label: String) {
+    EXCELLENT("EXCELLENT"),
+    GOOD("GOOD"),
+    FAIR("FAIR"),
+    POOR("POOR"),
+    UNKNOWN("–"),
+}
+
 enum class ConnectionPhase(val label: String) {
     DISCONNECTED("Disconnected"),
     DISCOVERING("Discovering"),
@@ -187,6 +210,38 @@ data class HudSectionVisibility(
     val showConfidenceBall: Boolean = true,
     val showNavGuidance: Boolean = true,
     val showStatusBar: Boolean = true,
+    val showGForceMeter: Boolean = true,
+    val showCompass: Boolean = true,
+    val showTripStrip: Boolean = true,
+)
+
+data class LiveTripMetrics(
+    val active: Boolean = false,
+    val distanceMeters: Double = 0.0,
+    val durationSec: Long = 0L,
+    val engagedSec: Long = 0L,
+    val maxSpeedMs: Double = 0.0,
+    val peakLatG: Double = 0.0,
+    val peakLongG: Double = 0.0,
+    val disengagements: Int = 0,
+    val bookmarks: Int = 0,
+) {
+    val distanceKm: Double get() = distanceMeters / 1000.0
+    val distanceMiles: Double get() = distanceKm * KM_TO_MILE
+    val engagementPercent: Int
+        get() = if (durationSec > 0L) {
+            ((engagedSec.toDouble() / durationSec.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+    val avgSpeedMs: Double
+        get() = if (durationSec > 0L) distanceMeters / durationSec.toDouble() else 0.0
+}
+
+data class HudToast(
+    val text: String = "",
+    val accentColor: Int = 0xFF00E5FF.toInt(),
+    val expiresAtMs: Long = 0L,
 )
 
 data class WebRtcLinkStats(
@@ -194,7 +249,15 @@ data class WebRtcLinkStats(
     val videoBitrateKbps: Int = 0,
     val packetsLost: Long = 0L,
     val jitterMs: Int = 0,
-)
+) {
+    fun qualityGrade(videoFps: Int): LinkQualityGrade = when {
+        rttMs < 0 && videoFps <= 0 -> LinkQualityGrade.UNKNOWN
+        rttMs in 0..35 && jitterMs <= 15 && videoFps >= 20 -> LinkQualityGrade.EXCELLENT
+        rttMs in 0..80 && jitterMs <= 35 && videoFps >= 12 -> LinkQualityGrade.GOOD
+        rttMs in 0..160 && videoFps >= 6 -> LinkQualityGrade.FAIR
+        else -> LinkQualityGrade.POOR
+    }
+}
 
 data class OpenpilotUiSnapshot(
     val phase: ConnectionPhase,
@@ -368,6 +431,13 @@ data class OpenpilotUiSnapshot(
     val accelActualHistory: FloatArray = FloatArray(0),
     val linkStats: WebRtcLinkStats = WebRtcLinkStats(),
     val topologySummary: String = "",
+    val overspeedTolerance: Int = 0,
+    val leadDeparting: Boolean = false,
+    val hudToast: HudToast = HudToast(),
+    val liveTrip: LiveTripMetrics = LiveTripMetrics(),
+    val gForceLatHistory: FloatArray = FloatArray(0),
+    val gForceLongHistory: FloatArray = FloatArray(0),
+    val rttHistory: IntArray = IntArray(0),
 ) {
     val friendlyDeviceName: String
         get() = when (deviceType.lowercase()) {
@@ -432,8 +502,34 @@ data class OpenpilotUiSnapshot(
         get() {
             val limit = activeSpeedLimitMs ?: return false
             val finalMs = if (speedLimitFinalLastMs > 0.0) speedLimitFinalLastMs else limit
-            return (finalMs * speedConv).roundToInt() < displaySpeed.roundToInt()
+            return displaySpeed.roundToInt() > (finalMs * speedConv).roundToInt() + overspeedTolerance
         }
+
+    val lateralG: Double
+        get() = latAccelGot / GRAVITY_MS2
+
+    val longitudinalG: Double
+        get() = effectiveAccelMs2 / GRAVITY_MS2
+
+    val totalG: Double
+        get() = hypot(lateralG, longitudinalG)
+
+    val compassCardinal: String
+        get() {
+            if (!gpsFix || !gpsBearingDeg.isFinite()) return ""
+            val norm = ((gpsBearingDeg % 360.0) + 360.0) % 360.0
+            val idx = ((norm + 22.5) / 45.0).toInt() % 8
+            return COMPASS_CARDINALS[idx]
+        }
+
+    val isBlindspotDangerLeft: Boolean
+        get() = leftBlinker && leftBlindspot
+
+    val isBlindspotDangerRight: Boolean
+        get() = rightBlinker && rightBlindspot
+
+    val linkQuality: LinkQualityGrade
+        get() = linkStats.qualityGrade(videoFps)
 
     val effectiveSteeringMode: LateralSteeringMode?
         get() {
@@ -601,6 +697,7 @@ data class OpenpilotUiSnapshot(
 
     companion object {
         private const val LANE_GUARD_FULL_SCALE = 0.4
+        private val COMPASS_CARDINALS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
     }
 }
 
@@ -802,6 +899,13 @@ class OpenpilotUiState {
     private val accelActualHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
     private var linkStats: WebRtcLinkStats = WebRtcLinkStats()
     private var topologySummary: String = ""
+    private var overspeedTolerance: Int = 0
+    private var leadDeparting: Boolean = false
+    private var hudToast: HudToast = HudToast()
+    private var liveTrip: LiveTripMetrics = LiveTripMetrics()
+    private val gForceLatHistory = ArrayDeque<Float>(GFORCE_HISTORY_LENGTH)
+    private val gForceLongHistory = ArrayDeque<Float>(GFORCE_HISTORY_LENGTH)
+    private val rttHistory = ArrayDeque<Int>(RTT_HISTORY_LENGTH)
 
     fun addListener(listener: () -> Unit) {
         synchronized(lock) {
@@ -995,6 +1099,13 @@ class OpenpilotUiState {
             accelActualHistory = accelActualHistory.toFloatArray(),
             linkStats = linkStats,
             topologySummary = topologySummary,
+            overspeedTolerance = overspeedTolerance,
+            leadDeparting = leadDeparting,
+            hudToast = hudToast,
+            liveTrip = liveTrip,
+            gForceLatHistory = gForceLatHistory.toFloatArray(),
+            gForceLongHistory = gForceLongHistory.toFloatArray(),
+            rttHistory = rttHistory.toIntArray(),
         )
     }
 
@@ -1067,6 +1178,7 @@ class OpenpilotUiState {
         leadIndicatorStyle: LeadIndicatorStyle? = null,
         clockMode: ClockMode? = null,
         hudSections: HudSectionVisibility? = null,
+        overspeedTolerance: Int? = null,
     ) {
         synchronized(lock) {
             if (hudLayout != null) this.hudLayout = hudLayout
@@ -1078,6 +1190,7 @@ class OpenpilotUiState {
             if (leadIndicatorStyle != null) this.leadIndicatorStyle = leadIndicatorStyle
             if (clockMode != null) this.clockMode = clockMode
             if (hudSections != null) this.hudSections = hudSections
+            if (overspeedTolerance != null) this.overspeedTolerance = overspeedTolerance.coerceIn(0, 30)
             if (cameraMode != null) {
                 this.cameraMode = cameraMode
                 this.streamType = when (cameraMode) {
@@ -1249,6 +1362,12 @@ class OpenpilotUiState {
             latAccelGotHistory.clear()
             accelCmdHistory.clear()
             accelActualHistory.clear()
+            gForceLatHistory.clear()
+            gForceLongHistory.clear()
+            rttHistory.clear()
+            leadDeparting = false
+            hudToast = HudToast()
+            liveTrip = LiveTripMetrics()
             linkStats = WebRtcLinkStats()
         }
         dispatchListeners()
@@ -1414,17 +1533,25 @@ class OpenpilotUiState {
             throttleBlend += alpha * (target - throttleBlend)
 
             val v2 = vEgo * vEgo
+            val latGot = curvature * v2
+            val effAccel = when {
+                abs(aEgo) > 0.01 -> aEgo
+                abs(actuatorsAccel) > 0.01 -> actuatorsAccel
+                else -> aTarget
+            }
             pushHistory(latAccelWantHistory, if (latActive) (desiredCurvature * v2).toFloat() else 0f)
-            pushHistory(latAccelGotHistory, (curvature * v2).toFloat())
+            pushHistory(latAccelGotHistory, latGot.toFloat())
             pushHistory(accelCmdHistory, if (longActive) actuatorsAccel.toFloat() else 0f)
             pushHistory(accelActualHistory, aEgo.toFloat())
+            pushHistory(gForceLatHistory, (latGot / GRAVITY_MS2).toFloat(), GFORCE_HISTORY_LENGTH)
+            pushHistory(gForceLongHistory, (effAccel / GRAVITY_MS2).toFloat(), GFORCE_HISTORY_LENGTH)
         }
         dispatchListeners()
     }
 
-    private fun pushHistory(queue: ArrayDeque<Float>, value: Float) {
+    private fun pushHistory(queue: ArrayDeque<Float>, value: Float, maxLen: Int = TRACE_HISTORY_LENGTH) {
         val safe = if (value.isFinite()) value else 0f
-        if (queue.size >= TRACE_HISTORY_LENGTH) {
+        if (queue.size >= maxLen) {
             queue.removeFirst()
         }
         queue.addLast(safe)
@@ -1744,6 +1871,44 @@ class OpenpilotUiState {
     fun applyLinkStats(stats: WebRtcLinkStats) {
         synchronized(lock) {
             this.linkStats = stats
+            if (stats.rttMs >= 0) {
+                if (rttHistory.size >= RTT_HISTORY_LENGTH) {
+                    rttHistory.removeFirst()
+                }
+                rttHistory.addLast(stats.rttMs)
+            }
+        }
+        dispatchListeners()
+    }
+
+    fun setLeadDeparting(departing: Boolean) {
+        synchronized(lock) {
+            if (this.leadDeparting == departing) return
+            this.leadDeparting = departing
+        }
+        dispatchListeners()
+    }
+
+    fun showHudToast(
+        text: String,
+        accentColor: Int = 0xFF00E5FF.toInt(),
+        durationMs: Long = 2_800L,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        synchronized(lock) {
+            this.hudToast = if (text.isEmpty()) {
+                HudToast()
+            } else {
+                HudToast(text = text, accentColor = accentColor, expiresAtMs = nowMs + durationMs.coerceAtLeast(1L))
+            }
+        }
+        dispatchListeners()
+    }
+
+    fun updateLiveTrip(metrics: LiveTripMetrics) {
+        synchronized(lock) {
+            if (this.liveTrip == metrics) return
+            this.liveTrip = metrics
         }
         dispatchListeners()
     }
@@ -1759,6 +1924,8 @@ class OpenpilotUiState {
     companion object {
         const val MAX_LOG_LINES = 8
         const val TRACE_HISTORY_LENGTH = 200
+        const val GFORCE_HISTORY_LENGTH = 24
+        const val RTT_HISTORY_LENGTH = 30
         const val SPEED_LIMIT_MODE_OFF = 0
         const val SPEED_LIMIT_MODE_INFO = 1
         const val SPEED_LIMIT_MODE_WARNING = 2

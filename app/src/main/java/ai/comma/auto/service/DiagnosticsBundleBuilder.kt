@@ -21,6 +21,8 @@ object DiagnosticsBundleBuilder {
         watchdogStale: Boolean,
         watchdogRestarts: Int,
         generatedAtMs: Long = System.currentTimeMillis(),
+        recentEventsCount: Int = 0,
+        recentTripsCount: Int = 0,
     ): String {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US).format(Date(generatedAtMs))
         val json = JSONObject().apply {
@@ -51,15 +53,21 @@ object DiagnosticsBundleBuilder {
             put("videoBitrateKbps", snapshot.linkStats.videoBitrateKbps)
             put("packetsLost", snapshot.linkStats.packetsLost)
             put("jitterMs", snapshot.linkStats.jitterMs)
+            put("linkQuality", snapshot.linkQuality.label)
             put("topology", snapshot.topologySummary)
+            put("activePreset", settings.activePreset.name)
             put("hudLayout", settings.hudLayout.name)
             put("cameraMode", settings.cameraMode.name)
             put("videoScaleMode", settings.videoScaleMode.name)
             put("speedLimitStyle", settings.speedLimitStyle.name)
             put("leadIndicatorStyle", settings.leadIndicatorStyle.name)
+            put("overspeedTolerance", settings.overspeedTolerance)
+            put("audioSafetyChimes", settings.audioSafetyChimes)
             put("weekDrives", insights.weekDrives)
             put("weekDistanceKm", (insights.weekDistanceKm * 100.0).roundToInt() / 100.0)
             put("weekDurationSec", insights.weekDurationSec)
+            put("recentEventsCount", recentEventsCount)
+            put("recentTripsCount", recentTripsCount)
             if (settings.vehicleLocationEnabled && snapshot.gpsFix) {
                 put("gpsLat", snapshot.gpsLat)
                 put("gpsLon", snapshot.gpsLon)
@@ -78,12 +86,13 @@ object DiagnosticsBundleBuilder {
         }
         sb.appendLine("Device: ${snapshot.friendlyDeviceName.ifEmpty { "unknown" }} / ${snapshot.sensor.ifEmpty { "unknown" }} | Car: ${snapshot.carBrand.ifEmpty { "unknown" }}")
         val linkPart = if (snapshot.linkStats.rttMs >= 0) {
-            " | RTT ${snapshot.linkStats.rttMs}ms | ${snapshot.linkStats.videoBitrateKbps} kbps | loss=${snapshot.linkStats.packetsLost}"
+            " | ${snapshot.linkQuality.label} (${snapshot.linkStats.rttMs}ms) | ${snapshot.linkStats.videoBitrateKbps} kbps | loss=${snapshot.linkStats.packetsLost}"
         } else {
             ""
         }
         sb.appendLine("Streams: ${snapshot.videoFps} fps video | ${snapshot.telemetryFps} Hz telemetry$linkPart | Watchdog stale=$watchdogStale restarts=$watchdogRestarts")
         sb.appendLine("Health: CPU ${snapshot.cpuTempC.roundToInt()}°C | Mem ${snapshot.memoryUsagePercent}% | DiskUsed ${(100 - snapshot.freeSpacePercent).roundToInt()}% | Power ${String.format(Locale.US, "%.1f", snapshot.powerDrawW)}W | Net ${snapshot.networkStrength}")
+        sb.appendLine("Preset: ${settings.activePreset.displayName} | Overspeed +${settings.overspeedTolerance} | Chimes=${settings.audioSafetyChimes} | Events=$recentEventsCount | Trips=$recentTripsCount")
         sb.appendLine("Insights (This Week): ${insights.weekDrives} drives, ${String.format(Locale.US, "%.1f", insights.weekDistanceMiles)} mi (${String.format(Locale.US, "%.1f", insights.weekDistanceKm)} km), ${insights.engagementPercent}% engaged")
         sb.appendLine()
         sb.appendLine("--- Connection Log ---")

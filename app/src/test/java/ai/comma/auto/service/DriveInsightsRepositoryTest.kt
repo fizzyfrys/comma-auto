@@ -23,12 +23,40 @@ class DriveInsightsRepositoryTest {
         assertEquals(0, repo.summary(week1Ms).weekDrives)
 
         // Drive 1: 2s @ 20 m/s engaged + 2s @ 20 m/s disengaged -> 50% engagement, 80m + total 6s
-        repo.recordLiveSample(vEgoMs = 20.0, engaged = true, dtSec = 2.0, nowMs = week1Ms)
-        repo.recordLiveSample(vEgoMs = 20.0, engaged = false, dtSec = 2.0, nowMs = week1Ms)
-        repo.markSessionEnded()
+        repo.recordLiveSample(
+            vEgoMs = 20.0,
+            engaged = true,
+            dtSec = 2.0,
+            nowMs = week1Ms,
+            roadName = "US-101 N",
+            deviceName = "comma 4",
+            latG = 0.22,
+            longG = 0.14,
+            maxTempC = 54.0,
+        )
+        repo.recordLiveSample(
+            vEgoMs = 20.0,
+            engaged = false,
+            dtSec = 2.0,
+            nowMs = week1Ms + 2_000L,
+            roadName = "US-101 N",
+        )
+        repo.recordSessionBookmark()
+        repo.recordSessionDisengagement()
+        val liveTrip = repo.currentTripMetrics()
+        assertEquals(true, liveTrip.active)
+        assertEquals(80.0, liveTrip.distanceMeters, 1e-6)
+        assertEquals(1, liveTrip.bookmarks)
+        assertEquals(1, liveTrip.disengagements)
+
+        val savedTrip = repo.markSessionEnded(week1Ms + 15_000L)
+        assertEquals("US-101 N", savedTrip?.roadName)
+        assertEquals(1, repo.listRecentTrips().size)
+        val csv = repo.exportTripsCsv(isMetric = false)
+        assertEquals(true, csv.contains("US-101 N"))
 
         // Drive 2: 4s @ 25 m/s engaged -> +100m
-        repo.recordLiveSample(vEgoMs = 25.0, engaged = true, dtSec = 4.0, nowMs = week1Ms)
+        repo.recordLiveSample(vEgoMs = 25.0, engaged = true, dtSec = 4.0, nowMs = week1Ms + 20_000L)
 
         val midWeek = repo.summary(week1Ms)
         assertEquals(2, midWeek.weekDrives)

@@ -143,20 +143,22 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 
 ### On the Android Auto Head Unit
 Adapts to `800x480`, `1280x720`, widescreen head units, and Coolwalk split-screen tiles:
-- **Top `ActionStrip` (3 actions)**:
+- **Top `ActionStrip` (4 actions)**:
   - `Cam: Auto / Road / Wide / Driver` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s).
   - `Demo / Live` — Toggle between Demo Simulation Mode and live comma streaming.
   - `Setup` — Driving-safe 3-level hierarchy respecting Android Auto's 6-row cap:
     - **Level 1 (`CommaCarSettingsScreen`, 6 rows)**: Connection status (`REC`/`STALE` tags), Reconnect/Scan, Demo toggle, Camera mode, Display & HUD submenu, Metric/Imperial units.
     - **Level 2 (`CommaCarDisplaySettingsScreen`, 6 rows)**: Path theme, HUD layout (`Full` / `Detailed` / `Minimal`), Speed Limit sign style (`Auto` / `US MUTCD` / `Canada MAX` / `EU Vienna` / `Off`), Video framing (`Fill Screen` / `Full Camera`), Night dimming, `More HUD & Capture…`.
-    - **Level 3 (`CommaCarMoreSettingsScreen`, 5 rows)**: openpilot generation (`1.0+` / `Legacy`), Lead indicator (`Chevron` / `Box`), Telemetry pills toggle, **Record Live Copy** toggle, and **Browser View** LAN HTTP toggle.
+    - **Level 3 (`CommaCarMoreSettingsScreen`, 6 rows)**: openpilot generation (`1.0+` / `Legacy`), Lead indicator (`Chevron` / `Box`), Telemetry pills toggle, **Safety Chimes** toggle, **Record Live Copy** toggle, and **Browser View** LAN HTTP toggle.
+  - **`★` Bookmark (4th icon-only action)**: Instantly logs a time-stamped bookmark (and clip marker if recording) with a HUD toast confirmation.
 - **Side `MapActionStrip` (4 floating icons)**:
   - **Palette**: Cycles path theme (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
   - **Layout**: Cycles HUD density (`Full` -> `Detailed` -> `Minimal`).
   - **Record (`ic_record`)**: Starts or stops **Live Copy MP4** recording directly on your phone.
   - **Reconnect**: Immediately re-scans LAN interfaces and reconnects to `webrtcd`.
+- **Head-Unit Surface Gestures**: Horizontal fling cycles HUD layout; vertical fling **UP** bookmarks a moment; vertical fling **DOWN** cycles camera stream; pinch toggles framing.
 
 ### On the Companion Phone / Tablet App
-- **Live Preview & Launchers**: Tap the live preview or use quick-action buttons for fullscreen immersive **Live View** (`Details` 4-card telemetry toggle, **PiP** floating window, auto-hiding controls), **Record**, **Gallery** (`RecordingsActivity` to play, star, export to `Movies/CommaAuto`, share, or delete), **Browser** (`http://<lan-ip>:8088` MJPEG + JSON for any car browser), and **Navigate** (Home/Work/Saved/Recents & Maps link parser).
-- **Saved Hosts & Topology**: Save named comma IPs (e.g. phone hotspot vs Tailscale IP), inspect live **AA Topology**, and monitor `DataWatchdog` status.
-- **Weekly Insights & Parked Spot**: View weekly/lifetime drives, distance, and engagement %; optionally enable GPS **Parked Location** tracking (`Open Map` via `geo:` or wipe stored coordinates anytime) and export a redacted JSON diagnostics bundle.
+- **Drive Tab & Live View**: Tap the live preview or quick-action buttons (`★ Mark`, `Snapshot`, `Record`, `Live View`, `Details`, `Gallery`, `Browser`, `Navigate`, `Home`/`Work`). Double-tap in `LiveViewActivity` bookmarks a moment and horizontal swipe cycles HUD layout.
+- **Connect, Presets & JSON Backup**: Save named comma hosts with optional **auto-failover** (e.g., Tailscale fallback) + `Test Link` `/schema` RTT probe; apply one-tap **HUD Presets** (`Highway`, `Pro`, `Stealth`, `City`), overspeed tolerance (`+0/+5/+10/+15`), 9-section HUD toggles, and full Settings/Hosts/Places JSON Backup & Restore.
+- **Analytics, Event Timeline & Gallery (`TripHistoryActivity` & `RecordingsActivity`)**: View weekly/lifetime stats, 7-trip engagement bar chart, safety event timeline (disengages, blind-spot conflicts, hard brakes, bookmarks) with CSV export, and browse MP4 clips or PNG snapshots (**All / Starred / Events / Snaps**).

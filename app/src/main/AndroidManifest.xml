@@ -69,6 +69,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.TripHistoryActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"

@@ -88,6 +88,8 @@ class NavSpeechEngine(context: Context) {
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady: Boolean = false
+    private var lastAlertText: String = ""
+    private var lastAlertAtMs: Long = 0L
 
     fun maybeSpeak(snapshot: OpenpilotUiSnapshot, enabled: Boolean) {
         if (!enabled) return
@@ -98,8 +100,21 @@ class NavSpeechEngine(context: Context) {
         }
     }
 
+    fun speakAlert(text: String, enabled: Boolean, nowMs: Long = System.currentTimeMillis()) {
+        if (!enabled || text.isBlank()) return
+        if (text == lastAlertText && nowMs - lastAlertAtMs < 8_000L) return
+        lastAlertText = text
+        lastAlertAtMs = nowMs
+        val engine = ensureTts()
+        if (ttsReady) {
+            engine.speak(text, TextToSpeech.QUEUE_ADD, null, "comma_alert_$nowMs")
+        }
+    }
+
     fun reset() {
         tracker.reset()
+        lastAlertText = ""
+        lastAlertAtMs = 0L
     }
 
     fun shutdown() {

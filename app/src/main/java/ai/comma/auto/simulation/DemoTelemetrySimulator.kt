@@ -245,6 +245,21 @@ class DemoTelemetrySimulator(
             openpilotState = "enabled",
             personality = DrivingPersonality.STANDARD,
         )
+        val demoDistM = 22_850.0 + timeSec * speedMs
+        val demoDurSec = 960L + timeSec.toLong()
+        uiState.updateLiveTrip(
+            ai.comma.auto.model.LiveTripMetrics(
+                active = true,
+                distanceMeters = demoDistM,
+                durationSec = demoDurSec,
+                engagedSec = (demoDurSec * 0.91).toLong(),
+                maxSpeedMs = 31.8,
+                peakLatG = 0.24,
+                peakLongG = 0.19,
+                disengagements = 0,
+                bookmarks = 1,
+            ),
+        )
 
         val n = 33
         val pathX = DoubleArray(n)

@@ -1,6 +1,7 @@
 package ai.comma.auto.ui
 
 import ai.comma.auto.model.LateralSteeringMode
+import ai.comma.auto.model.LinkQualityGrade
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.render.OpenpilotCanvasRenderer
 import ai.comma.auto.service.CommaConnectionOrchestrator
@@ -16,6 +17,7 @@ import android.util.AttributeSet
 import android.view.View
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -185,8 +187,14 @@ class DetailsDashboardView @JvmOverloads constructor(
         val latStr = if (snap.latActive) "${String.format(Locale.US, "%.1f", snap.latAccelWant)}/${String.format(Locale.US, "%.1f", snap.latAccelGot)}" else "–"
         drawKvRow(canvas, innerL + statsW * 0.52f, kvY2, statsW * 0.48f, u, "Lat m/s²", latStr, COLOR_CYAN)
 
-        // 10s lateral accel dual trace
-        val graphRect = RectF(graphL, contentTop + 4f * u, innerR, (scaleTop - 12f * u).coerceAtLeast(contentTop + 56f * u))
+        // 10s lateral accel dual trace + 2D G-Force Friction Circle
+        val plotTop = contentTop + 4f * u
+        val plotBottom = (scaleTop - 12f * u).coerceAtLeast(contentTop + 56f * u)
+        val plotTotalW = (innerR - graphL).coerceAtLeast(80f * u)
+        val gGap = 10f * u
+        val gBoxW = (plotTotalW * 0.32f).coerceIn(64f * u, 136f * u)
+        val traceRight = (innerR - gBoxW - gGap).coerceAtLeast(graphL + 60f * u)
+        val graphRect = RectF(graphL, plotTop, traceRight, plotBottom)
         drawDualTraceChart(
             canvas = canvas,
             rect = graphRect,
@@ -199,6 +207,9 @@ class DetailsDashboardView @JvmOverloads constructor(
             minSpan = 3.5f,
         )
 
+        val gRect = RectF(traceRight + gGap, plotTop, innerR, plotBottom)
+        drawGForceCircle(canvas, gRect, u, snap)
+
         // Full-turn -360..+360 scale bar across bottom
         drawSteeringAngleScale(
             canvas = canvas,
@@ -207,6 +218,79 @@ class DetailsDashboardView @JvmOverloads constructor(
             targetDeg = if (snap.latActive) snap.targetSteeringAngleDeg else null,
             actualDeg = snap.steeringAngleDeg,
         )
+    }
+
+    private fun drawGForceCircle(
+        canvas: Canvas,
+        rect: RectF,
+        u: Float,
+        snap: OpenpilotUiSnapshot,
+    ) {
+        fillPaint.color = TRACE_BG
+        canvas.drawRoundRect(rect, 10f * u, 10f * u, fillPaint)
+        strokePaint.color = 0x18FFFFFF
+        strokePaint.strokeWidth = 1.5f
+        canvas.drawRoundRect(rect, 10f * u, 10f * u, strokePaint)
+
+        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.textSize = max(8f, 9.5f * u)
+        textPaint.color = COLOR_LABEL
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("G-FORCE", rect.centerX(), rect.top + 13f * u, textPaint)
+
+        val availH = (rect.height() - 32f * u).coerceAtLeast(24f)
+        val availW = (rect.width() - 16f * u).coerceAtLeast(24f)
+        val radius = min(availW, availH) * 0.45f
+        val cx = rect.centerX()
+        val cy = rect.top + 16f * u + availH * 0.5f
+        val maxG = 0.6f
+
+        strokePaint.color = 0x26FFFFFF
+        strokePaint.strokeWidth = 1.2f
+        canvas.drawCircle(cx, cy, radius, strokePaint)
+        canvas.drawCircle(cx, cy, radius * (0.30f / maxG), strokePaint)
+        canvas.drawLine(cx - radius, cy, cx + radius, cy, strokePaint)
+        canvas.drawLine(cx, cy - radius, cx, cy + radius, strokePaint)
+
+        val latH = snap.gForceLatHistory
+        val longH = snap.gForceLongHistory
+        val count = min(latH.size, longH.size)
+        for (i in 0 until count) {
+            val frac = (i + 1f) / count.toFloat()
+            var px = (latH[i] / maxG).coerceIn(-0.92f, 0.92f)
+            var py = (-longH[i] / maxG).coerceIn(-0.92f, 0.92f)
+            val m = hypot(px, py)
+            if (m > 0.92f) {
+                px *= 0.92f / m
+                py *= 0.92f / m
+            }
+            fillPaint.color = Color.argb((frac * 95f).roundToInt(), 0, 229, 255)
+            canvas.drawCircle(cx + px * radius, cy + py * radius, max(1.5f, 2.2f * u), fillPaint)
+        }
+
+        var gx = snap.lateralG.toFloat() / maxG
+        var gy = -snap.longitudinalG.toFloat() / maxG
+        val gMag = hypot(gx, gy)
+        if (gMag > 0.90f) {
+            gx *= 0.90f / gMag
+            gy *= 0.90f / gMag
+        }
+        val totalG = snap.totalG
+        val dotColor = when {
+            totalG > 0.45 -> COLOR_RED
+            totalG > 0.25 -> COLOR_ORANGE
+            else -> COLOR_GREEN
+        }
+        fillPaint.color = Color.argb(68, Color.red(dotColor), Color.green(dotColor), Color.blue(dotColor))
+        canvas.drawCircle(cx + gx * radius, cy + gy * radius, max(4f, 8f * u), fillPaint)
+        fillPaint.color = dotColor
+        canvas.drawCircle(cx + gx * radius, cy + gy * radius, max(2.5f, 4.5f * u), fillPaint)
+
+        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textPaint.textSize = max(8.5f, 10.5f * u)
+        textPaint.color = Color.WHITE
+        canvas.drawText(String.format(Locale.US, "%.2fG", totalG), rect.centerX(), rect.bottom - 5f * u, textPaint)
+        textPaint.textAlign = Paint.Align.LEFT
     }
 
     private fun drawSteeringAngleScale(
@@ -429,7 +513,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         )
 
         // 4 Lane Line Confidence bars
-        val laneTop = top + 76f * u
+        val laneTop = top + 72f * u
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textPaint.textSize = max(9f, 11f * u)
         textPaint.color = COLOR_LABEL
@@ -448,18 +532,39 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas.drawRoundRect(RectF(bx, laneBarTop, bx + laneBarW * prob, laneBarTop + 10f * u), 5f * u, 5f * u, fillPaint)
             textPaint.textSize = max(8f, 10f * u)
             textPaint.color = COLOR_LABEL
-            canvas.drawText("${laneLabels[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 23f * u, textPaint)
+            canvas.drawText("${laneLabels[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 22f * u, textPaint)
         }
 
-        // Bottom device health & link strip
-        val healthY = laneBarTop + 44f * u
+        // Bottom device health, link quality & live trip strip
+        val healthY = laneBarTop + 38f * u
         val cpu = if (snap.cpuTempC > 0) "${snap.cpuTempC.roundToInt()}°C" else "–"
         val mem = if (snap.memoryUsagePercent > 0) "${snap.memoryUsagePercent}%" else "–"
         val disk = if (snap.deviceSeen) "${(100 - snap.freeSpacePercent).roundToInt()}%" else "–"
         val pwr = if (snap.powerDrawW > 0) "${String.format(Locale.US, "%.1f", snap.powerDrawW)}W" else "–"
-        val linkPart = if (snap.linkStats.rttMs >= 0) " • ${snap.linkStats.rttMs}ms" else ""
+        val gear = snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { "–" }
         drawKvRow(canvas, innerL, healthY, innerW, u, "CPU / MEM / DISK", "$cpu • $mem • $disk", Color.WHITE)
-        drawKvRow(canvas, innerL, healthY + 22f * u, innerW, u, "PWR / CAL / LINK", "$pwr • ${snap.calPerc}% • ${snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { "–" }}$linkPart", Color.WHITE)
+        drawKvRow(canvas, innerL, healthY + 19f * u, innerW, u, "PWR / CAL / GEAR", "$pwr • ${snap.calPerc}% • $gear", Color.WHITE)
+
+        val linkColor = when (snap.linkQuality) {
+            LinkQualityGrade.EXCELLENT -> COLOR_GREEN
+            LinkQualityGrade.GOOD -> COLOR_CYAN
+            LinkQualityGrade.FAIR -> COLOR_ORANGE
+            LinkQualityGrade.POOR -> COLOR_RED
+            LinkQualityGrade.UNKNOWN -> COLOR_DIM
+        }
+        val linkText = if (snap.linkStats.rttMs >= 0) {
+            "${snap.linkQuality.label} • ${snap.linkStats.rttMs}ms"
+        } else {
+            snap.linkQuality.label
+        }
+        drawKvRow(canvas, innerL, healthY + 38f * u, innerW, u, "LINK", linkText, linkColor)
+
+        if (snap.liveTrip.active) {
+            val tripDist = if (snap.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
+            val unit = if (snap.isMetric) "km" else "mi"
+            val tripStr = String.format(Locale.US, "%.1f %s • %d%% ENG", tripDist, unit, snap.liveTrip.engagementPercent)
+            drawKvRow(canvas, innerL, healthY + 57f * u, innerW, u, "TRIP", tripStr, COLOR_CYAN)
+        }
     }
 
     private fun drawDualTraceChart(
