@@ -6,14 +6,18 @@ import org.webrtc.VideoFrame
 import java.nio.ByteBuffer
 
 /**
- * Converts WebRTC [VideoFrame] buffers into reusable double-buffered ARGB_8888 [Bitmap]s
+ * Converts WebRTC [VideoFrame] buffers into reusable triple-buffered ARGB_8888 [Bitmap]s
  * suitable for direct rendering onto Android Auto's hardware Surface Canvas.
+ *
+ * Triple buffering guarantees the bitmap currently being written is never the one most
+ * recently published nor the one published before it, so a consumer (Android Auto surface
+ * renderer, recorder, browser view) that grabbed a frame slightly late still draws a
+ * complete, untorn image.
  */
 class I420BitmapConverter {
-    private val bitmaps = arrayOfNulls<Bitmap>(2)
+    private val bitmaps = arrayOfNulls<Bitmap>(BUFFER_COUNT)
     private var pixelBuffer: IntArray = IntArray(0)
     private var bufferIndex = 0
-    private var rotatedBitmap: Bitmap? = null
 
     fun convert(frame: VideoFrame): Bitmap? {
         var i420: VideoFrame.I420Buffer? = null
@@ -47,10 +51,10 @@ class I420BitmapConverter {
             )
 
             val idx = bufferIndex
-            bufferIndex = (bufferIndex + 1) and 1
+            bufferIndex = (bufferIndex + 1) % BUFFER_COUNT
 
             var target = bitmaps[idx]
-            if (target == null || target.width != outW || target.height != outH) {
+            if (target == null || target.isRecycled || target.width != outW || target.height != outH) {
                 target = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 bitmaps[idx] = target
             }
@@ -60,10 +64,10 @@ class I420BitmapConverter {
             if (rotation == 0) {
                 target
             } else {
+                // A fresh bitmap per rotated frame; never recycled explicitly because a
+                // consumer thread may still be drawing it. The GC reclaims it safely.
                 val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                val rotated = Bitmap.createBitmap(target, 0, 0, outW, outH, matrix, false)
-                rotatedBitmap = rotated
-                rotated
+                Bitmap.createBitmap(target, 0, 0, outW, outH, matrix, false)
             }
         } catch (_: Throwable) {
             null
@@ -72,17 +76,18 @@ class I420BitmapConverter {
         }
     }
 
+    /**
+     * Drops buffer references. Bitmaps are intentionally NOT recycled: the Android Auto
+     * surface renderer, recorder, or browser server may still hold the last published
+     * frame on another thread, and drawing a recycled bitmap throws and kills the process.
+     */
     fun release() {
-        bitmaps[0]?.recycle()
-        bitmaps[1]?.recycle()
-        bitmaps[0] = null
-        bitmaps[1] = null
-        rotatedBitmap?.recycle()
-        rotatedBitmap = null
+        for (i in bitmaps.indices) bitmaps[i] = null
         pixelBuffer = IntArray(0)
     }
 
     companion object {
+        private const val BUFFER_COUNT = 3
         internal fun i420ToArgb(
             yBuf: ByteBuffer,
             uBuf: ByteBuffer,

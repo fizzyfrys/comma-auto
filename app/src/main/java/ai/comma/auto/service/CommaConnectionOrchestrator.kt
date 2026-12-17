@@ -607,8 +607,8 @@ class CommaConnectionOrchestrator(
         connectionLoopJob?.cancel()
         connectionLoopJob = null
         simulator.stop()
-        webRtcClient.close()
         latestVideoBitmap.set(null)
+        webRtcClient.close()
         driveInsights.markSessionEnded()
         navSpeechEngine.reset()
         lastInsightSampleMs.set(0L)

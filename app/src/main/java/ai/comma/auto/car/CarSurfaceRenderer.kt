@@ -2,7 +2,9 @@ package ai.comma.auto.car
 
 import ai.comma.auto.render.OpenpilotCanvasRenderer
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import android.graphics.Color
 import android.graphics.Rect
+import android.util.Log
 import android.view.Surface
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -10,6 +12,7 @@ import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +33,15 @@ class CarSurfaceRenderer(
 ) : SurfaceCallback, DefaultLifecycleObserver {
 
     private val renderer = OpenpilotCanvasRenderer()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val crashGuard: CoroutineExceptionHandler = CoroutineExceptionHandler { _, t ->
+        Log.e(TAG, "Render loop stopped unexpectedly; restarting in 500ms", t)
+        renderJob = null
+        scope.launch {
+            delay(500L)
+            startRenderLoopIfReady()
+        }
+    }
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashGuard)
     private val surfaceLock = Any()
     private val dirtySignals = Channel<Unit>(Channel.CONFLATED)
 
@@ -130,7 +141,7 @@ class CarSurfaceRenderer(
             if (!targetSurface.isValid || surfaceWidth <= 0 || surfaceHeight <= 0) return
 
             val snapshot = orchestrator.uiState.snapshot()
-            val bitmap = orchestrator.currentVideoBitmap()
+            val bitmap = orchestrator.currentVideoBitmap()?.takeUnless { it.isRecycled }
             val showBadges = orchestrator.currentSettings().showTelemetryBadges
 
             val canvas = try {
@@ -155,6 +166,11 @@ class CarSurfaceRenderer(
                     stableArea = stableArea,
                     systemNightMode = carContext.isDarkMode,
                 )
+            } catch (t: Throwable) {
+                // Never let one bad frame (e.g. a bitmap swapped mid-draw) take down the
+                // Android Auto session. Paint a plain frame instead and try again next tick.
+                Log.w(TAG, "Head unit frame render failed; skipping frame", t)
+                runCatching { canvas.drawColor(Color.BLACK) }
             } finally {
                 try {
                     targetSurface.unlockCanvasAndPost(canvas)
@@ -163,4 +179,9 @@ class CarSurfaceRenderer(
             }
         }
     }
+
+    private companion object {
+        const val TAG = "CarSurfaceRenderer"
+    }
 }
+

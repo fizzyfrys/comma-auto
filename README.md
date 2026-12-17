@@ -104,6 +104,7 @@ comma-auto/
 │       └── MainActivity.kt                    # Companion settings, hosts, navigate/places, insights & diagnostics
 └── docs/
     ├── ANDROID_AUTO_SETUP.md                  # Full setup, Wireless vs Wired AA & Maps/Waze/Spotify guide
+    ├── VIDEO_ON_ANDROID_AUTO.md               # How live video works on AA + step-by-step setup & troubleshooting
     └── screenshots/                           # Rendered Android Auto, Coolwalk & companion phone screenshots
 ```
 
@@ -135,10 +136,12 @@ Every push to `main`, pull request against `main`, and manual **Actions -> Build
 
 ## Setup Guide
 
+**Start here:** **[docs/VIDEO_ON_ANDROID_AUTO.md](docs/VIDEO_ON_ANDROID_AUTO.md)** — how the live road-camera video reaches the Android Auto screen (and why Android Auto allows it), plus a step-by-step install, in-car verification checklist, and troubleshooting table.
+
 See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for complete instructions covering:
 - Enabling `webrtcd` & `stream_encoderd` onroad in openpilot
 - Fixing the ALSA audio exception in `webrtcd.py`
-- Enabling Android Auto Developer Mode and Play Store installer sideloading (`adb install -r -i "com.android.vending"`)
+- Enabling Android Auto Developer Mode and **Unknown sources** for sideloaded apps
 - Testing with Android Auto Desktop Head Unit (DHU)
 - **Wired vs. Wireless Android Auto** network topologies
 - **Coexisting with Google Maps / Waze & Spotify** on Coolwalk

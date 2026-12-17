@@ -58,17 +58,17 @@ curl http://localhost:5001/schema
 
 ## 3. Install & Enable Sideloaded Apps in Android Auto
 
-Modern Android Auto blocks apps that were not installed via Google Play unless **Developer Mode** + **Unknown sources** are enabled **and** the APK appears to have been installed by Google Play (`com.android.vending`).
+Android Auto hides apps that weren't installed from Google Play until you turn on **Developer settings → Unknown sources**. This is Google's documented path for testing sideloaded car apps. For a full explanation of how the live video reaches the head unit, see **[VIDEO_ON_ANDROID_AUTO.md](VIDEO_ON_ANDROID_AUTO.md)**.
 
-### 3.1 Install with Play Store Installer Metadata (Recommended)
+### 3.1 Install the APK
 
 Connect your Android phone to your computer with USB Debugging enabled and run:
 
 ```bash
-adb install -r -i "com.android.vending" app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-If you install directly on the phone without ADB, use an installer utility such as **KingInstaller** or **AAAD** to install the APK with `com.android.vending` as the installer package.
+Or copy the APK to the phone and open it (allow "Install unknown apps" for your file manager).
 
 ### 3.2 Enable Android Auto Developer Mode & Unknown Sources
 
@@ -76,7 +76,8 @@ If you install directly on the phone without ADB, use an installer utility such 
 2. Scroll down to **Version** and tap it **10 times** until prompted to enable Developer settings -> tap **OK**.
 3. Tap the three-dot menu (`⋮`) in the top-right corner -> **Developer settings**.
 4. Check **Unknown sources**.
-5. *(Optional for indoor testing)* Also enable **Start head unit server** from the same three-dot menu if testing with Google's Desktop Head Unit (DHU).
+5. Back in Android Auto settings, open **Customize launcher** and make sure **CommaAuto** is checked; reconnect the phone to the car so the launcher refreshes.
+6. *(Optional for indoor testing)* Also enable **Start head unit server** from the same three-dot menu if testing with Google's Desktop Head Unit (DHU).
 
 ---
 
