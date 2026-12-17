@@ -44,6 +44,39 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Configure Maven Central mirror
+        run: |
+          INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$INIT_DIR"
+          cat <<'EOF' > "$INIT_DIR/maven-mirror.gradle"
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+          def configureRepos = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def url = repo.url.toString()
+                      if (url.contains("repo.maven.apache.org/maven2") || url.contains("repo1.maven.org/maven2")) {
+                          repo.setUrl(mirrorUrl)
+                      }
+                  }
+              }
+          }
+          beforeSettings { settings ->
+              configureRepos(settings.buildscript.repositories)
+              configureRepos(settings.pluginManagement.repositories)
+              configureRepos(settings.dependencyResolutionManagement.repositories)
+          }
+          projectsLoaded { gradle ->
+              gradle.rootProject.allprojects { proj ->
+                  configureRepos(proj.buildscript.repositories)
+                  configureRepos(proj.repositories)
+                  proj.tasks.withType(Test).configureEach {
+                      systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+                      systemProperty("robolectric.dependency.repo.id", "mavenCentral")
+                  }
+              }
+          }
+          EOF
+
       - name: Run unit tests
         run: |
           chmod +x gradlew
