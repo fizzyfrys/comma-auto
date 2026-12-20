@@ -8,11 +8,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.time.temporal.WeekFields
 import java.util.Locale
-import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -76,6 +79,22 @@ class DriveInsightsRepository(context: Context) {
     private val lock = Any()
     private var sessionCountedAsDrive = false
 
+    private var countersLoaded = false
+    private var storedWeekKey: Int = -1
+    private var storedWeekDrives: Int = 0
+    private var storedLifetimeDrives: Int = 0
+    private var storedWeekDist: Double = 0.0
+    private var storedLifeDist: Double = 0.0
+    private var storedWeekDur: Double = 0.0
+    private var storedWeekEng: Double = 0.0
+    private var lastPrefsFlushMs: Long = 0L
+    private var dirtyPrefs: Boolean = false
+    private var cachedTrips: List<TripSessionRecord>? = null
+
+    private var cachedWeekKey: Int = -1
+    private var cachedWeekStartMs: Long = 0L
+    private var cachedWeekEndMs: Long = 0L
+
     private var tripActive = false
     private var tripStartedAtMs = 0L
     private var tripDistanceMeters = 0.0
@@ -116,28 +135,21 @@ class DriveInsightsRepository(context: Context) {
         synchronized(lock) {
             rolloverWeekIfNeededLocked(nowMs)
 
-            var weekDrives = prefs.getInt(KEY_WEEK_DRIVES, 0)
-            var lifetimeDrives = prefs.getInt(KEY_LIFETIME_DRIVES, 0)
+            var forceFlush = false
             if (!sessionCountedAsDrive && vEgoMs >= MIN_MOVING_SPEED_MS) {
                 sessionCountedAsDrive = true
-                weekDrives++
-                lifetimeDrives++
+                storedWeekDrives++
+                storedLifetimeDrives++
+                forceFlush = true
             }
 
             val distanceDelta = if (vEgoMs > 0.1) vEgoMs * dtSec else 0.0
-            val weekDist = getDouble(KEY_WEEK_DISTANCE_M) + distanceDelta
-            val lifeDist = getDouble(KEY_LIFETIME_DISTANCE_M) + distanceDelta
-            val weekDur = getDouble(KEY_WEEK_DURATION_S) + dtSec
-            val weekEng = getDouble(KEY_WEEK_ENGAGED_S) + if (engaged) dtSec else 0.0
-
-            prefs.edit()
-                .putInt(KEY_WEEK_DRIVES, weekDrives)
-                .putInt(KEY_LIFETIME_DRIVES, lifetimeDrives)
-                .putString(KEY_WEEK_DISTANCE_M, weekDist.toString())
-                .putString(KEY_LIFETIME_DISTANCE_M, lifeDist.toString())
-                .putString(KEY_WEEK_DURATION_S, weekDur.toString())
-                .putString(KEY_WEEK_ENGAGED_S, weekEng.toString())
-                .apply()
+            storedWeekDist += distanceDelta
+            storedLifeDist += distanceDelta
+            storedWeekDur += dtSec
+            if (engaged) storedWeekEng += dtSec
+            dirtyPrefs = true
+            flushCountersLocked(nowMs, force = forceFlush)
 
             if (!tripActive) {
                 tripActive = true
@@ -186,6 +198,8 @@ class DriveInsightsRepository(context: Context) {
 
     fun markSessionEnded(nowMs: Long = System.currentTimeMillis()): TripSessionRecord? {
         synchronized(lock) {
+            ensureLoadedLocked()
+            flushCountersLocked(nowMs, force = true)
             sessionCountedAsDrive = false
             val durLong = tripDurationSec.roundToInt().toLong()
             val record = if (tripActive && (tripDistanceMeters >= MIN_TRIP_SAVE_DISTANCE_M || durLong >= MIN_TRIP_SAVE_DURATION_SEC)) {
@@ -207,8 +221,10 @@ class DriveInsightsRepository(context: Context) {
                     deviceName = tripDeviceName,
                     carBrand = tripCarBrand,
                 )
-                val updated = listOf(created) + loadTripsLocked()
-                saveTripsLocked(updated.take(MAX_TRIPS))
+                val existing = cachedTrips ?: loadTripsLocked()
+                val updated = (listOf(created) + existing).take(MAX_TRIPS)
+                cachedTrips = updated
+                saveTripsLocked(updated)
                 created
             } else {
                 null
@@ -219,12 +235,12 @@ class DriveInsightsRepository(context: Context) {
     }
 
     fun listRecentTrips(limit: Int = MAX_TRIPS): List<TripSessionRecord> = synchronized(lock) {
-        loadTripsLocked().take(limit.coerceAtLeast(0))
+        val list = cachedTrips ?: loadTripsLocked().also { cachedTrips = it }
+        list.take(limit.coerceAtLeast(0))
     }
 
     fun exportTripsCsv(isMetric: Boolean): String {
         val trips = listRecentTrips()
-        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         val distUnit = if (isMetric) "km" else "mi"
         val speedUnit = if (isMetric) "km/h" else "mph"
         val speedConv = if (isMetric) MS_TO_KPH else MS_TO_MPH
@@ -234,8 +250,8 @@ class DriveInsightsRepository(context: Context) {
             val dist = if (isMetric) t.distanceKm else t.distanceMiles
             val maxSpd = (t.maxSpeedMs * speedConv).roundToInt()
             sb.append(csvEscape(t.id)).append(',')
-                .append(csvEscape(fmt.format(Date(t.startedAtMs)))).append(',')
-                .append(csvEscape(fmt.format(Date(t.endedAtMs)))).append(',')
+                .append(csvEscape(CSV_UTC_FMT.format(Instant.ofEpochMilli(t.startedAtMs)))).append(',')
+                .append(csvEscape(CSV_UTC_FMT.format(Instant.ofEpochMilli(t.endedAtMs)))).append(',')
                 .append(String.format(Locale.US, "%.2f", dist)).append(',')
                 .append(t.durationSec).append(',')
                 .append(t.engagementPercent).append(',')
@@ -257,8 +273,63 @@ class DriveInsightsRepository(context: Context) {
         synchronized(lock) {
             sessionCountedAsDrive = false
             resetTripLocked()
+            countersLoaded = true
+            storedWeekKey = -1
+            storedWeekDrives = 0
+            storedLifetimeDrives = 0
+            storedWeekDist = 0.0
+            storedLifeDist = 0.0
+            storedWeekDur = 0.0
+            storedWeekEng = 0.0
+            lastPrefsFlushMs = 0L
+            dirtyPrefs = false
+            cachedTrips = emptyList()
             prefs.edit().clear().apply()
         }
+    }
+
+    private fun ensureLoadedLocked() {
+        if (countersLoaded) return
+        storedWeekKey = prefs.getInt(KEY_WEEK_KEY, -1)
+        storedWeekDrives = prefs.getInt(KEY_WEEK_DRIVES, 0)
+        storedLifetimeDrives = prefs.getInt(KEY_LIFETIME_DRIVES, 0)
+        storedWeekDist = getDouble(KEY_WEEK_DISTANCE_M)
+        storedLifeDist = getDouble(KEY_LIFETIME_DISTANCE_M)
+        storedWeekDur = getDouble(KEY_WEEK_DURATION_S)
+        storedWeekEng = getDouble(KEY_WEEK_ENGAGED_S)
+        countersLoaded = true
+    }
+
+    private fun flushCountersLocked(nowMs: Long, force: Boolean) {
+        if (!dirtyPrefs) return
+        if (!force && lastPrefsFlushMs != 0L && nowMs - lastPrefsFlushMs < PREFS_FLUSH_INTERVAL_MS) return
+        lastPrefsFlushMs = nowMs
+        dirtyPrefs = false
+        prefs.edit()
+            .putInt(KEY_WEEK_KEY, storedWeekKey)
+            .putInt(KEY_WEEK_DRIVES, storedWeekDrives)
+            .putInt(KEY_LIFETIME_DRIVES, storedLifetimeDrives)
+            .putString(KEY_WEEK_DISTANCE_M, storedWeekDist.toString())
+            .putString(KEY_LIFETIME_DISTANCE_M, storedLifeDist.toString())
+            .putString(KEY_WEEK_DURATION_S, storedWeekDur.toString())
+            .putString(KEY_WEEK_ENGAGED_S, storedWeekEng.toString())
+            .apply()
+    }
+
+    private fun fastIsoWeekKeyLocked(nowMs: Long): Int {
+        if (cachedWeekKey != -1 && nowMs in cachedWeekStartMs until cachedWeekEndMs) {
+            return cachedWeekKey
+        }
+        val zdt = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
+        val key = zdt.get(WeekFields.ISO.weekBasedYear()) * 100 + zdt.get(WeekFields.ISO.weekOfWeekBasedYear())
+        val weekStart = zdt.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .toLocalDate()
+            .atStartOfDay(zdt.zone)
+        val weekEnd = weekStart.plusWeeks(1)
+        cachedWeekStartMs = weekStart.toInstant().toEpochMilli()
+        cachedWeekEndMs = weekEnd.toInstant().toEpochMilli()
+        cachedWeekKey = key
+        return key
     }
 
     private fun resetTripLocked() {
@@ -334,28 +405,28 @@ class DriveInsightsRepository(context: Context) {
     }
 
     private fun rolloverWeekIfNeededLocked(nowMs: Long) {
-        val currentKey = isoWeekKey(nowMs)
-        val storedKey = prefs.getInt(KEY_WEEK_KEY, -1)
-        if (storedKey != currentKey) {
+        ensureLoadedLocked()
+        val currentKey = fastIsoWeekKeyLocked(nowMs)
+        if (storedWeekKey != currentKey) {
             sessionCountedAsDrive = false
-            prefs.edit()
-                .putInt(KEY_WEEK_KEY, currentKey)
-                .putInt(KEY_WEEK_DRIVES, 0)
-                .putString(KEY_WEEK_DISTANCE_M, "0.0")
-                .putString(KEY_WEEK_DURATION_S, "0.0")
-                .putString(KEY_WEEK_ENGAGED_S, "0.0")
-                .apply()
+            storedWeekKey = currentKey
+            storedWeekDrives = 0
+            storedWeekDist = 0.0
+            storedWeekDur = 0.0
+            storedWeekEng = 0.0
+            dirtyPrefs = true
+            flushCountersLocked(nowMs, force = true)
         }
     }
 
     private fun readSummaryLocked(): DriveInsightsSummary {
         return DriveInsightsSummary(
-            weekDrives = prefs.getInt(KEY_WEEK_DRIVES, 0),
-            weekDistanceMeters = getDouble(KEY_WEEK_DISTANCE_M),
-            weekDurationSec = getDouble(KEY_WEEK_DURATION_S).toLong(),
-            weekEngagedSec = getDouble(KEY_WEEK_ENGAGED_S).toLong(),
-            lifetimeDrives = prefs.getInt(KEY_LIFETIME_DRIVES, 0),
-            lifetimeDistanceMeters = getDouble(KEY_LIFETIME_DISTANCE_M),
+            weekDrives = storedWeekDrives,
+            weekDistanceMeters = storedWeekDist,
+            weekDurationSec = storedWeekDur.toLong(),
+            weekEngagedSec = storedWeekEng.toLong(),
+            lifetimeDrives = storedLifetimeDrives,
+            lifetimeDistanceMeters = storedLifeDist,
         )
     }
 
@@ -373,6 +444,7 @@ class DriveInsightsRepository(context: Context) {
         private const val MIN_MOVING_SPEED_MS = 0.5
         private const val MIN_TRIP_SAVE_DISTANCE_M = 50.0
         private const val MIN_TRIP_SAVE_DURATION_SEC = 10L
+        private const val PREFS_FLUSH_INTERVAL_MS = 5_000L
         private const val MAX_TRIPS = 50
 
         private const val KEY_WEEK_KEY = "week_key"
@@ -384,13 +456,13 @@ class DriveInsightsRepository(context: Context) {
         private const val KEY_LIFETIME_DISTANCE_M = "lifetime_distance_m"
         private const val KEY_RECENT_TRIPS = "recent_trips_json"
 
+        private val CSV_UTC_FMT: DateTimeFormatter = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            .withZone(ZoneOffset.UTC)
+
         internal fun isoWeekKey(timeMs: Long): Int {
-            val cal = Calendar.getInstance(TimeZone.getDefault()).apply {
-                firstDayOfWeek = Calendar.MONDAY
-                minimalDaysInFirstWeek = 4
-                timeInMillis = timeMs
-            }
-            return cal.get(Calendar.YEAR) * 100 + cal.get(Calendar.WEEK_OF_YEAR)
+            val zdt = Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault())
+            return zdt.get(WeekFields.ISO.weekBasedYear()) * 100 + zdt.get(WeekFields.ISO.weekOfWeekBasedYear())
         }
     }
 }

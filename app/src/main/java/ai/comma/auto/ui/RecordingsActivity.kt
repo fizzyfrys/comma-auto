@@ -26,6 +26,8 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -56,6 +58,7 @@ class RecordingsActivity : AppCompatActivity() {
 
     private var activeFilter: GalleryFilter = GalleryFilter.ALL
     private val thumbJobs = mutableListOf<Job>()
+    private val thumbSemaphore = Semaphore(3)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,7 +95,6 @@ class RecordingsActivity : AppCompatActivity() {
         }
 
         updateFilterButtons()
-        refreshList()
     }
 
     override fun onResume() {
@@ -121,7 +123,7 @@ class RecordingsActivity : AppCompatActivity() {
 
         val allClips = clipStore.listClips()
         val limitGb = orchestrator.currentSettings().recordingStorageLimitGb
-        val totalBytes = clipStore.totalSizeBytes()
+        val totalBytes = allClips.sumOf { it.sizeBytes }
         val totalMb = totalBytes / (1024.0 * 1024.0)
         val limitBytes = (limitGb.toLong() * 1024L * 1024L * 1024L).coerceAtLeast(1L)
         val pct = ((totalBytes.toDouble() / limitBytes.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
@@ -246,9 +248,15 @@ class RecordingsActivity : AppCompatActivity() {
                 },
             )
             actionsRow.addView(actionBtn(getString(R.string.clip_action_export)) {
-                val uri = clipStore.exportToPublicMovies(this, clip)
-                val msg = if (uri != null) "Exported to Movies/CommaAuto" else "Export failed"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    val uri = withContext(Dispatchers.IO) {
+                        clipStore.exportToPublicMovies(this@RecordingsActivity, clip)
+                    }
+                    if (!isDestroyed) {
+                        val msg = if (uri != null) "Exported to Movies/CommaAuto" else "Export failed"
+                        Toast.makeText(this@RecordingsActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
             })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_share)) { shareClip(clip) })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_delete)) {
@@ -262,8 +270,10 @@ class RecordingsActivity : AppCompatActivity() {
             clipsContainer.addView(card)
 
             val job = lifecycleScope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    loadVideoThumbnail(clip.filePath, thumbW, thumbH)
+                val bmp = thumbSemaphore.withPermit {
+                    withContext(Dispatchers.IO) {
+                        loadVideoThumbnail(clip.filePath, thumbW, thumbH)
+                    }
                 }
                 if (!isDestroyed && bmp != null && thumbView.tag == clip.id) {
                     thumbView.setImageBitmap(bmp)
@@ -350,9 +360,15 @@ class RecordingsActivity : AppCompatActivity() {
                 setPadding(0, (10 * density).toInt(), 0, 0)
             }
             actionsRow.addView(actionBtn(getString(R.string.clip_action_export)) {
-                val uri = snapshotCapturer.exportToPublicPictures(this, snap)
-                val msg = if (uri != null) "Exported to Pictures/CommaAuto" else "Export failed"
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    val uri = withContext(Dispatchers.IO) {
+                        snapshotCapturer.exportToPublicPictures(this@RecordingsActivity, snap)
+                    }
+                    if (!isDestroyed) {
+                        val msg = if (uri != null) "Exported to Pictures/CommaAuto" else "Export failed"
+                        Toast.makeText(this@RecordingsActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
             })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_share)) { shareSnapshot(snap) })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_delete)) {
@@ -366,8 +382,10 @@ class RecordingsActivity : AppCompatActivity() {
             clipsContainer.addView(card)
 
             val job = lifecycleScope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    loadSnapshotThumbnail(snap.filePath, thumbW, thumbH)
+                val bmp = thumbSemaphore.withPermit {
+                    withContext(Dispatchers.IO) {
+                        loadSnapshotThumbnail(snap.filePath, thumbW, thumbH)
+                    }
                 }
                 if (!isDestroyed && bmp != null && thumbView.tag == snap.id) {
                     thumbView.setImageBitmap(bmp)
@@ -427,44 +445,56 @@ class RecordingsActivity : AppCompatActivity() {
     }
 
     private fun playClip(clip: RecordedClip) {
-        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/mp4")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(intent) }.onFailure {
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/mp4")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        }.onFailure {
             Toast.makeText(this, "No video player found for MP4", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun shareClip(clip: RecordedClip) {
-        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share Drive Clip"))
+        }.onFailure {
+            Toast.makeText(this, "Unable to share clip", Toast.LENGTH_SHORT).show()
         }
-        startActivity(Intent.createChooser(intent, "Share Drive Clip"))
     }
 
     private fun viewSnapshot(snap: CapturedSnapshot) {
-        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(snap.filePath))
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "image/png")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching { startActivity(intent) }.onFailure {
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(snap.filePath))
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "image/png")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        }.onFailure {
             Toast.makeText(this, "No image viewer found for PNG", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun shareSnapshot(snap: CapturedSnapshot) {
-        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(snap.filePath))
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(snap.filePath))
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share HUD Snapshot"))
+        }.onFailure {
+            Toast.makeText(this, "Unable to share snapshot", Toast.LENGTH_SHORT).show()
         }
-        startActivity(Intent.createChooser(intent, "Share HUD Snapshot"))
     }
 }

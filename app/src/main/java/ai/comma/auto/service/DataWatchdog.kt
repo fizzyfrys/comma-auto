@@ -14,51 +14,67 @@ enum class WatchdogAction {
 class DataWatchdog(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val lock = Any()
     private var lastDataMs: Long = nowMs()
 
-    var restarts: Int = 0
-        private set
+    private var _restarts: Int = 0
+    val restarts: Int
+        get() = synchronized(lock) { _restarts }
 
-    var isStale: Boolean = false
-        private set
+    private var _isStale: Boolean = false
+    val isStale: Boolean
+        get() = synchronized(lock) { _isStale }
 
-    fun currentRestartAfterMs(): Long {
-        val shift = restarts.coerceIn(0, 10)
+    fun currentRestartAfterMs(): Long = synchronized(lock) {
+        currentRestartAfterMsLocked()
+    }
+
+    private fun currentRestartAfterMsLocked(): Long {
+        val shift = _restarts.coerceIn(0, 10)
         return (RESTART_AFTER_MS shl shift).coerceAtMost(MAX_RESTART_AFTER_MS)
     }
 
     fun connected() {
-        lastDataMs = nowMs()
+        synchronized(lock) {
+            lastDataMs = nowMs()
+        }
     }
 
     fun reset() {
-        lastDataMs = nowMs()
-        restarts = 0
-        isStale = false
+        synchronized(lock) {
+            lastDataMs = nowMs()
+            _restarts = 0
+            _isStale = false
+        }
     }
 
     /** Records incoming telemetry; returns true when recovering from a stale state. */
-    fun onData(): Boolean {
+    fun onData(): Boolean = synchronized(lock) {
         lastDataMs = nowMs()
-        restarts = 0
-        val wasStale = isStale
-        isStale = false
-        return wasStale
+        _restarts = 0
+        val wasStale = _isStale
+        _isStale = false
+        wasStale
     }
 
-    fun check(): WatchdogAction {
-        val gap = nowMs() - lastDataMs
-        if (gap >= currentRestartAfterMs()) {
-            restarts++
-            lastDataMs = nowMs()
-            isStale = true
+    fun check(): WatchdogAction = synchronized(lock) {
+        val now = nowMs()
+        val gap = now - lastDataMs
+        if (gap < 0L) {
+            lastDataMs = now
+            return WatchdogAction.NONE
+        }
+        if (gap >= currentRestartAfterMsLocked()) {
+            _restarts++
+            lastDataMs = now
+            _isStale = true
             return WatchdogAction.RESTART
         }
-        if (gap >= STALE_AFTER_MS && !isStale) {
-            isStale = true
+        if (gap >= STALE_AFTER_MS && !_isStale) {
+            _isStale = true
             return WatchdogAction.STALE
         }
-        return WatchdogAction.NONE
+        WatchdogAction.NONE
     }
 
     companion object {

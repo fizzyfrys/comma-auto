@@ -44,20 +44,34 @@ class DetailsDashboardView @JvmOverloads constructor(
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
     private val tracePath = Path()
     private val clipPath = Path()
+    private val typefaceBold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private val typefaceNormal = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    private val typefaceMonoBold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
 
     private val stateListener: () -> Unit = {
-        postInvalidateOnAnimation()
+        if (visibility == View.VISIBLE) {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private val frameListener: () -> Unit = {
+        if (visibility == View.VISIBLE) {
+            postInvalidateOnAnimation()
+        }
     }
 
     fun bind(orchestrator: CommaConnectionOrchestrator) {
         this.orchestrator?.uiState?.removeListener(stateListener)
+        this.orchestrator?.uiState?.removeFrameListener(frameListener)
         this.orchestrator = orchestrator
         orchestrator.uiState.addListener(stateListener)
+        orchestrator.uiState.addFrameListener(frameListener)
         invalidate()
     }
 
     fun unbind() {
         orchestrator?.uiState?.removeListener(stateListener)
+        orchestrator?.uiState?.removeFrameListener(frameListener)
         orchestrator = null
     }
 
@@ -232,7 +246,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         strokePaint.strokeWidth = 1.5f
         canvas.drawRoundRect(rect, 10f * u, 10f * u, strokePaint)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(8f, 9.5f * u)
         textPaint.color = COLOR_LABEL
         textPaint.textAlign = Paint.Align.CENTER
@@ -286,7 +300,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         fillPaint.color = dotColor
         canvas.drawCircle(cx + gx * radius, cy + gy * radius, max(2.5f, 4.5f * u), fillPaint)
 
-        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textPaint.typeface = typefaceMonoBold
         textPaint.textSize = max(8.5f, 10.5f * u)
         textPaint.color = Color.WHITE
         canvas.drawText(String.format(Locale.US, "%.2fG", totalG), rect.centerX(), rect.bottom - 5f * u, textPaint)
@@ -335,7 +349,7 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas.drawPath(tracePath, fillPaint)
         }
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 10.5f * u)
         textPaint.color = COLOR_LABEL
         textPaint.textAlign = Paint.Align.LEFT
@@ -398,7 +412,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         val u = (min(rect.width(), rect.height()) / 240f).coerceIn(0.45f, 1.5f)
         drawCardShell(canvas, rect, 16f * u)
 
-        val lead = if (snap.isEngaged) snap.leadOne?.takeIf { it.status } else snap.leadOne?.takeIf { it.status }
+        val lead = snap.leadOne?.takeIf { it.status }
         val (badge, badgeColor) = when {
             lead == null -> "NONE" to COLOR_DIM
             lead.radar -> "RADAR" to COLOR_CYAN
@@ -434,7 +448,7 @@ class DetailsDashboardView @JvmOverloads constructor(
             fillPaint.color = gapColor
             canvas.drawRoundRect(RectF(track.left, track.top, track.left + track.width() * frac, track.bottom), barH / 2f, barH / 2f, fillPaint)
         }
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 10.5f * u)
         textPaint.color = COLOR_LABEL
         textPaint.textAlign = Paint.Align.LEFT
@@ -514,12 +528,11 @@ class DetailsDashboardView @JvmOverloads constructor(
 
         // 4 Lane Line Confidence bars
         val laneTop = top + 72f * u
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 11f * u)
         textPaint.color = COLOR_LABEL
         canvas.drawText("LANE LINES (L2 / L1 / R1 / R2)", innerL, laneTop, textPaint)
 
-        val laneLabels = arrayOf("L2", "L1", "R1", "R2")
         val barGap = 8f * u
         val laneBarW = (innerW - barGap * 3f) / 4f
         val laneBarTop = laneTop + 10f * u
@@ -532,7 +545,7 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas.drawRoundRect(RectF(bx, laneBarTop, bx + laneBarW * prob, laneBarTop + 10f * u), 5f * u, 5f * u, fillPaint)
             textPaint.textSize = max(8f, 10f * u)
             textPaint.color = COLOR_LABEL
-            canvas.drawText("${laneLabels[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 22f * u, textPaint)
+            canvas.drawText("${LANE_LABELS[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 22f * u, textPaint)
         }
 
         // Bottom device health, link quality & live trip strip
@@ -601,7 +614,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         drawSeries(canvas, seriesA, colorA, rect.left + plotPad, midY, plotW, plotH, maxAbs, u)
         drawSeries(canvas, seriesB, colorB, rect.left + plotPad, midY, plotW, plotH, maxAbs, u)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(8.5f, 10f * u)
         textPaint.color = COLOR_LABEL
         canvas.drawText(title, rect.left + 8f * u, rect.top + 14f * u, textPaint)
@@ -643,13 +656,13 @@ class DetailsDashboardView @JvmOverloads constructor(
         fraction: Float,
         color: Int,
     ) {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textPaint.typeface = typefaceNormal
         textPaint.textSize = max(10f, 13f * u)
         textPaint.color = 0xFFA6A6A6.toInt()
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(label, x, y + 12f * u, textPaint)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.color = color
         textPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(valueText, x + width, y + 12f * u, textPaint)
@@ -682,7 +695,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         badgeColor: Int,
     ): Float {
         val pad = 16f * u
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(10f, 13f * u)
         textPaint.color = COLOR_LABEL
         textPaint.textAlign = Paint.Align.LEFT
@@ -713,7 +726,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         value: String,
         color: Int,
     ) {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 11f * u)
         textPaint.color = COLOR_LABEL
         canvas.drawText(label, x, y + 10f * u, textPaint)
@@ -739,13 +752,13 @@ class DetailsDashboardView @JvmOverloads constructor(
         value: String,
         valueColor: Int,
     ) {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textPaint.typeface = typefaceNormal
         textPaint.textSize = max(10f, 13f * u)
         textPaint.color = 0xFFA6A6A6.toInt()
         textPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(key, x, y, textPaint)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.color = valueColor
         textPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(value, x + width, y, textPaint)
@@ -769,5 +782,6 @@ class DetailsDashboardView @JvmOverloads constructor(
         private const val COLOR_BLUE = 0xFF4D9DFF.toInt()
         private const val COLOR_CYAN = 0xFF00E5FF.toInt()
         private const val COLOR_RED = 0xFFFF5A5A.toInt()
+        private val LANE_LABELS = arrayOf("L2", "L1", "R1", "R2")
     }
 }

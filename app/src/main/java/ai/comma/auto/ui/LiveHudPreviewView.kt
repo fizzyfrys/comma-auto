@@ -43,9 +43,35 @@ class LiveHudPreviewView @JvmOverloads constructor(
             }
         }
 
+    private val pendingCallback = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastCallbackMs: Long = 0L
+
+    private val dispatchCallbackRunnable = Runnable {
+        pendingCallback.set(false)
+        lastCallbackMs = android.os.SystemClock.uptimeMillis()
+        onSnapshotUpdated?.invoke()
+    }
+
+    private fun scheduleSnapshotCallback() {
+        if (onSnapshotUpdated == null || visibility != View.VISIBLE) return
+        if (!pendingCallback.compareAndSet(false, true)) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val elapsed = now - lastCallbackMs
+        val delayMs = if (elapsed >= CALLBACK_INTERVAL_MS) 0L else CALLBACK_INTERVAL_MS - elapsed
+        postDelayed(dispatchCallbackRunnable, delayMs)
+    }
+
+    private val frameListener: () -> Unit = {
+        if (visibility == View.VISIBLE) {
+            postInvalidateOnAnimation()
+        }
+    }
+
     private val stateListener: () -> Unit = {
-        postInvalidateOnAnimation()
-        post { onSnapshotUpdated?.invoke() }
+        if (visibility == View.VISIBLE) {
+            postInvalidateOnAnimation()
+            scheduleSnapshotCallback()
+        }
     }
 
     fun bind(
@@ -53,16 +79,33 @@ class LiveHudPreviewView @JvmOverloads constructor(
         onUpdated: () -> Unit,
     ) {
         this.orchestrator?.uiState?.removeListener(stateListener)
+        this.orchestrator?.uiState?.removeFrameListener(frameListener)
+        removeCallbacks(dispatchCallbackRunnable)
+        pendingCallback.set(false)
         this.orchestrator = orchestrator
         this.onSnapshotUpdated = onUpdated
         orchestrator.uiState.addListener(stateListener)
+        orchestrator.uiState.addFrameListener(frameListener)
         invalidate()
     }
 
     fun unbind() {
+        removeCallbacks(dispatchCallbackRunnable)
+        pendingCallback.set(false)
         orchestrator?.uiState?.removeListener(stateListener)
+        orchestrator?.uiState?.removeFrameListener(frameListener)
         orchestrator = null
         onSnapshotUpdated = null
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(dispatchCallbackRunnable)
+        pendingCallback.set(false)
+        super.onDetachedFromWindow()
+    }
+
+    companion object {
+        private const val CALLBACK_INTERVAL_MS = 250L
     }
 
     private val compactRect = Rect()

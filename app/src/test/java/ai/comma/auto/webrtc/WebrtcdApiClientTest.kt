@@ -139,4 +139,22 @@ class WebrtcdApiClientTest {
             worker.join(1000)
         }
     }
+
+    @Test
+    fun formatHostForUrlValidatesAndBracketsIpv6Hosts() {
+        assertEquals("192.168.43.1", WebrtcdApiClient.formatHostForUrl(" 192.168.43.1 "))
+        assertEquals("comma-1234.local", WebrtcdApiClient.formatHostForUrl("comma-1234.local"))
+        assertEquals("[fe80::1]", WebrtcdApiClient.formatHostForUrl("fe80::1"))
+        assertEquals("[::1]", WebrtcdApiClient.formatHostForUrl("[::1]"))
+
+        for (bad in listOf("", "   ", "host/path", "host?x=1", "user@host", "host name", "host#frag")) {
+            val threw = try {
+                WebrtcdApiClient.formatHostForUrl(bad)
+                false
+            } catch (_: IllegalArgumentException) {
+                true
+            }
+            assertTrue("Expected IllegalArgumentException for '$bad'", threw)
+        }
+    }
 }

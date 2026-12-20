@@ -79,10 +79,20 @@ object CameraProjector {
     )
 
     fun lookupCamera(deviceType: String, sensor: String): DeviceCameraConfig {
-        if (deviceType.isNotEmpty() && sensor.isNotEmpty()) {
-            return DEVICE_CAMERAS[deviceType to sensor] ?: DEFAULT_DEVICE_CAMERA
+        if (deviceType.isEmpty() || sensor.isEmpty()) return DEFAULT_DEVICE_CAMERA
+        return when (deviceType) {
+            "tici", "tizi", "mici" -> when (sensor) {
+                "os04c10" -> OS_CONFIG
+                "ar0231", "ox03c10", "unknown" -> AR_OX_CONFIG
+                else -> DEFAULT_DEVICE_CAMERA
+            }
+            "unknown" -> when (sensor) {
+                "ar0231", "ox03c10" -> AR_OX_CONFIG
+                else -> DEFAULT_DEVICE_CAMERA
+            }
+            "pc" -> if (sensor == "unknown") AR_OX_CONFIG else DEFAULT_DEVICE_CAMERA
+            else -> DEFAULT_DEVICE_CAMERA
         }
-        return DEFAULT_DEVICE_CAMERA
     }
 
     fun matmul3x3(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
@@ -176,7 +186,7 @@ object CameraProjector {
         z: Double,
     ): PointF? {
         val w = transform[2][0] * x + transform[2][1] * y + transform[2][2] * z
-        if (kotlin.math.abs(w) < 1e-6) return null
+        if (w <= 1e-6) return null
         val sx = ((transform[0][0] * x + transform[0][1] * y + transform[0][2] * z) / w).toFloat()
         val sy = ((transform[1][0] * x + transform[1][1] * y + transform[1][2] * z) / w).toFloat()
         if (!clipRegion.contains(sx, sy)) return null
@@ -238,21 +248,22 @@ object CameraProjector {
         if (leftScreen.isEmpty()) return emptyList()
 
         if (!allowInvert && leftScreen.size > 1) {
-            val filtered = ArrayList<PointF>(leftScreen.size * 2)
-            val keptIndices = ArrayList<Int>(leftScreen.size)
-            keptIndices.add(0)
+            val keptIndices = IntArray(leftScreen.size)
+            var keptCount = 1
+            keptIndices[0] = 0
             var minY = leftScreen[0].y
             for (i in 1 until leftScreen.size) {
                 if (leftScreen[i].y <= minY) {
                     minY = leftScreen[i].y
-                    keptIndices.add(i)
+                    keptIndices[keptCount++] = i
                 }
             }
-            for (idx in keptIndices) {
-                filtered.add(leftScreen[idx])
+            val filtered = ArrayList<PointF>(keptCount * 2)
+            for (k in 0 until keptCount) {
+                filtered.add(leftScreen[keptIndices[k]])
             }
-            for (i in keptIndices.size - 1 downTo 0) {
-                filtered.add(rightScreen[keptIndices[i]])
+            for (k in keptCount - 1 downTo 0) {
+                filtered.add(rightScreen[keptIndices[k]])
             }
             return filtered
         }
@@ -281,12 +292,12 @@ object CameraProjector {
         val oz = z + zOff
 
         val lw = t[2][0] * x + t[2][1] * ly + t[2][2] * oz
-        if (kotlin.math.abs(lw) < 1e-6) return
+        if (lw <= 1e-6) return
         val lsx = ((t[0][0] * x + t[0][1] * ly + t[0][2] * oz) / lw).toFloat()
         val lsy = ((t[1][0] * x + t[1][1] * ly + t[1][2] * oz) / lw).toFloat()
 
         val rw = t[2][0] * x + t[2][1] * ry + t[2][2] * oz
-        if (kotlin.math.abs(rw) < 1e-6) return
+        if (rw <= 1e-6) return
         val rsx = ((t[0][0] * x + t[0][1] * ry + t[0][2] * oz) / rw).toFloat()
         val rsy = ((t[1][0] * x + t[1][1] * ry + t[1][2] * oz) / rw).toFloat()
 

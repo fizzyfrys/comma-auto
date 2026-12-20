@@ -1,10 +1,22 @@
 package ai.comma.auto.discovery
 
+import ai.comma.auto.webrtc.WebrtcdApiClient
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class CommaDiscoveryManagerTest {
 
     @Test
@@ -58,5 +70,58 @@ class CommaDiscoveryManagerTest {
             listOf("tun0" to "100.90.1.4"),
         )
         assertTrue(vpnOnly.contains("VPN / Tailscale"))
+    }
+
+    @Test
+    fun subnetPrefix24ValidatesIpv4Octets() {
+        assertEquals("192.168.43", CommaDiscoveryManager.subnetPrefix24("192.168.43.12"))
+        assertNull(CommaDiscoveryManager.subnetPrefix24("300.1.2.3"))
+        assertNull(CommaDiscoveryManager.subnetPrefix24("192.168.256.1"))
+        assertNull(CommaDiscoveryManager.subnetPrefix24("192.168.1"))
+    }
+
+    @Test
+    fun probeBatchReturnsEarlyWhenFastHostResponds() = runBlocking {
+        val fastServer = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val port = fastServer.localPort
+        val slowServer = ServerSocket(port, 5, InetAddress.getByName("127.0.0.2"))
+
+        val fastThread = thread(isDaemon = true) {
+            runCatching {
+                fastServer.accept().use { sock ->
+                    val buf = ByteArray(1024)
+                    sock.getInputStream().read(buf)
+                    val resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".toByteArray()
+                    sock.getOutputStream().write(resp)
+                    sock.getOutputStream().flush()
+                }
+            }
+        }
+        val slowThread = thread(isDaemon = true) {
+            runCatching {
+                slowServer.accept().use {
+                    Thread.sleep(3_000L)
+                }
+            }
+        }
+        try {
+            val manager = CommaDiscoveryManager(RuntimeEnvironment.getApplication(), WebrtcdApiClient())
+            val startNs = System.nanoTime()
+            val winner = manager.probeBatch(
+                hosts = listOf("127.0.0.2", "127.0.0.1"),
+                port = port,
+                timeoutMs = 2_000,
+                maxConcurrency = 2,
+            )
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            assertEquals("127.0.0.1", winner)
+            assertTrue("Expected probeBatch to fail fast (<1500ms), took ${elapsedMs}ms", elapsedMs < 1_500L)
+        } finally {
+            runCatching { fastServer.close() }
+            runCatching { slowServer.close() }
+            fastThread.join(500)
+            slowThread.interrupt()
+            slowThread.join(500)
+        }
     }
 }

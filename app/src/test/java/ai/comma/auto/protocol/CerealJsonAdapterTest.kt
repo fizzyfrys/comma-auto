@@ -297,4 +297,43 @@ class CerealJsonAdapterTest {
         assertEquals(1, snap.navLanes.size)
         assertTrue(snap.navLanes[0].active)
     }
+
+    @Test
+    fun sanitizesNonFiniteTokensOutsideStringsAndPreservesInsideStrings() {
+        val adapter = CerealJsonAdapter()
+        val state = OpenpilotUiState()
+        val msg = """{"type":"deviceState","data":{"deviceType":"tizi","maxTempC":Infinity,"cpuTempC":[-Infinity,+Infinity,NaN,55.0],"networkType":"Infinity NaN -Infinity","freeSpacePercent":60.0}}"""
+        val sanitized = CerealJsonAdapter.sanitizeNonFiniteNumbers(msg)
+        assertTrue(sanitized.contains(""""networkType":"Infinity NaN -Infinity""""))
+        assertTrue(sanitized.contains(""""maxTempC":null"""))
+        assertTrue(sanitized.contains("""[null,null,null,55.0]"""))
+        adapter.apply(state, msg)
+        val snap = state.snapshot()
+        assertEquals("tizi", snap.deviceType)
+        assertEquals(55.0, snap.maxTempC, 1e-6)
+        assertEquals(55.0, snap.cpuTempC, 1e-6)
+        assertEquals(60.0, snap.freeSpacePercent, 1e-6)
+    }
+
+    @Test
+    fun handlesFragmentedNestedObjectsNewlinesAndBracePairsInsideStrings() {
+        val adapter = CerealJsonAdapter()
+        val state = OpenpilotUiState()
+
+        // Fragment ending with a nested "}" should stay buffered until outer "}" arrives
+        val part1 = """{"type":"carState","data":{"vEgo":20.0,"vEgoCluster":20.0,"vCruiseCluster":80.0,"events":[{"""
+        val part2 = """}]}}"""
+        org.junit.Assert.assertFalse(adapter.apply(state, part1))
+        assertEquals(0.0, state.snapshot().vEgo, 1e-6)
+        adapter.apply(state, part2)
+        assertEquals(20.0, state.snapshot().vEgo, 1e-6)
+
+        // Newline-separated back-to-back objects and "}{" inside a JSON string
+        val multi = """{"type":"liveMapDataSP","data":{"roadName":"A}{B"}}""" + "\n" +
+            """{"type":"deviceState","data":{"deviceType":"mici","maxTempC":48.0}}"""
+        adapter.apply(state, multi)
+        assertEquals("A}{B", state.snapshot().roadName)
+        assertEquals("mici", state.snapshot().deviceType)
+        assertEquals(48.0, state.snapshot().maxTempC, 1e-6)
+    }
 }

@@ -137,6 +137,7 @@ data class CommaSettings(
 }
 
 class CommaSettingsRepository(context: Context) {
+    private val lock = Any()
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
 
@@ -157,7 +158,7 @@ class CommaSettingsRepository(context: Context) {
         return CommaSettings(
             manualHost = prefs.getString(KEY_MANUAL_HOST, "").orEmpty(),
             lastKnownHost = prefs.getString(KEY_LAST_HOST, "").orEmpty(),
-            port = prefs.getInt(KEY_PORT, WebrtcdApiClient.DEFAULT_PORT),
+            port = prefs.getInt(KEY_PORT, WebrtcdApiClient.DEFAULT_PORT).coerceIn(1, 65535),
             autoDiscover = prefs.getBoolean(KEY_AUTO_DISCOVER, true),
             demoMode = prefs.getBoolean(KEY_DEMO_MODE, false),
             isMetric = prefs.getBoolean(KEY_IS_METRIC, false),
@@ -195,12 +196,19 @@ class CommaSettingsRepository(context: Context) {
         )
     }
 
-    fun update(transform: (CommaSettings) -> CommaSettings): CommaSettings {
+    fun update(transform: (CommaSettings) -> CommaSettings): CommaSettings = synchronized(lock) {
         val prev = load()
-        val next = transform(prev)
+        val rawNext = transform(prev)
+        val next = rawNext.copy(
+            manualHost = rawNext.manualHost.trim(),
+            lastKnownHost = rawNext.lastKnownHost.trim(),
+            port = rawNext.port.coerceIn(1, 65535),
+            recordingStorageLimitGb = rawNext.recordingStorageLimitGb.coerceIn(1, 64),
+            overspeedTolerance = rawNext.overspeedTolerance.coerceIn(0, 30),
+        )
         val editor = prefs.edit()
-            .putString(KEY_MANUAL_HOST, next.manualHost.trim())
-            .putString(KEY_LAST_HOST, next.lastKnownHost.trim())
+            .putString(KEY_MANUAL_HOST, next.manualHost)
+            .putString(KEY_LAST_HOST, next.lastKnownHost)
             .putInt(KEY_PORT, next.port)
             .putBoolean(KEY_AUTO_DISCOVER, next.autoDiscover)
             .putBoolean(KEY_DEMO_MODE, next.demoMode)
@@ -229,10 +237,10 @@ class CommaSettingsRepository(context: Context) {
             .putBoolean(KEY_AUTO_RECORD_DRIVE, next.autoRecordOnDrive)
             .putBoolean(KEY_VEHICLE_LOCATION, next.vehicleLocationEnabled)
             .putBoolean(KEY_SPOKEN_NAV, next.spokenNavGuidance)
-            .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb.coerceIn(1, 64))
+            .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb)
             .putString(KEY_ACTIVE_PRESET, next.activePreset.name)
             .putBoolean(KEY_AUDIO_CHIMES, next.audioSafetyChimes)
-            .putInt(KEY_OVERSPEED_TOLERANCE, next.overspeedTolerance.coerceIn(0, 30))
+            .putInt(KEY_OVERSPEED_TOLERANCE, next.overspeedTolerance)
             .putBoolean(KEY_AUTO_STAR_EVENT, next.autoStarOnEvent)
             .putBoolean(KEY_FALLBACK_SAVED_HOSTS, next.fallbackToSavedHosts)
 
@@ -240,7 +248,7 @@ class CommaSettingsRepository(context: Context) {
             editor.remove(KEY_PARKED_LOCATION)
         }
         editor.apply()
-        return next
+        next
     }
 
     // --- Saved Comma Hosts ---
@@ -256,17 +264,24 @@ class CommaSettingsRepository(context: Context) {
                 SavedCommaHost(
                     name = obj.optString("name", host).ifBlank { host },
                     host = host,
-                    port = obj.optInt("port", WebrtcdApiClient.DEFAULT_PORT),
+                    port = obj.optInt("port", WebrtcdApiClient.DEFAULT_PORT).coerceIn(1, 65535),
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    fun saveHost(entry: SavedCommaHost) {
+    fun saveHost(entry: SavedCommaHost) = synchronized(lock) {
         val cleanHost = entry.host.trim()
         if (cleanHost.isEmpty()) return
         val updated = getSavedHosts().filterNot { it.host.equals(cleanHost, ignoreCase = true) }.toMutableList()
-        updated.add(0, entry.copy(host = cleanHost, name = entry.name.trim().ifEmpty { cleanHost }))
+        updated.add(
+            0,
+            entry.copy(
+                host = cleanHost,
+                name = entry.name.trim().ifEmpty { cleanHost },
+                port = entry.port.coerceIn(1, 65535),
+            ),
+        )
         val arr = JSONArray()
         updated.take(10).forEach { h ->
             arr.put(
@@ -280,7 +295,7 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putString(KEY_SAVED_HOSTS, arr.toString()).apply()
     }
 
-    fun removeHost(host: String) {
+    fun removeHost(host: String) = synchronized(lock) {
         val updated = getSavedHosts().filterNot { it.host.equals(host.trim(), ignoreCase = true) }
         val arr = JSONArray()
         updated.forEach { h ->
@@ -299,7 +314,7 @@ class CommaSettingsRepository(context: Context) {
 
     fun getHomePlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_HOME, null))
 
-    fun setHomePlace(place: SavedPlace?) {
+    fun setHomePlace(place: SavedPlace?) = synchronized(lock) {
         val editor = prefs.edit()
         if (place == null) editor.remove(KEY_NAV_HOME) else editor.putString(KEY_NAV_HOME, encodePlace(place.copy(tag = "home")))
         editor.apply()
@@ -307,7 +322,7 @@ class CommaSettingsRepository(context: Context) {
 
     fun getWorkPlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_WORK, null))
 
-    fun setWorkPlace(place: SavedPlace?) {
+    fun setWorkPlace(place: SavedPlace?) = synchronized(lock) {
         val editor = prefs.edit()
         if (place == null) editor.remove(KEY_NAV_WORK) else editor.putString(KEY_NAV_WORK, encodePlace(place.copy(tag = "work")))
         editor.apply()
@@ -315,7 +330,7 @@ class CommaSettingsRepository(context: Context) {
 
     fun getSavedPlaces(): List<SavedPlace> = decodePlaceList(prefs.getString(KEY_NAV_SAVED, null))
 
-    fun addSavedPlace(place: SavedPlace) {
+    fun addSavedPlace(place: SavedPlace) = synchronized(lock) {
         val current = getSavedPlaces().toMutableList()
         val idx = current.indexOfFirst { it.sameSpot(place) }
         if (idx >= 0) {
@@ -326,7 +341,7 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putString(KEY_NAV_SAVED, encodePlaceList(current)).apply()
     }
 
-    fun removeSavedPlace(index: Int) {
+    fun removeSavedPlace(index: Int) = synchronized(lock) {
         val current = getSavedPlaces().toMutableList()
         if (index !in current.indices) return
         current.removeAt(index)
@@ -335,20 +350,20 @@ class CommaSettingsRepository(context: Context) {
 
     fun getRecentPlaces(): List<SavedPlace> = decodePlaceList(prefs.getString(KEY_NAV_RECENTS, null))
 
-    fun addRecentPlace(place: SavedPlace) {
+    fun addRecentPlace(place: SavedPlace) = synchronized(lock) {
         val current = getRecentPlaces().filterNot { it.sameSpot(place) }.toMutableList()
         current.add(0, place)
         prefs.edit().putString(KEY_NAV_RECENTS, encodePlaceList(current.take(MAX_RECENT_PLACES))).apply()
     }
 
-    fun clearRecentPlaces() {
+    fun clearRecentPlaces() = synchronized(lock) {
         prefs.edit().remove(KEY_NAV_RECENTS).apply()
     }
 
     // --- Parked Vehicle Location ---
 
     fun getParkedLocation(): ParkedLocation? {
-        if (!load().vehicleLocationEnabled) return null
+        if (!prefs.getBoolean(KEY_VEHICLE_LOCATION, false)) return null
         val raw = prefs.getString(KEY_PARKED_LOCATION, null) ?: return null
         return runCatching {
             val obj = JSONObject(raw)
@@ -360,8 +375,8 @@ class CommaSettingsRepository(context: Context) {
         }.getOrNull()
     }
 
-    fun saveParkedLocation(location: ParkedLocation) {
-        if (!load().vehicleLocationEnabled) return
+    fun saveParkedLocation(location: ParkedLocation) = synchronized(lock) {
+        if (!prefs.getBoolean(KEY_VEHICLE_LOCATION, false)) return
         val json = JSONObject().apply {
             put("lat", location.latitude)
             put("lon", location.longitude)
@@ -370,37 +385,43 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putString(KEY_PARKED_LOCATION, json).apply()
     }
 
-    fun clearParkedLocation() {
+    fun clearParkedLocation() = synchronized(lock) {
         prefs.edit().remove(KEY_PARKED_LOCATION).apply()
     }
 
-    private fun encodePlace(place: SavedPlace): String {
+    private fun encodePlaceObj(place: SavedPlace): JSONObject {
         return JSONObject().apply {
             put("name", place.name)
             put("address", place.address)
             put("lat", place.latitude)
             put("lon", place.longitude)
             put("tag", place.tag)
-        }.toString()
+        }
+    }
+
+    private fun encodePlace(place: SavedPlace): String = encodePlaceObj(place).toString()
+
+    private fun decodePlaceObj(obj: JSONObject): SavedPlace? {
+        val lat = obj.optDouble("lat", Double.NaN)
+        val lon = obj.optDouble("lon", Double.NaN)
+        if (!lat.isFinite() || !lon.isFinite()) return null
+        return SavedPlace(
+            name = obj.optString("name", "Saved Place"),
+            address = obj.optString("address", ""),
+            latitude = lat,
+            longitude = lon,
+            tag = obj.optString("tag", ""),
+        )
     }
 
     private fun decodePlace(raw: String?): SavedPlace? {
         if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val obj = JSONObject(raw)
-            SavedPlace(
-                name = obj.optString("name", "Saved Place"),
-                address = obj.optString("address", ""),
-                latitude = obj.getDouble("lat"),
-                longitude = obj.getDouble("lon"),
-                tag = obj.optString("tag", ""),
-            )
-        }.getOrNull()
+        return runCatching { decodePlaceObj(JSONObject(raw)) }.getOrNull()
     }
 
     private fun encodePlaceList(list: List<SavedPlace>): String {
         val arr = JSONArray()
-        list.forEach { p -> arr.put(JSONObject(encodePlace(p))) }
+        list.forEach { p -> arr.put(encodePlaceObj(p)) }
         return arr.toString()
     }
 
@@ -410,7 +431,7 @@ class CommaSettingsRepository(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                decodePlace(obj.toString())
+                decodePlaceObj(obj)
             }
         }.getOrDefault(emptyList())
     }

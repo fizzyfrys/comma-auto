@@ -75,4 +75,46 @@ class I420BitmapConverterTest {
             assertTrue("Expected red channel > blue channel for high V, got r=$r b=$b", r > b + 100)
         }
     }
+
+    @Test
+    fun i420ArraysHandleOddDimensionsWithStep1Accuracy() {
+        val w = 5
+        val h = 3
+        val cw = (w + 1) / 2 // 3
+        val ch = (h + 1) / 2 // 2
+        val y = ByteArray(w * h) { idx ->
+            when (idx) {
+                0 -> 16.toByte()
+                4 -> 235.toByte() // odd trailing column on row 0
+                10 -> 235.toByte() // odd trailing row col 0
+                14 -> 16.toByte() // bottom-right corner (odd row & odd col)
+                else -> 125.toByte()
+            }
+        }
+        val u = ByteArray(cw * ch) { 128.toByte() }
+        val v = ByteArray(cw * ch) { 128.toByte() }
+        val out = IntArray(w * h)
+
+        I420BitmapConverter.i420ArraysToArgb(
+            yData = y,
+            uData = u,
+            vData = v,
+            yStride = w,
+            uStride = cw,
+            vStride = cw,
+            srcW = w,
+            srcH = h,
+            step = 1,
+            outArgb = out,
+        )
+
+        assertEquals(0xFF000000.toInt(), out[0])
+        val r4 = (out[4] ushr 16) and 0xFF
+        val g4 = (out[4] ushr 8) and 0xFF
+        val b4 = out[4] and 0xFF
+        assertTrue("Expected near-white at trailing col, got ($r4,$g4,$b4)", r4 >= 254 && g4 >= 254 && b4 >= 254)
+        val r10 = (out[10] ushr 16) and 0xFF
+        assertTrue("Expected near-white at trailing row, got r=$r10", r10 >= 254)
+        assertEquals(0xFF000000.toInt(), out[14])
+    }
 }

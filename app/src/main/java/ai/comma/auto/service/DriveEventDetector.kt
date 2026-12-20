@@ -13,16 +13,17 @@ import kotlin.math.roundToInt
  */
 class DriveEventDetector {
 
+    private val lock = Any()
     private var wasEngaged: Boolean = false
     private var wasCritical: Boolean = false
-    private var steerSaturatedSinceMs: Long = 0L
+    private var steerSaturatedSinceMs: Long = Long.MIN_VALUE
 
-    private var lastDisengageMs: Long = 0L
-    private var lastCriticalMs: Long = 0L
-    private var lastBlindspotMs: Long = 0L
-    private var lastHardBrakeMs: Long = 0L
-    private var lastSteerSatMs: Long = 0L
-    private var lastThermalMs: Long = 0L
+    private var lastDisengageMs: Long = Long.MIN_VALUE
+    private var lastCriticalMs: Long = Long.MIN_VALUE
+    private var lastBlindspotMs: Long = Long.MIN_VALUE
+    private var lastHardBrakeMs: Long = Long.MIN_VALUE
+    private var lastSteerSatMs: Long = Long.MIN_VALUE
+    private var lastThermalMs: Long = Long.MIN_VALUE
 
     private val seq = AtomicInteger(0)
 
@@ -32,7 +33,7 @@ class DriveEventDetector {
         locationOptIn: Boolean = false,
         activeClipId: String? = null,
         clipOffsetSec: Int = 0,
-    ): List<DriveEvent> {
+    ): List<DriveEvent> = synchronized(lock) {
         val events = ArrayList<DriveEvent>()
         val unit = if (snap.isMetric) "km/h" else "mph"
         val speedVal = snap.displaySpeed.roundToInt()
@@ -41,7 +42,7 @@ class DriveEventDetector {
 
         // 1. Disengagement while moving
         if (wasEngaged && !snap.isEngaged && snap.vEgo >= 2.2) {
-            if (nowMs - lastDisengageMs >= COOLDOWN_DISENGAGE_MS) {
+            if (lastDisengageMs == Long.MIN_VALUE || nowMs - lastDisengageMs >= COOLDOWN_DISENGAGE_MS) {
                 lastDisengageMs = nowMs
                 events.add(
                     DriveEvent(
@@ -65,7 +66,7 @@ class DriveEventDetector {
         // 2. Critical alert / FCW rising edge
         val isCritical = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
         if (isCritical && !wasCritical) {
-            if (nowMs - lastCriticalMs >= COOLDOWN_CRITICAL_MS) {
+            if (lastCriticalMs == Long.MIN_VALUE || nowMs - lastCriticalMs >= COOLDOWN_CRITICAL_MS) {
                 lastCriticalMs = nowMs
                 val title = snap.effectiveAlertText1.ifBlank { "Critical Alert" }
                 val detail = snap.effectiveAlertText2.ifBlank { "$speedVal $unit" }
@@ -90,7 +91,7 @@ class DriveEventDetector {
 
         // 3. Blind-spot conflict (blinker active toward occupied blind spot)
         if ((snap.isBlindspotDangerLeft || snap.isBlindspotDangerRight) && snap.vEgo >= 2.0) {
-            if (nowMs - lastBlindspotMs >= COOLDOWN_BLINDSPOT_MS) {
+            if (lastBlindspotMs == Long.MIN_VALUE || nowMs - lastBlindspotMs >= COOLDOWN_BLINDSPOT_MS) {
                 lastBlindspotMs = nowMs
                 val side = if (snap.isBlindspotDangerLeft) "Left" else "Right"
                 events.add(
@@ -113,7 +114,7 @@ class DriveEventDetector {
 
         // 4. Hard brake event
         if (snap.effectiveAccelMs2 <= -3.5 && snap.vEgo >= 3.0) {
-            if (nowMs - lastHardBrakeMs >= COOLDOWN_HARD_BRAKE_MS) {
+            if (lastHardBrakeMs == Long.MIN_VALUE || nowMs - lastHardBrakeMs >= COOLDOWN_HARD_BRAKE_MS) {
                 lastHardBrakeMs = nowMs
                 events.add(
                     DriveEvent(
@@ -135,10 +136,10 @@ class DriveEventDetector {
 
         // 5. Sustained steering saturation while engaged
         if (snap.lateralSaturated && snap.isEngaged) {
-            if (steerSaturatedSinceMs == 0L) {
+            if (steerSaturatedSinceMs == Long.MIN_VALUE) {
                 steerSaturatedSinceMs = nowMs
             } else if (nowMs - steerSaturatedSinceMs >= STEER_SAT_SUSTAIN_MS &&
-                nowMs - lastSteerSatMs >= COOLDOWN_STEER_SAT_MS
+                (lastSteerSatMs == Long.MIN_VALUE || nowMs - lastSteerSatMs >= COOLDOWN_STEER_SAT_MS)
             ) {
                 lastSteerSatMs = nowMs
                 events.add(
@@ -158,14 +159,14 @@ class DriveEventDetector {
                 )
             }
         } else {
-            steerSaturatedSinceMs = 0L
+            steerSaturatedSinceMs = Long.MIN_VALUE
         }
 
         // 6. Thermal warning
         val thermalHot = snap.maxTempC >= 85.0 ||
             snap.thermalStatus.equals("red", ignoreCase = true) ||
             snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (thermalHot && nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS) {
+        if (thermalHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             events.add(
                 DriveEvent(
@@ -194,7 +195,7 @@ class DriveEventDetector {
         locationOptIn: Boolean = false,
         activeClipId: String? = null,
         clipOffsetSec: Int = 0,
-    ): DriveEvent {
+    ): DriveEvent = synchronized(lock) {
         val unit = if (snap.isMetric) "km/h" else "mph"
         val speedVal = snap.displaySpeed.roundToInt()
         val roadPart = snap.roadName.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
@@ -216,16 +217,16 @@ class DriveEventDetector {
         )
     }
 
-    fun reset() {
+    fun reset() = synchronized(lock) {
         wasEngaged = false
         wasCritical = false
-        steerSaturatedSinceMs = 0L
-        lastDisengageMs = 0L
-        lastCriticalMs = 0L
-        lastBlindspotMs = 0L
-        lastHardBrakeMs = 0L
-        lastSteerSatMs = 0L
-        lastThermalMs = 0L
+        steerSaturatedSinceMs = Long.MIN_VALUE
+        lastDisengageMs = Long.MIN_VALUE
+        lastCriticalMs = Long.MIN_VALUE
+        lastBlindspotMs = Long.MIN_VALUE
+        lastHardBrakeMs = Long.MIN_VALUE
+        lastSteerSatMs = Long.MIN_VALUE
+        lastThermalMs = Long.MIN_VALUE
     }
 
     private fun nextId(nowMs: Long): String = "ev_${nowMs}_${seq.incrementAndGet()}"

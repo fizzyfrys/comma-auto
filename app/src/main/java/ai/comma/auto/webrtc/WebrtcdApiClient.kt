@@ -1,15 +1,18 @@
 package ai.comma.auto.webrtc
 
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 data class StreamAnswer(
     val sdp: String,
@@ -74,6 +77,7 @@ class WebrtcdApiClient(
         camera: String,
         servicesOut: List<String>,
     ): StreamAnswer {
+        val urlHost = formatHostForUrl(host)
         val payload = JSONObject().apply {
             put("sdp", offerSdp)
             put("cameras", JSONArray(listOf(camera)))
@@ -83,7 +87,7 @@ class WebrtcdApiClient(
         }
 
         val request = Request.Builder()
-            .url("http://$host:$port/stream")
+            .url("http://$urlHost:$port/stream")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -103,26 +107,58 @@ class WebrtcdApiClient(
         return probeWebrtcdWithLatency(host, port, timeoutMs).reachable
     }
 
+    suspend fun probeWebrtcdAsync(
+        host: String,
+        port: Int = DEFAULT_PORT,
+        timeoutMs: Int = 900,
+    ): Boolean {
+        val urlHost = try {
+            formatHostForUrl(host)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        val probeClient = httpClient.newBuilder()
+            .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .build()
+        val req = Request.Builder()
+            .url("http://$urlHost:$port/schema")
+            .get()
+            .build()
+        return suspendCancellableCoroutine { cont ->
+            val call = probeClient.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resume(false)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val ok = response.use { it.isSuccessful }
+                    if (cont.isActive) {
+                        cont.resume(ok)
+                    }
+                }
+            })
+        }
+    }
+
     fun probeWebrtcdWithLatency(
         host: String,
         port: Int = DEFAULT_PORT,
         timeoutMs: Int = 1500,
     ): ProbeResult {
-        val cleanHost = host.trim()
-        if (cleanHost.isEmpty()) {
-            return ProbeResult(reachable = false, latencyMs = -1, detail = "Host is empty")
-        }
         val t0 = System.nanoTime()
         return try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(cleanHost, port), timeoutMs)
-            }
+            val urlHost = formatHostForUrl(host)
             val probeClient = httpClient.newBuilder()
                 .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .build()
             val req = Request.Builder()
-                .url("http://$cleanHost:$port/schema")
+                .url("http://$urlHost:$port/schema")
                 .get()
                 .build()
             probeClient.newCall(req).execute().use { resp ->
@@ -137,7 +173,7 @@ class WebrtcdApiClient(
                     ProbeResult(
                         reachable = false,
                         latencyMs = elapsedMs,
-                        detail = "HTTP ${resp.code} from $cleanHost:$port",
+                        detail = "HTTP ${resp.code} from $urlHost:$port",
                     )
                 }
             }
@@ -155,6 +191,21 @@ class WebrtcdApiClient(
         private const val MAX_SERVICE_RETRIES = 16
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val KEY_ERROR_REGEX = Regex("""KeyError:\s*'([^']+)'""")
+
+        internal fun formatHostForUrl(host: String): String {
+            val trimmed = host.trim()
+            if (trimmed.isEmpty()) {
+                throw IllegalArgumentException("Host is empty")
+            }
+            if (trimmed.any { it.isWhitespace() || it == '/' || it == '?' || it == '#' || it == '@' }) {
+                throw IllegalArgumentException("Invalid host: $trimmed")
+            }
+            return if (!trimmed.startsWith("[") && trimmed.contains(':')) {
+                "[$trimmed]"
+            } else {
+                trimmed
+            }
+        }
 
         val LEGACY_SERVICE_NAMES = mapOf(
             "extrinsicsCalibration" to "liveCalibration",

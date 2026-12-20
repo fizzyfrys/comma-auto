@@ -38,6 +38,7 @@ class ClipStore(
     }
 
     fun allocateClipFile(id: String): File {
+        require(isSafeId(id)) { "Invalid clip id: $id" }
         recordingsDir.mkdirs()
         return File(recordingsDir, "$id.mp4")
     }
@@ -92,7 +93,13 @@ class ClipStore(
             put("roadName", updated.roadName)
             put("eventCount", updated.eventCount)
         }
-        metaFile.writeText(json.toString(2))
+        val payload = json.toString(2)
+        val tmpFile = File(recordingsDir, "${updated.id}.json.tmp")
+        tmpFile.writeText(payload)
+        if (!tmpFile.renameTo(metaFile)) {
+            metaFile.writeText(payload)
+            tmpFile.delete()
+        }
         updated
     }
 
@@ -112,6 +119,7 @@ class ClipStore(
     }
 
     fun deleteClip(id: String): Boolean = synchronized(lock) {
+        if (!isSafeId(id)) return@synchronized false
         val mp4 = File(recordingsDir, "$id.mp4")
         val meta = File(recordingsDir, "$id.json")
         val deletedMp4 = if (mp4.exists()) mp4.delete() else true
@@ -129,10 +137,11 @@ class ClipStore(
      */
     fun enforceStorageLimit(limitBytes: Long): Int = synchronized(lock) {
         if (limitBytes <= 0L) return 0
-        var total = totalSizeBytes()
+        val allClips = listClips()
+        var total = allClips.sumOf { it.sizeBytes }
         if (total <= limitBytes) return 0
 
-        val candidates = listClips()
+        val candidates = allClips
             .filter { !it.starred }
             .sortedBy { it.createdAtMs }
 
@@ -146,6 +155,9 @@ class ClipStore(
         }
         deleted
     }
+
+    private fun isSafeId(id: String): Boolean =
+        id.isNotEmpty() && !id.contains('/') && !id.contains('\\') && !id.contains("..")
 
     fun exportToPublicMovies(context: Context, clip: RecordedClip): Uri? {
         val src = File(clip.filePath)
@@ -161,9 +173,14 @@ class ClipStore(
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = resolver.insert(collection, values) ?: return null
         return try {
-            resolver.openOutputStream(uri)?.use { out ->
+            val stream = resolver.openOutputStream(uri)
+            if (stream == null) {
+                runCatching { resolver.delete(uri, null, null) }
+                return null
+            }
+            stream.use { out ->
                 src.inputStream().use { input -> input.copyTo(out) }
-            } ?: return null
+            }
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)

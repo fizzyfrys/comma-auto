@@ -102,4 +102,17 @@ class SafetyAudioEngineTest {
         state.applySelfdriveState(false, false, "", "", 0, 0, "disabled")
         assertEquals(listOf(SafetyCue.DISENGAGED), detector.evaluate(state.snapshot(), t0 + 8_000L))
     }
+
+    @Test
+    fun selectPrimaryCuePrioritizesHighestSeverityCue() {
+        assertEquals(
+            SafetyCue.CRITICAL_ALERT,
+            selectPrimaryCue(listOf(SafetyCue.ENGAGED, SafetyCue.DISENGAGED, SafetyCue.CRITICAL_ALERT)),
+        )
+        assertEquals(
+            SafetyCue.BLINDSPOT_DANGER,
+            selectPrimaryCue(listOf(SafetyCue.OVERSPEED, SafetyCue.THERMAL_WARN, SafetyCue.BLINDSPOT_DANGER)),
+        )
+        org.junit.Assert.assertNull(selectPrimaryCue(emptyList()))
+    }
 }

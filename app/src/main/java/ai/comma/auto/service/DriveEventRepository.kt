@@ -6,8 +6,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -46,34 +47,38 @@ class DriveEventRepository(
     constructor(context: Context) : this(File(context.filesDir, "drive_events.json"))
 
     private val lock = Any()
+    private var cachedEvents: List<DriveEvent>? = null
 
     fun addEvent(event: DriveEvent): DriveEvent = synchronized(lock) {
-        val current = loadLocked().toMutableList()
+        val current = getOrLoadLocked().toMutableList()
         current.add(0, event)
         val trimmed = current.sortedByDescending { it.timestampMs }.take(MAX_EVENTS)
+        cachedEvents = trimmed
         saveLocked(trimmed)
         event
     }
 
     fun listEvents(typeFilter: Set<DriveEventType>? = null): List<DriveEvent> = synchronized(lock) {
-        val all = loadLocked().sortedByDescending { it.timestampMs }
+        val all = getOrLoadLocked()
         if (typeFilter.isNullOrEmpty()) all else all.filter { it.type in typeFilter }
     }
 
     fun eventsForClip(clipId: String): List<DriveEvent> = synchronized(lock) {
         if (clipId.isBlank()) return emptyList()
-        loadLocked().filter { it.clipId == clipId }.sortedBy { it.clipOffsetSec }
+        getOrLoadLocked().filter { it.clipId == clipId }.sortedBy { it.clipOffsetSec }
     }
 
     fun deleteEvent(id: String): Boolean = synchronized(lock) {
-        val current = loadLocked()
+        val current = getOrLoadLocked()
         val filtered = current.filterNot { it.id == id }
         if (filtered.size == current.size) return false
+        cachedEvents = filtered
         saveLocked(filtered)
         true
     }
 
     fun clearAll() = synchronized(lock) {
+        cachedEvents = emptyList()
         runCatching {
             if (storeFile.exists()) storeFile.delete()
         }
@@ -82,7 +87,6 @@ class DriveEventRepository(
 
     fun exportCsv(isMetric: Boolean, includeLocation: Boolean = false): String {
         val events = listEvents()
-        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         val speedUnit = if (isMetric) "km/h" else "mph"
         val conv = if (isMetric) MS_TO_KPH else MS_TO_MPH
         val sb = StringBuilder()
@@ -92,7 +96,7 @@ class DriveEventRepository(
             val latStr = if (includeLocation && ev.latitude != null) String.format(Locale.US, "%.6f", ev.latitude) else ""
             val lonStr = if (includeLocation && ev.longitude != null) String.format(Locale.US, "%.6f", ev.longitude) else ""
             sb.append(csvEscape(ev.id)).append(',')
-                .append(csvEscape(fmt.format(Date(ev.timestampMs)))).append(',')
+                .append(csvEscape(CSV_UTC_FMT.format(Instant.ofEpochMilli(ev.timestampMs)))).append(',')
                 .append(csvEscape(ev.type.name)).append(',')
                 .append(csvEscape(ev.title)).append(',')
                 .append(csvEscape(ev.detail)).append(',')
@@ -115,6 +119,12 @@ class DriveEventRepository(
         return arr.toString(2)
     }
 
+    private fun getOrLoadLocked(): List<DriveEvent> {
+        return cachedEvents ?: loadLocked().sortedByDescending { it.timestampMs }.also {
+            cachedEvents = it
+        }
+    }
+
     private fun loadLocked(): List<DriveEvent> {
         if (!storeFile.exists()) return emptyList()
         return runCatching {
@@ -129,12 +139,24 @@ class DriveEventRepository(
     }
 
     private fun saveLocked(events: List<DriveEvent>) {
-        storeFile.parentFile?.mkdirs()
+        val parent = storeFile.absoluteFile.parentFile
+        parent?.mkdirs()
         val arr = JSONArray()
         for (ev in events) {
             arr.put(encodeEvent(ev, includeLocation = true))
         }
-        storeFile.writeText(arr.toString(2))
+        val payload = arr.toString(2)
+        val tmpFile = File(parent, "${storeFile.name}.tmp")
+        try {
+            tmpFile.writeText(payload)
+            if (!tmpFile.renameTo(storeFile)) {
+                storeFile.writeText(payload)
+                tmpFile.delete()
+            }
+        } catch (_: Exception) {
+            runCatching { tmpFile.delete() }
+            storeFile.writeText(payload)
+        }
     }
 
     private fun encodeEvent(ev: DriveEvent, includeLocation: Boolean): JSONObject {
@@ -187,5 +209,8 @@ class DriveEventRepository(
 
     companion object {
         const val MAX_EVENTS = 200
+        private val CSV_UTC_FMT: DateTimeFormatter = DateTimeFormatter
+            .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+            .withZone(ZoneOffset.UTC)
     }
 }

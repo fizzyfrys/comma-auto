@@ -41,8 +41,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.webrtc.PeerConnection
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -61,6 +61,8 @@ class CommaConnectionOrchestrator(
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleLock = Any()
+    private val settingsLock = Any()
 
     val uiState = OpenpilotUiState()
     val clipStore = ClipStore(appContext)
@@ -145,7 +147,7 @@ class CommaConnectionOrchestrator(
                 latestVideoBitmap.set(bitmap)
                 videoFrameCount.incrementAndGet()
                 updateFpsWindow()
-                uiState.notifyNow()
+                uiState.notifyVideoFrame()
             }
 
             override fun onTelemetryMessage(message: String) {
@@ -157,8 +159,9 @@ class CommaConnectionOrchestrator(
                 val updated = adapter.apply(uiState, message)
                 updateFpsWindow()
                 if (updated) {
-                    evaluateAutoCameraSwitch()
-                    trackDriveInsightsAndParkedLocation()
+                    val snap = uiState.snapshot()
+                    evaluateAutoCameraSwitch(snap)
+                    trackDriveInsightsAndParkedLocation(snap)
                 }
             }
 
@@ -168,11 +171,12 @@ class CommaConnectionOrchestrator(
                     PeerConnection.PeerConnectionState.CONNECTED -> {
                         watchdog.connected()
                         uiState.setTelemetryStale(false)
+                        val snap = uiState.snapshot()
                         uiState.setConnectionState(
                             phase = ConnectionPhase.CONNECTED,
                             connected = true,
-                            host = uiState.snapshot().activeHost,
-                            port = uiState.snapshot().activePort,
+                            host = snap.activeHost,
+                            port = snap.activePort,
                         )
                     }
                     PeerConnection.PeerConnectionState.FAILED,
@@ -238,24 +242,36 @@ class CommaConnectionOrchestrator(
 
     fun isBrowserViewRunning(): Boolean = browserViewServer.isRunning()
 
-    fun updateSettings(transform: (CommaSettings) -> CommaSettings): CommaSettings {
-        val updated = settingsRepo.update(transform)
-        val prev = activeSettings
-        activeSettings = updated
-        applySettingsToState(updated)
-
-        if (clientRefCount.get() > 0) {
-            if (prev.demoMode != updated.demoMode ||
+    fun updateSettings(
+        forceReconnect: Boolean = false,
+        transform: (CommaSettings) -> CommaSettings,
+    ): CommaSettings {
+        val prev: CommaSettings
+        val updated: CommaSettings
+        val shouldReconnect: Boolean
+        val cameraChanged: Boolean
+        synchronized(settingsLock) {
+            prev = activeSettings
+            updated = settingsRepo.update(transform)
+            activeSettings = updated
+            shouldReconnect = forceReconnect ||
+                prev.demoMode != updated.demoMode ||
                 prev.manualHost != updated.manualHost ||
                 prev.port != updated.port ||
                 prev.autoDiscover != updated.autoDiscover
-            ) {
+            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode
+        }
+        applySettingsToState(updated)
+
+        if (clientRefCount.get() > 0) {
+            if (shouldReconnect) {
                 reconnectNow()
-            } else if (prev.cameraMode != updated.cameraMode && !updated.demoMode) {
+            } else if (cameraChanged) {
+                val snap = uiState.snapshot()
                 if (updated.cameraMode == CameraMode.AUTO) {
-                    evaluateAutoCameraSwitch()
+                    evaluateAutoCameraSwitch(snap)
                 } else {
-                    switchStreamCamera(uiState.snapshot().streamType)
+                    switchStreamCamera(snap.streamType)
                     reconnectNow()
                 }
             }
@@ -427,9 +443,10 @@ class CommaConnectionOrchestrator(
 
     fun importSettingsBackup(rawJson: String): Boolean {
         val restored = SettingsBackupCodec.importJson(rawJson) ?: return false
-        settingsRepo.update { restored.settings }
-        activeSettings = settingsRepo.load()
-        applySettingsToState(activeSettings)
+        val updated = synchronized(settingsLock) {
+            settingsRepo.update { restored.settings }.also { activeSettings = it }
+        }
+        applySettingsToState(updated)
         for (h in restored.hosts.reversed()) {
             settingsRepo.saveHost(h)
         }
@@ -553,26 +570,32 @@ class CommaConnectionOrchestrator(
     }
 
     fun acquireClient() {
-        val count = clientRefCount.incrementAndGet()
-        if (count == 1) {
-            refreshTopologySummary()
-            registerNetworkCallback()
-            startConnectionLoop()
+        synchronized(lifecycleLock) {
+            val count = clientRefCount.incrementAndGet()
+            if (count == 1) {
+                refreshTopologySummary()
+                registerNetworkCallback()
+                startConnectionLoop()
+            }
         }
     }
 
     fun releaseClient() {
-        val count = clientRefCount.decrementAndGet().coerceAtLeast(0)
-        if (count == 0) {
-            unregisterNetworkCallback()
-            stopEverything()
+        synchronized(lifecycleLock) {
+            val count = clientRefCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (count == 0) {
+                unregisterNetworkCallback()
+                stopEverything()
+            }
         }
     }
 
     fun reconnectNow() {
-        if (clientRefCount.get() <= 0) return
-        stopConnectionWorkOnly()
-        startConnectionLoop()
+        synchronized(lifecycleLock) {
+            if (clientRefCount.get() <= 0) return
+            stopConnectionWorkOnly()
+            startConnectionLoop()
+        }
     }
 
     private fun applySettingsToState(settings: CommaSettings) {
@@ -592,9 +615,8 @@ class CommaConnectionOrchestrator(
         )
     }
 
-    private fun trackDriveInsightsAndParkedLocation() {
+    private fun trackDriveInsightsAndParkedLocation(snap: OpenpilotUiSnapshot) {
         if (activeSettings.demoMode) return
-        val snap = uiState.snapshot()
         if (snap.phase != ConnectionPhase.CONNECTED) return
         val now = System.currentTimeMillis()
         val prev = lastInsightSampleMs.get()
@@ -685,6 +707,9 @@ class CommaConnectionOrchestrator(
     }
 
     private fun startConnectionLoop() {
+        scope.launch(Dispatchers.IO) {
+            refreshTopologySummary()
+        }
         val settings = activeSettings
         if (settings.demoMode) {
             latestVideoBitmap.set(null)
@@ -742,8 +767,9 @@ class CommaConnectionOrchestrator(
                         port = targetPort,
                         camera = streamType.wireName,
                     )
-                    settingsRepo.update { it.copy(lastKnownHost = targetHost) }
-                    activeSettings = settingsRepo.load()
+                    synchronized(settingsLock) {
+                        activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
+                    }
                     watchdog.connected()
                     true
                 } catch (e: Exception) {
@@ -762,7 +788,8 @@ class CommaConnectionOrchestrator(
 
                 retryAttempt = 0
                 var statsTick = 0
-                // Monitor DataWatchdog every 500ms until PeerConnection drops or session restarts
+                val handshakeStartedMs = System.currentTimeMillis()
+                // Monitor DataWatchdog every 500ms until PeerConnection drops, handshake stalls, or session restarts
                 while (isActive && epoch == sessionEpoch.get() && clientRefCount.get() > 0 && !activeSettings.demoMode) {
                     delay(500L)
                     if (uiState.snapshot().phase == ConnectionPhase.CONNECTED) {
@@ -781,6 +808,10 @@ class CommaConnectionOrchestrator(
                             }
                             WatchdogAction.NONE -> Unit
                         }
+                    } else if (System.currentTimeMillis() - handshakeStartedMs >= CONNECT_HANDSHAKE_TIMEOUT_MS) {
+                        logStatus("WebRTC ICE handshake timed out — reconnecting...")
+                        webRtcClient.close()
+                        break
                     }
                 }
             }
@@ -829,8 +860,7 @@ class CommaConnectionOrchestrator(
         reconnectNow()
     }
 
-    private fun evaluateAutoCameraSwitch() {
-        val snap = uiState.snapshot()
+    private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
 
         val desired = when {
@@ -855,10 +885,9 @@ class CommaConnectionOrchestrator(
 
     private fun updateFpsWindow() {
         val now = System.currentTimeMillis()
-        val elapsed = now - fpsWindowStartMs.get()
-        if (elapsed >= 1000L) {
-            val prev = fpsWindowStartMs.getAndSet(now)
-            val dtSec = ((now - prev).coerceAtLeast(1L)) / 1000.0
+        val start = fpsWindowStartMs.get()
+        if (now - start >= 1000L && fpsWindowStartMs.compareAndSet(start, now)) {
+            val dtSec = ((now - start).coerceAtLeast(1L)) / 1000.0
             val vFps = (videoFrameCount.getAndSet(0) / dtSec).toInt()
             val tFps = (telemetryMsgCount.getAndSet(0) / dtSec).toInt()
             uiState.updateFps(telemetryFps = tFps, videoFps = vFps)
@@ -885,6 +914,7 @@ class CommaConnectionOrchestrator(
 
     private fun stopEverything() {
         stopConnectionWorkOnly()
+        safetyAudio.release()
         if (videoRecorder.isRecording()) {
             stopRecordingAsync()
         }
@@ -927,7 +957,7 @@ class CommaConnectionOrchestrator(
     }
 
     private fun logStatus(message: String) {
-        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val ts = LocalTime.now().format(LOG_TIME_FMT)
         uiState.addConnectionStatus("[$ts] $message")
     }
 
@@ -935,5 +965,7 @@ class CommaConnectionOrchestrator(
         private const val WIDE_CAM_MAX_SPEED_MS = 10.0
         private const val ROAD_CAM_MIN_SPEED_MS = 15.0
         private const val TAKEOVER_PAUSE_MS = 15_000L
+        private const val CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000L
+        private val LOG_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
     }
 }

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
@@ -32,12 +33,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 class WebRtcStatsParser {
+    private val lock = Any()
     private var prevVideoBytes: Long = -1L
     private var prevTimestampMs: Long = -1L
 
     fun reset() {
-        prevVideoBytes = -1L
-        prevTimestampMs = -1L
+        synchronized(lock) {
+            prevVideoBytes = -1L
+            prevTimestampMs = -1L
+        }
     }
 
     fun parse(report: RTCStatsReport, nowMs: Long = System.currentTimeMillis()): WebRtcLinkStats {
@@ -48,7 +52,7 @@ class WebRtcStatsParser {
     internal fun parseMaps(
         stats: Collection<Pair<String, Map<String, Any>>>,
         nowMs: Long,
-    ): WebRtcLinkStats {
+    ): WebRtcLinkStats = synchronized(lock) {
         var rttMs = -1
         var bytesReceived = -1L
         var packetsLost = 0L
@@ -89,7 +93,7 @@ class WebRtcStatsParser {
             prevTimestampMs = nowMs
         }
 
-        return WebRtcLinkStats(
+        WebRtcLinkStats(
             rttMs = rttMs,
             videoBitrateKbps = bitrateKbps,
             packetsLost = packetsLost,
@@ -115,6 +119,9 @@ class WebRtcStreamClient(
     private val connectGeneration = AtomicInteger(0)
     private val lock = Any()
 
+    @Volatile
+    private var activeVideoGen: Int = 0
+
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
     private var peerConnection: PeerConnection? = null
@@ -122,8 +129,9 @@ class WebRtcStreamClient(
     private var attachedVideoTrack: VideoTrack? = null
 
     private val videoSink = VideoSink { frame: VideoFrame ->
+        if (activeVideoGen != connectGeneration.get()) return@VideoSink
         val bitmap = converter.convert(frame)
-        if (bitmap != null) {
+        if (bitmap != null && activeVideoGen == connectGeneration.get()) {
             listener.onVideoBitmap(bitmap)
         }
     }
@@ -176,7 +184,7 @@ class WebRtcStreamClient(
                 override fun onAddStream(stream: MediaStream) {
                     val track = stream.videoTracks.firstOrNull()
                     if (track != null && gen == connectGeneration.get()) {
-                        attachVideoTrack(track)
+                        attachVideoTrack(track, gen)
                     }
                 }
                 override fun onRemoveStream(stream: MediaStream) = Unit
@@ -189,13 +197,13 @@ class WebRtcStreamClient(
                 override fun onAddTrack(receiver: RtpReceiver, mediaStreams: Array<out MediaStream>) {
                     val track = receiver.track() as? VideoTrack
                     if (track != null && gen == connectGeneration.get()) {
-                        attachVideoTrack(track)
+                        attachVideoTrack(track, gen)
                     }
                 }
                 override fun onTrack(transceiver: RtpTransceiver) {
                     val track = transceiver.receiver.track() as? VideoTrack
                     if (track != null && gen == connectGeneration.get()) {
-                        attachVideoTrack(track)
+                        attachVideoTrack(track, gen)
                     }
                 }
                 override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
@@ -215,42 +223,49 @@ class WebRtcStreamClient(
             peerConnection = pc
         }
 
-        val dcInit = DataChannel.Init()
-        val dc = pc.createDataChannel("data", dcInit)
-        if (dc != null) {
-            setupDataChannel(dc, gen)
+        try {
+            val dcInit = DataChannel.Init()
+            val dc = pc.createDataChannel("data", dcInit)
+            if (dc != null) {
+                setupDataChannel(dc, gen)
+            }
+
+            pc.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+            )
+
+            listener.onStatusLog("Creating WebRTC offer ($camera)...")
+            val rawOffer = pc.awaitCreateOffer()
+            if (gen != connectGeneration.get()) return@withContext
+
+            val h264Offer = SessionDescription(rawOffer.type, SdpUtils.preferH264(rawOffer.description))
+            pc.awaitSetLocalDescription(h264Offer)
+            if (gen != connectGeneration.get()) return@withContext
+
+            listener.onStatusLog("Signaling http://$host:$port/stream...")
+            val answer = apiClient.postStream(
+                host = host,
+                port = port,
+                offerSdp = h264Offer.description,
+                camera = camera,
+                onServiceFallback = { msg -> listener.onStatusLog(msg) },
+            )
+            if (gen != connectGeneration.get()) return@withContext
+
+            val remoteType = when (answer.type.lowercase()) {
+                "offer" -> SessionDescription.Type.OFFER
+                "pranswer" -> SessionDescription.Type.PRANSWER
+                else -> SessionDescription.Type.ANSWER
+            }
+            pc.awaitSetRemoteDescription(SessionDescription(remoteType, answer.sdp))
+            listener.onStatusLog("WebRTC remote SDP applied, awaiting media...")
+        } catch (t: Throwable) {
+            if (gen == connectGeneration.get()) {
+                closeInternal()
+            }
+            throw t
         }
-
-        pc.addTransceiver(
-            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-        )
-
-        listener.onStatusLog("Creating WebRTC offer ($camera)...")
-        val rawOffer = pc.awaitCreateOffer()
-        if (gen != connectGeneration.get()) return@withContext
-
-        val h264Offer = SessionDescription(rawOffer.type, SdpUtils.preferH264(rawOffer.description))
-        pc.awaitSetLocalDescription(h264Offer)
-        if (gen != connectGeneration.get()) return@withContext
-
-        listener.onStatusLog("Signaling http://$host:$port/stream...")
-        val answer = apiClient.postStream(
-            host = host,
-            port = port,
-            offerSdp = h264Offer.description,
-            camera = camera,
-            onServiceFallback = { msg -> listener.onStatusLog(msg) },
-        )
-        if (gen != connectGeneration.get()) return@withContext
-
-        val remoteType = when (answer.type.lowercase()) {
-            "offer" -> SessionDescription.Type.OFFER
-            "pranswer" -> SessionDescription.Type.PRANSWER
-            else -> SessionDescription.Type.ANSWER
-        }
-        pc.awaitSetRemoteDescription(SessionDescription(remoteType, answer.sdp))
-        listener.onStatusLog("WebRTC remote SDP applied, awaiting media...")
     }
 
     fun pollStats(onStats: (WebRtcLinkStats) -> Unit) {
@@ -328,8 +343,10 @@ class WebRtcStreamClient(
         converter.release()
     }
 
-    private fun attachVideoTrack(track: VideoTrack) {
+    private fun attachVideoTrack(track: VideoTrack, gen: Int) {
         synchronized(lock) {
+            if (gen != connectGeneration.get()) return
+            activeVideoGen = gen
             if (attachedVideoTrack === track) return
             attachedVideoTrack?.removeSink(videoSink)
             attachedVideoTrack = track
@@ -339,8 +356,18 @@ class WebRtcStreamClient(
     }
 
     private fun setupDataChannel(channel: DataChannel, gen: Int) {
+        val prevDc: DataChannel?
         synchronized(lock) {
+            if (gen != connectGeneration.get()) return
+            prevDc = if (dataChannel !== channel) dataChannel else null
             dataChannel = channel
+        }
+        if (prevDc != null) {
+            runCatching {
+                prevDc.unregisterObserver()
+                prevDc.close()
+                prevDc.dispose()
+            }
         }
         channel.registerObserver(
             object : DataChannel.Observer {
@@ -370,6 +397,7 @@ class WebRtcStreamClient(
         val dc: DataChannel?
         val track: VideoTrack?
         synchronized(lock) {
+            activeVideoGen = -1
             pc = peerConnection
             dc = dataChannel
             track = attachedVideoTrack
@@ -409,7 +437,7 @@ class WebRtcStreamClient(
             },
             MediaConstraints(),
         )
-        return deferred.await()
+        return withTimeout(SDP_OP_TIMEOUT_MS) { deferred.await() }
     }
 
     private suspend fun PeerConnection.awaitSetLocalDescription(sdp: SessionDescription) {
@@ -427,7 +455,7 @@ class WebRtcStreamClient(
             },
             sdp,
         )
-        deferred.await()
+        withTimeout(SDP_OP_TIMEOUT_MS) { deferred.await() }
     }
 
     private suspend fun PeerConnection.awaitSetRemoteDescription(sdp: SessionDescription) {
@@ -445,10 +473,11 @@ class WebRtcStreamClient(
             },
             sdp,
         )
-        deferred.await()
+        withTimeout(SDP_OP_TIMEOUT_MS) { deferred.await() }
     }
 
     companion object {
+        private const val SDP_OP_TIMEOUT_MS = 10_000L
         private val webrtcInitialized = AtomicBoolean(false)
 
         private fun ensureWebRtcInitialized(appContext: Context) {

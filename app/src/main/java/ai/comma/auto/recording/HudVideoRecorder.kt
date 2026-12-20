@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.SystemClock
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,14 +37,20 @@ class HudVideoRecorder(
 ) {
     private val renderer = OpenpilotCanvasRenderer()
     private val recording = AtomicBoolean(false)
+    private val stateLock = Any()
     private val pendingEventCount = AtomicInteger(0)
     private val pendingAutoStar = AtomicBoolean(false)
 
     private var recordJob: Job? = null
+    private var stopping: Boolean = false
+    @Volatile
     private var activeId: String = ""
+    @Volatile
     private var activeFile: File? = null
+    @Volatile
     private var activeStartedAtMs: Long = 0L
     private var activeDeviceName: String = "comma"
+    @Volatile
     private var activeRoadName: String = ""
     private var activeWidth: Int = DEFAULT_WIDTH
     private var activeHeight: Int = DEFAULT_HEIGHT
@@ -53,8 +60,9 @@ class HudVideoRecorder(
     fun activeClipId(): String? = if (recording.get()) activeId.takeIf { it.isNotEmpty() } else null
 
     fun activeElapsedSec(): Int {
-        if (!recording.get() || activeStartedAtMs <= 0L) return 0
-        return ((System.currentTimeMillis() - activeStartedAtMs) / 1000L).toInt().coerceAtLeast(0)
+        val started = activeStartedAtMs
+        if (!recording.get() || started <= 0L) return 0
+        return ((System.currentTimeMillis() - started) / 1000L).toInt().coerceAtLeast(0)
     }
 
     fun noteClipEvent(autoStar: Boolean) {
@@ -69,13 +77,13 @@ class HudVideoRecorder(
         scope: CoroutineScope,
         width: Int = DEFAULT_WIDTH,
         height: Int = DEFAULT_HEIGHT,
-    ): Boolean {
-        if (!recording.compareAndSet(false, true)) return false
+    ): Boolean = synchronized(stateLock) {
+        if (stopping || !recording.compareAndSet(false, true)) return@synchronized false
 
         val alignedW = (width / 16) * 16
         val alignedH = (height / 16) * 16
         activeWidth = alignedW.coerceAtLeast(640)
-        activeHeight = alignedH.coerceAtLeast(360)
+        activeHeight = alignedH.coerceAtLeast(368)
 
         val now = System.currentTimeMillis()
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
@@ -94,46 +102,71 @@ class HudVideoRecorder(
         recordJob = scope.launch(Dispatchers.Default) {
             encodeLoop()
         }
-        return true
+        true
     }
 
     suspend fun stop(storageLimitBytes: Long): RecordedClip? = withContext(Dispatchers.IO) {
-        if (!recording.getAndSet(false)) return@withContext null
-        recordJob?.join()
-        recordJob = null
-
-        val outFile = activeFile
-        val elapsed = ((System.currentTimeMillis() - activeStartedAtMs) / 1000L).toInt().coerceAtLeast(1)
-        onStateChanged(false, 0)
-
-        if (outFile == null || !outFile.exists() || outFile.length() < 1024L) {
-            runCatching { outFile?.delete() }
-            onLog("Recording stopped (no frames encoded)")
-            return@withContext null
+        val job = synchronized(stateLock) {
+            if (stopping || !recording.getAndSet(false)) return@withContext null
+            stopping = true
+            recordJob.also { recordJob = null }
         }
+        try {
+            job?.join()
 
-        val clip = clipStore.saveMetadata(
-            RecordedClip(
-                id = activeId,
-                filePath = outFile.absolutePath,
-                fileName = outFile.name,
-                createdAtMs = activeStartedAtMs,
-                durationSec = elapsed,
-                sizeBytes = outFile.length(),
-                width = activeWidth,
-                height = activeHeight,
-                deviceName = activeDeviceName,
-                starred = pendingAutoStar.get(),
-                roadName = activeRoadName,
-                eventCount = pendingEventCount.get(),
-            ),
-        )
-        val pruned = clipStore.enforceStorageLimit(storageLimitBytes)
-        if (pruned > 0) {
-            onLog("Pruned $pruned old recording(s) to stay within quota")
+            val outFile: File?
+            val clipId: String
+            val startedAtMs: Long
+            val clipWidth: Int
+            val clipHeight: Int
+            val deviceName: String
+            val roadName: String
+            synchronized(stateLock) {
+                outFile = activeFile
+                clipId = activeId
+                startedAtMs = activeStartedAtMs
+                clipWidth = activeWidth
+                clipHeight = activeHeight
+                deviceName = activeDeviceName
+                roadName = activeRoadName
+            }
+
+            val elapsed = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
+            onStateChanged(false, 0)
+
+            if (outFile == null || !outFile.exists() || outFile.length() < 1024L) {
+                runCatching { outFile?.delete() }
+                onLog("Recording stopped (no frames encoded)")
+                return@withContext null
+            }
+
+            val clip = clipStore.saveMetadata(
+                RecordedClip(
+                    id = clipId,
+                    filePath = outFile.absolutePath,
+                    fileName = outFile.name,
+                    createdAtMs = startedAtMs,
+                    durationSec = elapsed,
+                    sizeBytes = outFile.length(),
+                    width = clipWidth,
+                    height = clipHeight,
+                    deviceName = deviceName,
+                    starred = pendingAutoStar.get(),
+                    roadName = roadName,
+                    eventCount = pendingEventCount.get(),
+                ),
+            )
+            val pruned = clipStore.enforceStorageLimit(storageLimitBytes)
+            if (pruned > 0) {
+                onLog("Pruned $pruned old recording(s) to stay within quota")
+            }
+            onLog("Saved clip ${clip.fileName} (${clip.durationSec}s)")
+            clip
+        } finally {
+            synchronized(stateLock) {
+                stopping = false
+            }
         }
-        onLog("Saved clip ${clip.fileName} (${clip.durationSec}s)")
-        clip
     }
 
     private suspend fun kotlinx.coroutines.CoroutineScope.encodeLoop() {
@@ -144,6 +177,7 @@ class HudVideoRecorder(
         var muxerStarted = false
         var trackIndex = -1
         var lastReportedSec = -1
+        var failed = false
 
         try {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, activeWidth, activeHeight).apply {
@@ -161,6 +195,7 @@ class HudVideoRecorder(
             val bufferInfo = MediaCodec.BufferInfo()
 
             while (isActive && recording.get()) {
+                val frameStartMs = SystemClock.elapsedRealtime()
                 val snap = snapshotProvider()
                 if (activeRoadName.isEmpty() && snap.roadName.isNotEmpty()) {
                     activeRoadName = snap.roadName
@@ -192,15 +227,16 @@ class HudVideoRecorder(
                     lastReportedSec = sec
                     onStateChanged(true, sec)
                 }
-                delay(FRAME_INTERVAL_MS)
+                val elapsedMs = SystemClock.elapsedRealtime() - frameStartMs
+                delay((FRAME_INTERVAL_MS - elapsedMs).coerceAtLeast(1L))
             }
 
             runCatching { codec.signalEndOfInputStream() }
             val pair = drainEncoder(codec, muxer, bufferInfo, muxerStarted, trackIndex, endOfStream = true)
             muxerStarted = pair.first
         } catch (e: Throwable) {
+            failed = true
             onLog("Recording encoder error: ${e.message ?: e.javaClass.simpleName}")
-            recording.set(false)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -209,6 +245,13 @@ class HudVideoRecorder(
                 runCatching { muxer?.stop() }
             }
             runCatching { muxer?.release() }
+            if (failed) {
+                val notifyStop = recording.getAndSet(false)
+                runCatching { outFile.delete() }
+                if (notifyStop) {
+                    onStateChanged(false, 0)
+                }
+            }
         }
     }
 

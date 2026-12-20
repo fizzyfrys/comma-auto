@@ -22,18 +22,18 @@ enum class SafetyCue {
  * if the lead pulls away by >= 3.5m or accelerates >= 1.8 m/s while ego remains stationary.
  */
 class LeadDepartureDetector {
-    private var stoppedSinceMs: Long = 0L
+    private var stoppedSinceMs: Long = Long.MIN_VALUE
     private var baseLeadDistM: Double = -1.0
     private var firedThisStop: Boolean = false
-    private var lastFireMs: Long = 0L
-    private var activeUntilMs: Long = 0L
+    private var lastFireMs: Long = Long.MIN_VALUE
+    private var activeUntilMs: Long = Long.MIN_VALUE
 
     fun update(snap: OpenpilotUiSnapshot, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (snap.vEgo > 1.2) {
-            stoppedSinceMs = 0L
+            stoppedSinceMs = Long.MIN_VALUE
             baseLeadDistM = -1.0
             firedThisStop = false
-            activeUntilMs = 0L
+            activeUntilMs = Long.MIN_VALUE
             return false
         }
 
@@ -42,7 +42,7 @@ class LeadDepartureDetector {
         val isStopped = snap.standstill || snap.vEgo < 0.4
 
         if (isStopped && hasCloseLead) {
-            if (stoppedSinceMs == 0L) {
+            if (stoppedSinceMs == Long.MIN_VALUE) {
                 stoppedSinceMs = nowMs
                 baseLeadDistM = lead!!.dRel
                 firedThisStop = false
@@ -51,10 +51,10 @@ class LeadDepartureDetector {
             }
         }
 
-        if (stoppedSinceMs > 0L &&
+        if (stoppedSinceMs != Long.MIN_VALUE &&
             !firedThisStop &&
             nowMs - stoppedSinceMs >= MIN_STOP_DURATION_MS &&
-            nowMs - lastFireMs >= COOLDOWN_MS &&
+            (lastFireMs == Long.MIN_VALUE || nowMs - lastFireMs >= COOLDOWN_MS) &&
             lead != null &&
             lead.status &&
             snap.vEgo < 0.8 &&
@@ -70,15 +70,15 @@ class LeadDepartureDetector {
     }
 
     fun isLeadDeparting(nowMs: Long = System.currentTimeMillis()): Boolean {
-        return activeUntilMs > 0L && nowMs < activeUntilMs
+        return activeUntilMs != Long.MIN_VALUE && nowMs < activeUntilMs
     }
 
     fun reset() {
-        stoppedSinceMs = 0L
+        stoppedSinceMs = Long.MIN_VALUE
         baseLeadDistM = -1.0
         firedThisStop = false
-        lastFireMs = 0L
-        activeUntilMs = 0L
+        lastFireMs = Long.MIN_VALUE
+        activeUntilMs = Long.MIN_VALUE
     }
 
     companion object {
@@ -102,10 +102,10 @@ class SafetyCueDetector {
     private var prevCritical: Boolean = false
     private var prevOverspeed: Boolean = false
 
-    private var lastBlindspotMs: Long = 0L
-    private var lastCriticalMs: Long = 0L
-    private var lastOverspeedMs: Long = 0L
-    private var lastThermalMs: Long = 0L
+    private var lastBlindspotMs: Long = Long.MIN_VALUE
+    private var lastCriticalMs: Long = Long.MIN_VALUE
+    private var lastOverspeedMs: Long = Long.MIN_VALUE
+    private var lastThermalMs: Long = Long.MIN_VALUE
 
     fun evaluate(
         snap: OpenpilotUiSnapshot,
@@ -128,7 +128,7 @@ class SafetyCueDetector {
         }
 
         if ((snap.isBlindspotDangerLeft || snap.isBlindspotDangerRight) && snap.vEgo >= 2.0) {
-            if (nowMs - lastBlindspotMs >= COOLDOWN_BLINDSPOT_MS) {
+            if (lastBlindspotMs == Long.MIN_VALUE || nowMs - lastBlindspotMs >= COOLDOWN_BLINDSPOT_MS) {
                 lastBlindspotMs = nowMs
                 cues.add(SafetyCue.BLINDSPOT_DANGER)
             }
@@ -139,14 +139,14 @@ class SafetyCueDetector {
         }
 
         val criticalNow = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
-        if (criticalNow && !prevCritical && nowMs - lastCriticalMs >= COOLDOWN_CRITICAL_MS) {
+        if (criticalNow && !prevCritical && (lastCriticalMs == Long.MIN_VALUE || nowMs - lastCriticalMs >= COOLDOWN_CRITICAL_MS)) {
             lastCriticalMs = nowMs
             cues.add(SafetyCue.CRITICAL_ALERT)
         }
         prevCritical = criticalNow
 
         val overspeedNow = snap.isOverspeed
-        if (overspeedNow && !prevOverspeed && nowMs - lastOverspeedMs >= COOLDOWN_OVERSPEED_MS) {
+        if (overspeedNow && !prevOverspeed && (lastOverspeedMs == Long.MIN_VALUE || nowMs - lastOverspeedMs >= COOLDOWN_OVERSPEED_MS)) {
             lastOverspeedMs = nowMs
             cues.add(SafetyCue.OVERSPEED)
         }
@@ -155,7 +155,7 @@ class SafetyCueDetector {
         val hot = snap.maxTempC >= 85.0 ||
             snap.thermalStatus.equals("red", ignoreCase = true) ||
             snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (hot && nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS) {
+        if (hot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             cues.add(SafetyCue.THERMAL_WARN)
         }
@@ -171,10 +171,10 @@ class SafetyCueDetector {
         prevEngaged = false
         prevCritical = false
         prevOverspeed = false
-        lastBlindspotMs = 0L
-        lastCriticalMs = 0L
-        lastOverspeedMs = 0L
-        lastThermalMs = 0L
+        lastBlindspotMs = Long.MIN_VALUE
+        lastCriticalMs = Long.MIN_VALUE
+        lastOverspeedMs = Long.MIN_VALUE
+        lastThermalMs = Long.MIN_VALUE
     }
 
     companion object {
@@ -185,9 +185,25 @@ class SafetyCueDetector {
     }
 }
 
+internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
+    if (cues.isEmpty()) return null
+    return cues.minByOrNull { cue ->
+        when (cue) {
+            SafetyCue.CRITICAL_ALERT -> 0
+            SafetyCue.BLINDSPOT_DANGER -> 1
+            SafetyCue.DISENGAGED -> 2
+            SafetyCue.LEAD_DEPARTED -> 3
+            SafetyCue.OVERSPEED -> 4
+            SafetyCue.THERMAL_WARN -> 5
+            SafetyCue.ENGAGED -> 6
+        }
+    }
+}
+
 class SafetyAudioEngine(
     @Suppress("UNUSED_PARAMETER") context: Context,
 ) {
+    private val lock = Any()
     private val detector = SafetyCueDetector()
     private var toneGenerator: ToneGenerator? = null
 
@@ -195,21 +211,23 @@ class SafetyAudioEngine(
         snap: OpenpilotUiSnapshot,
         chimesEnabled: Boolean,
         nowMs: Long = System.currentTimeMillis(),
-    ): List<SafetyCue> {
+    ): List<SafetyCue> = synchronized(lock) {
         val cues = detector.evaluate(snap, nowMs)
         if (chimesEnabled && cues.isNotEmpty()) {
-            playCue(cues.first())
+            selectPrimaryCue(cues)?.let { playCue(it) }
         }
         return cues
     }
 
-    fun isLeadDeparting(nowMs: Long = System.currentTimeMillis()): Boolean = detector.isLeadDeparting(nowMs)
+    fun isLeadDeparting(nowMs: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
+        detector.isLeadDeparting(nowMs)
+    }
 
-    fun reset() {
+    fun reset() = synchronized(lock) {
         detector.reset()
     }
 
-    fun release() {
+    fun release() = synchronized(lock) {
         detector.reset()
         runCatching { toneGenerator?.release() }
         toneGenerator = null

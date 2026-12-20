@@ -152,4 +152,37 @@ class DriveEventTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun emitsEventsNearEpochZeroAndExportsUtcCsvTimestamps() {
+        val detector = DriveEventDetector()
+        val state = OpenpilotUiState()
+        state.applyCarState(vEgo = 25.0, vEgoCluster = 25.0, vCruiseCluster = 90.0, cruiseEnabled = true, aEgo = -4.5, leftBlinker = true, leftBlindspot = true)
+        state.applySelfdriveState(true, false, "", "", 0, 0, "enabled")
+
+        val events = detector.evaluate(state.snapshot(), nowMs = 1_000L)
+        assertTrue(events.any { it.type == DriveEventType.BLINDSPOT_CONFLICT })
+        assertTrue(events.any { it.type == DriveEventType.HARD_BRAKE })
+
+        val tempFile = java.io.File.createTempFile("drive_events_utc_", ".json")
+        tempFile.delete()
+        try {
+            val repo = DriveEventRepository(tempFile)
+            repo.addEvent(
+                DriveEvent(
+                    id = "ev_utc",
+                    timestampMs = 1_735_689_600_000L, // 2025-01-01T00:00:00Z
+                    type = DriveEventType.MANUAL_BOOKMARK,
+                    title = "UTC Check",
+                    detail = "ok",
+                    speedMs = 10.0,
+                    roadName = "I-280",
+                ),
+            )
+            val csv = repo.exportCsv(isMetric = true, includeLocation = false)
+            assertTrue("Expected UTC Z timestamp in CSV:\n$csv", csv.contains("2025-01-01T00:00:00Z"))
+        } finally {
+            tempFile.delete()
+        }
+    }
 }

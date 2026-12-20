@@ -425,21 +425,20 @@ class MainActivity : AppCompatActivity() {
             val host = editHost.text?.toString().orEmpty().trim()
             val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: 5001
             editPort.setText(String.format(Locale.US, "%d", port))
-            val next = orchestrator.updateSettings {
+            val next = orchestrator.updateSettings(forceReconnect = true) {
                 it.copy(manualHost = host, port = port, demoMode = false)
             }
             updatingUi = true
             switchDemoMode.isChecked = false
             updatingUi = false
             updateButtonLabels(next)
-            orchestrator.reconnectNow()
             refreshDiagnostics()
         }
 
         btnScan.setOnClickListener {
             editHost.setText("")
             val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: 5001
-            val next = orchestrator.updateSettings {
+            val next = orchestrator.updateSettings(forceReconnect = true) {
                 it.copy(manualHost = "", port = port, autoDiscover = true, demoMode = false)
             }
             updatingUi = true
@@ -447,7 +446,6 @@ class MainActivity : AppCompatActivity() {
             switchDemoMode.isChecked = false
             updatingUi = false
             updateButtonLabels(next)
-            orchestrator.reconnectNow()
             refreshDiagnostics()
         }
 
@@ -668,14 +666,13 @@ class MainActivity : AppCompatActivity() {
     private fun connectToHost(host: String, port: Int) {
         editHost.setText(host)
         editPort.setText(String.format(Locale.US, "%d", port))
-        val next = orchestrator.updateSettings {
+        val next = orchestrator.updateSettings(forceReconnect = true) {
             it.copy(manualHost = host, port = port, demoMode = false)
         }
         updatingUi = true
         switchDemoMode.isChecked = false
         updatingUi = false
         updateButtonLabels(next)
-        orchestrator.reconnectNow()
         refreshDiagnostics()
     }
 
@@ -967,6 +964,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val parkedTimeFmt = SimpleDateFormat("MMM d h:mm a", Locale.US)
+
+    private fun TextView.setTextIfChanged(value: CharSequence) {
+        if (!text.contentEquals(value)) {
+            text = value
+        }
+    }
+
     private fun refreshDiagnostics() {
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
@@ -980,124 +985,143 @@ class MainActivity : AppCompatActivity() {
             autoOpenedLiveSession = false
         }
 
-        statusBadge.text = if (snap.telemetryStale && snap.isConnected) {
-            getString(R.string.status_stale_fmt, snap.phase.label.uppercase(Locale.US))
-        } else {
-            snap.phase.label.uppercase(Locale.US)
-        }
+        statusBadge.setTextIfChanged(
+            if (snap.telemetryStale && snap.isConnected) {
+                getString(R.string.status_stale_fmt, snap.phase.label.uppercase(Locale.US))
+            } else {
+                snap.phase.label.uppercase(Locale.US)
+            },
+        )
 
-        btnQuickRecord.text = if (snap.isRecording) {
-            getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
-        } else {
-            getString(R.string.action_record)
-        }
+        btnQuickRecord.setTextIfChanged(
+            if (snap.isRecording) {
+                getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
+            } else {
+                getString(R.string.action_record)
+            },
+        )
         btnQuickRecord.setTextColor(
             getColor(if (snap.isRecording) R.color.comma_red else R.color.comma_text_primary),
         )
-        btnToggleBrowserView.text = if (snap.browserViewUrl != null) {
-            getString(R.string.action_browser_on)
-        } else {
-            getString(R.string.action_browser)
-        }
+        btnToggleBrowserView.setTextIfChanged(
+            if (snap.browserViewUrl != null) {
+                getString(R.string.action_browser_on)
+            } else {
+                getString(R.string.action_browser)
+            },
+        )
         btnToggleBrowserView.setTextColor(
             getColor(if (snap.browserViewUrl != null) R.color.comma_green else R.color.comma_text_primary),
         )
 
         val homePlace = orchestrator.settingsRepo.getHomePlace()
         val workPlace = orchestrator.settingsRepo.getWorkPlace()
-        btnSendHome.text = if (homePlace != null) {
-            getString(R.string.action_send_home_named, homePlace.name)
-        } else {
-            getString(R.string.action_send_home)
-        }
-        btnSendWork.text = if (workPlace != null) {
-            getString(R.string.action_send_work_named, workPlace.name)
-        } else {
-            getString(R.string.action_send_work)
-        }
+        btnSendHome.setTextIfChanged(
+            if (homePlace != null) {
+                getString(R.string.action_send_home_named, homePlace.name)
+            } else {
+                getString(R.string.action_send_home)
+            },
+        )
+        btnSendWork.setTextIfChanged(
+            if (workPlace != null) {
+                getString(R.string.action_send_work_named, workPlace.name)
+            } else {
+                getString(R.string.action_send_work)
+            },
+        )
 
-        txtDriveLinkStats.text = if (snap.isConnected) {
-            val linkDetail = if (snap.linkStats.rttMs >= 0) {
+        txtDriveLinkStats.setTextIfChanged(
+            if (snap.isConnected) {
+                val linkDetail = if (snap.linkStats.rttMs >= 0) {
+                    getString(
+                        R.string.link_rtt_kbps_fmt,
+                        snap.linkQuality.label,
+                        snap.linkStats.rttMs,
+                        snap.linkStats.videoBitrateKbps,
+                    )
+                } else {
+                    getString(R.string.link_rtt_pending)
+                }
                 getString(
-                    R.string.link_rtt_kbps_fmt,
-                    snap.linkQuality.label,
-                    snap.linkStats.rttMs,
-                    snap.linkStats.videoBitrateKbps,
+                    R.string.drive_link_stats_fmt,
+                    snap.activeHost ?: snap.phase.label,
+                    snap.videoFps,
+                    snap.telemetryFps,
+                    linkDetail,
                 )
             } else {
-                getString(R.string.link_rtt_pending)
-            }
-            getString(
-                R.string.drive_link_stats_fmt,
-                snap.activeHost ?: snap.phase.label,
-                snap.videoFps,
-                snap.telemetryFps,
-                linkDetail,
-            )
-        } else {
-            getString(R.string.drive_link_stats_idle)
-        }
+                getString(R.string.drive_link_stats_idle)
+            },
+        )
 
         val unitLabel = getString(if (settings.isMetric) R.string.unit_km else R.string.unit_mi)
-        txtDriveTripSummary.text = if (snap.liveTrip.active) {
-            val distVal = if (settings.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
-            val peakG = maxOf(snap.liveTrip.peakLatG, snap.liveTrip.peakLongG)
-            getString(
-                R.string.drive_trip_summary_fmt,
-                distVal,
-                unitLabel,
-                snap.liveTrip.engagementPercent,
-                peakG,
-                snap.liveTrip.bookmarks,
-            )
-        } else {
-            getString(R.string.drive_trip_summary_idle)
-        }
+        txtDriveTripSummary.setTextIfChanged(
+            if (snap.liveTrip.active) {
+                val distVal = if (settings.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
+                val peakG = maxOf(snap.liveTrip.peakLatG, snap.liveTrip.peakLongG)
+                getString(
+                    R.string.drive_trip_summary_fmt,
+                    distVal,
+                    unitLabel,
+                    snap.liveTrip.engagementPercent,
+                    peakG,
+                    snap.liveTrip.bookmarks,
+                )
+            } else {
+                getString(R.string.drive_trip_summary_idle)
+            },
+        )
 
         val hostCount = orchestrator.settingsRepo.getSavedHosts().size
-        btnSavedHosts.text = getString(R.string.action_saved_hosts_fmt, hostCount)
-        txtTopologySummary.text = orchestrator.networkTopologySummary()
+        btnSavedHosts.setTextIfChanged(getString(R.string.action_saved_hosts_fmt, hostCount))
+        txtTopologySummary.setTextIfChanged(snap.topologySummary.ifEmpty { "Checking network…" })
 
         val insights = orchestrator.driveInsights.summary()
         val weekDist = if (settings.isMetric) insights.weekDistanceKm else insights.weekDistanceMiles
         val lifeDist = if (settings.isMetric) insights.lifetimeDistanceKm else insights.lifetimeDistanceMiles
         val mins = (insights.weekDurationSec / 60L).toInt()
-        txtInsightsSummary.text = getString(
-            R.string.insights_summary_fmt,
-            insights.weekDrives,
-            weekDist,
-            unitLabel,
-            mins,
-            insights.engagementPercent,
-            insights.lifetimeDrives,
-            lifeDist,
-            unitLabel,
+        txtInsightsSummary.setTextIfChanged(
+            getString(
+                R.string.insights_summary_fmt,
+                insights.weekDrives,
+                weekDist,
+                unitLabel,
+                mins,
+                insights.engagementPercent,
+                insights.lifetimeDrives,
+                lifeDist,
+                unitLabel,
+            ),
         )
 
         val recentEvents = orchestrator.eventRepo.listEvents()
         val recentTrips = orchestrator.driveInsights.listRecentTrips()
-        txtEventsSummary.text = getString(
-            R.string.events_summary_fmt,
-            recentEvents.size,
-            recentTrips.size,
+        txtEventsSummary.setTextIfChanged(
+            getString(
+                R.string.events_summary_fmt,
+                recentEvents.size,
+                recentTrips.size,
+            ),
         )
 
         val parked = orchestrator.settingsRepo.getParkedLocation()
         if (!settings.vehicleLocationEnabled) {
-            txtParkedSpot.text = getString(R.string.parked_spot_disabled)
+            txtParkedSpot.setTextIfChanged(getString(R.string.parked_spot_disabled))
             btnOpenParkedSpot.isEnabled = false
             btnClearParkedSpot.isEnabled = false
         } else if (parked == null) {
-            txtParkedSpot.text = getString(R.string.parked_spot_waiting)
+            txtParkedSpot.setTextIfChanged(getString(R.string.parked_spot_waiting))
             btnOpenParkedSpot.isEnabled = false
             btnClearParkedSpot.isEnabled = false
         } else {
-            val fmt = SimpleDateFormat("MMM d h:mm a", Locale.US)
-            txtParkedSpot.text = getString(
-                R.string.parked_spot_coords_fmt,
-                parked.latitude,
-                parked.longitude,
-                fmt.format(Date(parked.timestampMs)),
+            txtParkedSpot.setTextIfChanged(
+                getString(
+                    R.string.parked_spot_coords_fmt,
+                    parked.latitude,
+                    parked.longitude,
+                    parkedTimeFmt.format(Date(parked.timestampMs)),
+                ),
             )
             btnOpenParkedSpot.isEnabled = true
             btnClearParkedSpot.isEnabled = true
@@ -1126,22 +1150,26 @@ class MainActivity : AppCompatActivity() {
             ""
         }
         val browserStr = snap.browserViewUrl?.let { " | Web: $it" } ?: ""
-        diagnosticsSummary.text = getString(
-            R.string.diagnostics_summary_fmt,
-            hostStr,
-            deviceInfo,
-            snap.videoFps,
-            snap.telemetryFps,
-            modeInfo,
-            personalityStr,
-            tempStr,
-            rttStr,
-            browserStr,
+        diagnosticsSummary.setTextIfChanged(
+            getString(
+                R.string.diagnostics_summary_fmt,
+                hostStr,
+                deviceInfo,
+                snap.videoFps,
+                snap.telemetryFps,
+                modeInfo,
+                personalityStr,
+                tempStr,
+                rttStr,
+                browserStr,
+            ),
         )
-        connectionLogText.text = if (snap.connectionLog.isEmpty()) {
-            getString(R.string.connection_log_waiting)
-        } else {
-            snap.connectionLog.joinToString("\n")
-        }
+        connectionLogText.setTextIfChanged(
+            if (snap.connectionLog.isEmpty()) {
+                getString(R.string.connection_log_waiting)
+            } else {
+                snap.connectionLog.joinToString("\n")
+            },
+        )
     }
 }

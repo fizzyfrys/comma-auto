@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -33,12 +34,17 @@ class CarSurfaceRenderer(
 ) : SurfaceCallback, DefaultLifecycleObserver {
 
     private val renderer = OpenpilotCanvasRenderer()
+    private val loopLock = Any()
     private val crashGuard: CoroutineExceptionHandler = CoroutineExceptionHandler { _, t ->
         Log.e(TAG, "Render loop stopped unexpectedly; restarting in 500ms", t)
-        renderJob = null
-        scope.launch {
-            delay(500L)
-            startRenderLoopIfReady()
+        synchronized(loopLock) {
+            renderJob = null
+        }
+        if (scope.isActive) {
+            scope.launch {
+                delay(500L)
+                startRenderLoopIfReady()
+            }
         }
     }
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashGuard)
@@ -64,12 +70,22 @@ class CarSurfaceRenderer(
 
     override fun onStart(owner: LifecycleOwner) {
         orchestrator.uiState.addListener(stateListener)
+        orchestrator.uiState.addFrameListener(stateListener)
         startRenderLoopIfReady()
     }
 
     override fun onStop(owner: LifecycleOwner) {
         orchestrator.uiState.removeListener(stateListener)
+        orchestrator.uiState.removeFrameListener(stateListener)
         stopRenderLoop()
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        orchestrator.uiState.removeListener(stateListener)
+        orchestrator.uiState.removeFrameListener(stateListener)
+        stopRenderLoop()
+        dirtySignals.close()
+        scope.cancel()
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
@@ -154,23 +170,29 @@ class CarSurfaceRenderer(
         }
     }
 
-    private fun startRenderLoopIfReady() {
+    private fun startRenderLoopIfReady() = synchronized(loopLock) {
+        if (!scope.isActive) return@synchronized
         val hasSurface = synchronized(surfaceLock) { surface != null && surfaceWidth > 0 && surfaceHeight > 0 }
-        if (!hasSurface || renderJob?.isActive == true) return
+        if (!hasSurface || renderJob?.isActive == true) return@synchronized
 
         renderJob = scope.launch {
             while (isActive) {
+                val frameStartNs = System.nanoTime()
                 drawCurrentFrame()
                 // Wait up to 250ms for next state/video signal, paced to max ~30 FPS
                 withTimeoutOrNull(250L) {
                     dirtySignals.receive()
                 }
-                delay(16L)
+                val elapsedMs = (System.nanoTime() - frameStartNs) / 1_000_000L
+                val remainingMs = TARGET_FRAME_MS - elapsedMs
+                if (remainingMs > 0L) {
+                    delay(remainingMs)
+                }
             }
         }
     }
 
-    private fun stopRenderLoop() {
+    private fun stopRenderLoop() = synchronized(loopLock) {
         renderJob?.cancel()
         renderJob = null
     }
@@ -222,6 +244,7 @@ class CarSurfaceRenderer(
 
     private companion object {
         const val TAG = "CarSurfaceRenderer"
+        const val TARGET_FRAME_MS = 33L
     }
 }
 

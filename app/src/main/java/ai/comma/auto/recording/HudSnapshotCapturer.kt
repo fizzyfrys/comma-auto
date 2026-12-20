@@ -105,7 +105,7 @@ class HudSnapshotCapturer(
         width: Int = DEFAULT_WIDTH,
         height: Int = DEFAULT_HEIGHT,
         quality: Int = 88,
-    ): ByteArray {
+    ): ByteArray = synchronized(lock) {
         val w = width.coerceAtLeast(320)
         val h = height.coerceAtLeast(180)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -154,6 +154,7 @@ class HudSnapshotCapturer(
     }
 
     fun deleteSnapshot(id: String): Boolean = synchronized(lock) {
+        if (!isSafeId(id)) return@synchronized false
         val png = File(snapshotsDir, "$id.png")
         val meta = File(snapshotsDir, "$id.json")
         val deletedPng = if (png.exists()) png.delete() else true
@@ -175,9 +176,14 @@ class HudSnapshotCapturer(
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = resolver.insert(collection, values) ?: return null
         return try {
-            resolver.openOutputStream(uri)?.use { out ->
+            val stream = resolver.openOutputStream(uri)
+            if (stream == null) {
+                runCatching { resolver.delete(uri, null, null) }
+                return null
+            }
+            stream.use { out ->
                 src.inputStream().use { input -> input.copyTo(out) }
-            } ?: return null
+            }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -201,8 +207,17 @@ class HudSnapshotCapturer(
             put("roadName", snap.roadName)
             put("speedText", snap.speedText)
         }
-        metaFile.writeText(json.toString(2))
+        val payload = json.toString(2)
+        val tmpFile = File(snapshotsDir, "${snap.id}.json.tmp")
+        tmpFile.writeText(payload)
+        if (!tmpFile.renameTo(metaFile)) {
+            metaFile.writeText(payload)
+            tmpFile.delete()
+        }
     }
+
+    private fun isSafeId(id: String): Boolean =
+        id.isNotEmpty() && !id.contains('/') && !id.contains('\\') && !id.contains("..")
 
     private fun pruneOldSnapshotsLocked() {
         val all = listSnapshots()

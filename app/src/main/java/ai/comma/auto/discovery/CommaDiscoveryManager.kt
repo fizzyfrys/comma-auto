@@ -5,12 +5,17 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -21,7 +26,9 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DiscoveredCommaDevice(
     val host: String,
@@ -113,101 +120,154 @@ class CommaDiscoveryManager(
     private suspend fun discoverViaMdns(timeoutMs: Long): DiscoveredCommaDevice? {
         val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
         val result = CompletableDeferred<DiscoveredCommaDevice?>()
+        val discoveryStarted = AtomicBoolean(false)
+        val resolving = AtomicBoolean(false)
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) = Unit
+            override fun onDiscoveryStarted(regType: String) {
+                discoveryStarted.set(true)
+            }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 val name = serviceInfo.serviceName ?: return
-                if (!name.startsWith("comma", ignoreCase = true)) return
-                @Suppress("DEPRECATION")
-                nsdManager.resolveService(
-                    serviceInfo,
-                    object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-                        override fun onServiceResolved(resolved: NsdServiceInfo) {
-                            @Suppress("DEPRECATION")
-                            val host = resolved.host?.hostAddress ?: return
-                            if (!result.isCompleted) {
-                                result.complete(
-                                    DiscoveredCommaDevice(
-                                        host = host,
-                                        displayName = extractMdnsDisplayName(resolved.serviceName, host),
-                                        source = "mDNS",
-                                    ),
-                                )
+                if (!name.startsWith("comma", ignoreCase = true) || result.isCompleted) return
+                if (!resolving.compareAndSet(false, true)) return
+                try {
+                    @Suppress("DEPRECATION")
+                    nsdManager.resolveService(
+                        serviceInfo,
+                        object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                                resolving.set(false)
                             }
-                        }
-                    },
-                )
+
+                            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                resolving.set(false)
+                                @Suppress("DEPRECATION")
+                                val addr = resolved.host ?: return
+                                val host = addr.hostAddress ?: return
+                                if (host.contains('%')) return
+                                if (addr !is Inet4Address && addr.isLinkLocalAddress) return
+                                if (!result.isCompleted) {
+                                    result.complete(
+                                        DiscoveredCommaDevice(
+                                            host = host,
+                                            displayName = extractMdnsDisplayName(resolved.serviceName, host),
+                                            source = "mDNS",
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                } catch (_: Exception) {
+                    resolving.set(false)
+                }
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
-            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) {
+                discoveryStarted.set(false)
+            }
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                discoveryStarted.set(false)
                 if (!result.isCompleted) result.complete(null)
             }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                discoveryStarted.set(false)
+            }
         }
 
         return try {
             nsdManager.discoverServices("_ssh._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            discoveryStarted.set(true)
             withTimeoutOrNull(timeoutMs) { result.await() }
         } catch (_: Exception) {
             null
         } finally {
+            if (discoveryStarted.getAndSet(false)) {
+                try {
+                    nsdManager.stopServiceDiscovery(listener)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private suspend fun discoverViaUdpBroadcast(timeoutMs: Long): DiscoveredCommaDevice? =
+        withContext(Dispatchers.IO) {
             try {
-                nsdManager.stopServiceDiscovery(listener)
+                DatagramSocket().use { socket ->
+                    val reg = coroutineContext[Job]?.invokeOnCompletion {
+                        runCatching { socket.close() }
+                    }
+                    try {
+                        socket.broadcast = true
+                        socket.soTimeout = timeoutMs.toInt()
+                        val probeBytes = "COMMAVIEW_DISCOVER_V1".toByteArray(StandardCharsets.UTF_8)
+                        val packet = DatagramPacket(
+                            probeBytes,
+                            probeBytes.size,
+                            InetAddress.getByName("255.255.255.255"),
+                            5004,
+                        )
+                        socket.send(packet)
+
+                        val recvBuf = ByteArray(1024)
+                        val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
+                        socket.receive(recvPacket)
+                        val host = recvPacket.address?.hostAddress ?: return@withContext null
+                        val body = String(recvPacket.data, 0, recvPacket.length, StandardCharsets.UTF_8)
+                        val deviceType = runCatching { JSONObject(body).optString("deviceType", "") }.getOrDefault("")
+                        val label = if (deviceType.isNotEmpty()) "$deviceType ($host)" else "comma ($host)"
+                        DiscoveredCommaDevice(host = host, displayName = label, source = "udp-5004")
+                    } finally {
+                        reg?.dispose()
+                    }
+                }
             } catch (_: Exception) {
+                null
             }
         }
-    }
 
-    private fun discoverViaUdpBroadcast(timeoutMs: Long): DiscoveredCommaDevice? {
-        return try {
-            DatagramSocket().use { socket ->
-                socket.broadcast = true
-                socket.soTimeout = timeoutMs.toInt()
-                val probeBytes = "COMMAVIEW_DISCOVER_V1".toByteArray(StandardCharsets.UTF_8)
-                val packet = DatagramPacket(
-                    probeBytes,
-                    probeBytes.size,
-                    InetAddress.getByName("255.255.255.255"),
-                    5004,
-                )
-                socket.send(packet)
-
-                val recvBuf = ByteArray(1024)
-                val recvPacket = DatagramPacket(recvBuf, recvBuf.size)
-                socket.receive(recvPacket)
-                val host = recvPacket.address?.hostAddress ?: return null
-                val body = String(recvPacket.data, 0, recvPacket.length, StandardCharsets.UTF_8)
-                val deviceType = runCatching { JSONObject(body).optString("deviceType", "") }.getOrDefault("")
-                val label = if (deviceType.isNotEmpty()) "$deviceType ($host)" else "comma ($host)"
-                DiscoveredCommaDevice(host = host, displayName = label, source = "udp-5004")
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private suspend fun probeBatch(
+    internal suspend fun probeBatch(
         hosts: List<String>,
         port: Int,
         timeoutMs: Int,
         maxConcurrency: Int = 16,
     ): String? = coroutineScope {
-        val semaphore = Semaphore(maxConcurrency)
-        val jobs = hosts.map { host ->
-            async(Dispatchers.IO) {
-                semaphore.acquire()
+        if (hosts.isEmpty()) return@coroutineScope null
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        val winner = CompletableDeferred<String?>()
+        val batchJob = Job(coroutineContext[Job])
+        batchJob.invokeOnCompletion {
+            if (!winner.isCompleted) winner.complete(null)
+        }
+        val remaining = AtomicInteger(hosts.size)
+
+        for (host in hosts) {
+            if (winner.isCompleted) break
+            launch(batchJob + Dispatchers.IO) {
                 try {
-                    if (apiClient.probeWebrtcd(host, port, timeoutMs)) host else null
+                    semaphore.withPermit {
+                        if (isActive && !winner.isCompleted && apiClient.probeWebrtcdAsync(host, port, timeoutMs)) {
+                            if (winner.complete(host)) {
+                                batchJob.cancel()
+                            }
+                        }
+                    }
                 } finally {
-                    semaphore.release()
+                    if (remaining.decrementAndGet() == 0 && !winner.isCompleted) {
+                        winner.complete(null)
+                    }
                 }
             }
         }
-        jobs.awaitAll().firstOrNull { it != null }
+
+        try {
+            winner.await()
+        } finally {
+            batchJob.cancel()
+        }
     }
 
     private fun collectInterfaceIpv4Pairs(): List<Pair<String, String>> {
@@ -280,10 +340,11 @@ class CommaDiscoveryManager(
 
     private fun readIpNeighFallback(): List<String> {
         val out = ArrayList<String>()
+        var proc: Process? = null
         try {
-            val proc = ProcessBuilder("ip", "neigh", "show").redirectErrorStream(true).start()
+            proc = ProcessBuilder("ip", "neigh", "show").redirectErrorStream(true).start()
             val lines = proc.inputStream.bufferedReader().readLines()
-            proc.waitFor()
+            proc.waitFor(2, TimeUnit.SECONDS)
             for (line in lines) {
                 if (line.contains("FAILED", ignoreCase = true) || line.contains("INCOMPLETE", ignoreCase = true)) {
                     continue
@@ -294,6 +355,8 @@ class CommaDiscoveryManager(
                 }
             }
         } catch (_: Exception) {
+        } finally {
+            runCatching { proc?.destroyForcibly() }
         }
         return out
     }
@@ -387,7 +450,10 @@ class CommaDiscoveryManager(
         internal fun subnetPrefix24(ip: String): String? {
             val parts = ip.trim().split('.')
             if (parts.size != 4) return null
-            if (parts.any { it.toIntOrNull() == null }) return null
+            for (part in parts) {
+                val octet = part.toIntOrNull() ?: return null
+                if (octet !in 0..255) return null
+            }
             return "${parts[0]}.${parts[1]}.${parts[2]}"
         }
 

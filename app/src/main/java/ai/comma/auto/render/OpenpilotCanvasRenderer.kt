@@ -63,6 +63,39 @@ class OpenpilotCanvasRenderer {
     }
     private val pathObj = Path()
     private val arcRect = RectF()
+    private val safeRectScratch = RectF()
+    private val insetRectScratch = RectF()
+    private val modelContentRect = RectF()
+    private val modelClipRect = RectF()
+    private val bannerRectScratch = RectF()
+
+    private val typefaceBold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    private val typefaceNormal = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    private val typefaceMonoBold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+    private val typefaceMonoNormal = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+
+    private var cachedDemoW: Float = -1f
+    private var cachedDemoH: Float = -1f
+    private var cachedSkyShader: LinearGradient? = null
+    private var cachedRoadShader: LinearGradient? = null
+
+    private var cachedHeaderTop: Float = Float.NaN
+    private var cachedHeaderHeight: Float = Float.NaN
+    private var cachedHeaderShader: LinearGradient? = null
+
+    private val clockCalendar = Calendar.getInstance()
+    private val clockDate = Date()
+    private val clockFmt24 = SimpleDateFormat("HH:mm", Locale.US)
+    private val clockFmt12 = SimpleDateFormat("h:mm a", Locale.US)
+    private var cachedNightMinute: Long = Long.MIN_VALUE
+    private var cachedAutoNight: Boolean = false
+    private var cachedClockMinute: Long = Long.MIN_VALUE
+    private var cachedClockMode: ClockMode? = null
+    private var cachedClockStr: String = ""
+
+    private val expHsl = FloatArray(3)
+    private var expStops = FloatArray(64)
+    private var expColors = IntArray(64)
 
     /** Clock used for animations and automatic night dimming; overridable for tests. */
     var timeProvider: () -> Long = { System.currentTimeMillis() }
@@ -81,8 +114,8 @@ class OpenpilotCanvasRenderer {
     ) {
         if (width <= 0 || height <= 0) return
 
-        val safeRect = computeSafeRect(width, height, visibleArea)
-        val insetRect = computeSafeRect(width, height, stableArea ?: visibleArea)
+        val safeRect = computeSafeRect(width, height, visibleArea, safeRectScratch)
+        val insetRect = computeSafeRect(width, height, stableArea ?: visibleArea, insetRectScratch)
         val hudScale = min(safeRect.height() / 1080f, safeRect.width() / 1440f).coerceIn(0.28f, 2.5f)
         val isCompactTile = (safeRect.width() / safeRect.height().coerceAtLeast(1f)) < 1.35f || safeRect.width() < 560f
         val detailedActive = !isPipMode && snapshot.hudLayout == HudLayout.DETAILED
@@ -166,21 +199,29 @@ class OpenpilotCanvasRenderer {
         NightMode.OFF -> false
         NightMode.ALWAYS -> true
         NightMode.AUTO -> systemNightMode ?: run {
-            val cal = Calendar.getInstance().apply { timeInMillis = timeProvider() }
-            val hour = cal.get(Calendar.HOUR_OF_DAY)
-            hour >= 19 || hour < 6
+            val nowMs = timeProvider()
+            val minute = nowMs / 60_000L
+            if (minute != cachedNightMinute) {
+                clockCalendar.timeInMillis = nowMs
+                val hour = clockCalendar.get(Calendar.HOUR_OF_DAY)
+                cachedAutoNight = hour >= 19 || hour < 6
+                cachedNightMinute = minute
+            }
+            cachedAutoNight
         }
     }
 
-    private fun computeSafeRect(width: Int, height: Int, visibleArea: Rect?): RectF {
+    private fun computeSafeRect(width: Int, height: Int, visibleArea: Rect?, out: RectF): RectF {
         if (visibleArea == null || visibleArea.isEmpty) {
-            return RectF(0f, 0f, width.toFloat(), height.toFloat())
+            out.set(0f, 0f, width.toFloat(), height.toFloat())
+            return out
         }
         val left = visibleArea.left.coerceIn(0, width - 1).toFloat()
         val top = visibleArea.top.coerceIn(0, height - 1).toFloat()
         val right = visibleArea.right.coerceIn(left.toInt() + 1, width).toFloat()
         val bottom = visibleArea.bottom.coerceIn(top.toInt() + 1, height).toFloat()
-        return RectF(left, top, right, bottom)
+        out.set(left, top, right, bottom)
+        return out
     }
 
     private fun drawCoverBitmap(canvas: Canvas, bitmap: Bitmap, dstW: Float, dstH: Float) {
@@ -215,26 +256,32 @@ class OpenpilotCanvasRenderer {
 
     private fun drawDemoBackdrop(canvas: Canvas, w: Float, h: Float) {
         val horizonY = h * 0.44f
-        fillPaint.shader = LinearGradient(
-            0f,
-            0f,
-            0f,
-            horizonY,
-            intArrayOf(0xFF0A1424.toInt(), 0xFF182A44.toInt(), 0xFF283E59.toInt()),
-            floatArrayOf(0f, 0.7f, 1f),
-            Shader.TileMode.CLAMP,
-        )
+        if (w != cachedDemoW || h != cachedDemoH || cachedSkyShader == null || cachedRoadShader == null) {
+            cachedDemoW = w
+            cachedDemoH = h
+            cachedSkyShader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                horizonY,
+                intArrayOf(0xFF0A1424.toInt(), 0xFF182A44.toInt(), 0xFF283E59.toInt()),
+                floatArrayOf(0f, 0.7f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            cachedRoadShader = LinearGradient(
+                0f,
+                horizonY,
+                0f,
+                h,
+                intArrayOf(0xFF1E222A.toInt(), 0xFF13161C.toInt(), 0xFF0B0D11.toInt()),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        fillPaint.shader = cachedSkyShader
         canvas.drawRect(0f, 0f, w, horizonY, fillPaint)
 
-        fillPaint.shader = LinearGradient(
-            0f,
-            horizonY,
-            0f,
-            h,
-            intArrayOf(0xFF1E222A.toInt(), 0xFF13161C.toInt(), 0xFF0B0D11.toInt()),
-            floatArrayOf(0f, 0.5f, 1f),
-            Shader.TileMode.CLAMP,
-        )
+        fillPaint.shader = cachedRoadShader
         canvas.drawRect(0f, horizonY, w, h, fillPaint)
         fillPaint.shader = null
 
@@ -254,10 +301,11 @@ class OpenpilotCanvasRenderer {
         val transform = CameraProjector.calcFrameMatrix(screenW, screenH, snapshot)
         if (CameraProjector.isZeroTransform(transform)) return
 
-        val contentRect = RectF(0f, 0f, screenW, screenH)
-        val clipRegion = RectF(contentRect).apply {
-            inset(-CameraProjector.CLIP_MARGIN, -CameraProjector.CLIP_MARGIN)
-        }
+        modelContentRect.set(0f, 0f, screenW, screenH)
+        val contentRect = modelContentRect
+        modelClipRect.set(contentRect)
+        modelClipRect.inset(-CameraProjector.CLIP_MARGIN, -CameraProjector.CLIP_MARGIN)
+        val clipRegion = modelClipRect
         val pathOffsetZ = if (snapshot.calibHeight.isNotEmpty()) {
             snapshot.calibHeight[0]
         } else {
@@ -265,21 +313,26 @@ class OpenpilotCanvasRenderer {
         }
 
         val pathX = snapshot.pathX
-        var maxDist = pathX.last().coerceIn(CameraProjector.MIN_DRAW_DISTANCE, CameraProjector.MAX_DRAW_DISTANCE)
-        val maxIdx = CameraProjector.getPathLengthIdx(snapshot.laneLineX[0], maxDist)
+        var maxDist = if (pathX.isNotEmpty()) {
+            pathX.last().coerceIn(CameraProjector.MIN_DRAW_DISTANCE, CameraProjector.MAX_DRAW_DISTANCE)
+        } else {
+            CameraProjector.MIN_DRAW_DISTANCE
+        }
 
         // Lane lines (4x)
         for (i in 0 until 4) {
             val prob = snapshot.laneLineProbs.getOrElse(i) { 0.0 }
+            val laneX = snapshot.laneLineX[i]
+            val laneMaxIdx = CameraProjector.getPathLengthIdx(laneX, maxDist)
             val poly = CameraProjector.mapLineToPolygon(
                 transform = transform,
                 clipRegion = clipRegion,
-                xList = snapshot.laneLineX[i],
+                xList = laneX,
                 yList = snapshot.laneLineY[i],
                 zList = snapshot.laneLineZ[i],
                 yOff = 0.045 * prob.coerceIn(0.0, 1.0),
                 zOff = 0.0,
-                maxIdx = maxIdx,
+                maxIdx = laneMaxIdx,
                 maxDistance = maxDist,
             )
             if (poly.size >= 3) {
@@ -290,15 +343,17 @@ class OpenpilotCanvasRenderer {
 
         // Road edges (2x)
         for (i in 0 until 2) {
+            val edgeX = snapshot.roadEdgeX[i]
+            val edgeMaxIdx = CameraProjector.getPathLengthIdx(edgeX, maxDist)
             val poly = CameraProjector.mapLineToPolygon(
                 transform = transform,
                 clipRegion = clipRegion,
-                xList = snapshot.roadEdgeX[i],
+                xList = edgeX,
                 yList = snapshot.roadEdgeY[i],
                 zList = snapshot.roadEdgeZ[i],
                 yOff = 0.045,
                 zOff = 0.0,
-                maxIdx = maxIdx,
+                maxIdx = edgeMaxIdx,
                 maxDistance = maxDist,
             )
             if (poly.size >= 3) {
@@ -460,9 +515,12 @@ class OpenpilotCanvasRenderer {
             drawPolygon(canvas, poly, 0x33FFFFFF)
             return
         }
-        val colors = ArrayList<Int>(maxLen)
-        val stops = ArrayList<Float>(maxLen)
-        val hsl = FloatArray(3)
+        if (maxLen > expStops.size) {
+            expStops = FloatArray(maxLen)
+            expColors = IntArray(maxLen)
+        }
+        val hsl = expHsl
+        var count = 0
 
         for (i in 0 until maxLen) {
             val trackY = poly[i].y
@@ -478,14 +536,26 @@ class OpenpilotCanvasRenderer {
             hsl[0] = hue
             hsl[1] = sv.coerceIn(0f, 1f)
             hsl[2] = v.coerceIn(0f, 1f)
-            colors.add(Color.HSVToColor((alpha * 255f).roundToInt().coerceIn(0, 255), hsl))
-            stops.add(linGradPoint)
+            expColors[count] = Color.HSVToColor((alpha * 255f).roundToInt().coerceIn(0, 255), hsl)
+            expStops[count] = linGradPoint
+            count++
         }
 
-        if (colors.size >= 2) {
-            val pairs = colors.indices.map { stops[it] to colors[it] }.sortedBy { it.first }
-            val sortedStops = FloatArray(pairs.size) { pairs[it].first }
-            val sortedColors = IntArray(pairs.size) { pairs[it].second }
+        if (count >= 2) {
+            for (i in 1 until count) {
+                val stop = expStops[i]
+                val color = expColors[i]
+                var j = i - 1
+                while (j >= 0 && expStops[j] > stop) {
+                    expStops[j + 1] = expStops[j]
+                    expColors[j + 1] = expColors[j]
+                    j--
+                }
+                expStops[j + 1] = stop
+                expColors[j + 1] = color
+            }
+            val sortedStops = if (count == expStops.size) expStops else expStops.copyOf(count)
+            val sortedColors = if (count == expColors.size) expColors else expColors.copyOf(count)
             drawGradientPolygon(canvas, poly, sortedColors, sortedStops)
         } else {
             drawPolygon(canvas, poly, 0x33FFFFFF)
@@ -538,7 +608,7 @@ class OpenpilotCanvasRenderer {
 
             textPaint.textSize = max(12f, 28f * scale)
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             val pillW = textPaint.measureText(distLabel) + 24f * scale
             val pillH = 38f * scale
             val pillRect = RectF(
@@ -570,7 +640,7 @@ class OpenpilotCanvasRenderer {
         textPaint.color = Color.WHITE
         textPaint.textSize = max(14f, 34f * scale)
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         val yOffset = (proj.chevron.maxOf { it.y }) + textPaint.textSize * 1.15f
         canvas.drawText(distLabel, pt.x, yOffset, textPaint)
     }
@@ -611,7 +681,7 @@ class OpenpilotCanvasRenderer {
         val speedStr = "${snapshot.displaySpeed.roundToInt()} ${if (snapshot.isMetric) "km/h" else "mph"}"
         val maxStr = if (snapshot.isCruiseSet) "  MAX ${snapshot.setSpeed.roundToInt()}" else ""
         val text = speedStr + maxStr
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(14f, 44f * scale)
         textPaint.textAlign = Paint.Align.CENTER
         val w = textPaint.measureText(text) + 42f * scale
@@ -638,16 +708,22 @@ class OpenpilotCanvasRenderer {
         showTelemetryBadges: Boolean,
     ) {
         val headerHeight = 300f * scale
-        fillPaint.shader = LinearGradient(
-            0f,
-            safeRect.top,
-            0f,
-            safeRect.top + headerHeight,
-            0x80000000.toInt(),
-            0x00000000,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(safeRect.left, safeRect.top, safeRect.right, safeRect.top + headerHeight, fillPaint)
+        val headerTop = safeRect.top
+        if (headerTop != cachedHeaderTop || headerHeight != cachedHeaderHeight || cachedHeaderShader == null) {
+            cachedHeaderTop = headerTop
+            cachedHeaderHeight = headerHeight
+            cachedHeaderShader = LinearGradient(
+                0f,
+                headerTop,
+                0f,
+                headerTop + headerHeight,
+                0x80000000.toInt(),
+                0x00000000,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        fillPaint.shader = cachedHeaderShader
+        canvas.drawRect(safeRect.left, headerTop, safeRect.right, headerTop + headerHeight, fillPaint)
         fillPaint.shader = null
 
         val hasRoad = snapshot.hudSections.showRoadName && snapshot.roadName.isNotEmpty()
@@ -697,7 +773,7 @@ class OpenpilotCanvasRenderer {
             }
 
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             textPaint.color = labelColor
             textPaint.textSize = max(14f, 40f * scale)
             canvas.drawText(topLabel, boxRect.centerX(), boxRect.top + boxH * 0.34f, textPaint)
@@ -713,7 +789,7 @@ class OpenpilotCanvasRenderer {
                 val pillH = 50f * scale
                 val pillAccent = if (!snapshot.allowThrottle) 0xFFFF9E40.toInt() else COLOR_LAT_CYAN
                 textPaint.textAlign = Paint.Align.CENTER
-                textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textPaint.typeface = typefaceBold
                 textPaint.textSize = max(11f, 30f * scale)
                 val pillW = max(boxW, textPaint.measureText(autoText) + 32f * scale)
                 val pillRect = RectF(
@@ -757,12 +833,12 @@ class OpenpilotCanvasRenderer {
         val speedText = "${snapshot.displaySpeed.roundToInt()}"
         val unitText = if (snapshot.isMetric) "km/h" else "mph"
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.color = Color.WHITE
         textPaint.textSize = max(36f, 172f * scale)
         canvas.drawText(speedText, safeRect.centerX(), safeRect.top + 178f * scale + speedOffsetY, textPaint)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textPaint.typeface = typefaceNormal
         textPaint.color = 0xCCFFFFFF.toInt()
         textPaint.textSize = max(14f, 58f * scale)
         canvas.drawText(unitText, safeRect.centerX(), safeRect.top + 242f * scale + speedOffsetY, textPaint)
@@ -798,7 +874,7 @@ class OpenpilotCanvasRenderer {
         compassCardinal: String,
         bearingDeg: Double,
     ) {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(11f, 30f * scale)
         val maxW = safeRect.width() * 0.44f
         val padH = 26f * scale
@@ -897,7 +973,7 @@ class OpenpilotCanvasRenderer {
             canvas.drawCircle(cx, cy, r - strokePaint.strokeWidth * 0.5f, strokePaint)
 
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             textPaint.color = Color.argb(pulseAlpha, Color.red(signColor), Color.green(signColor), Color.blue(signColor))
             textPaint.textSize = max(20f, 78f * scale)
             canvas.drawText(valText, cx, cy + textPaint.textSize * 0.35f, textPaint)
@@ -913,7 +989,7 @@ class OpenpilotCanvasRenderer {
             canvas.drawRoundRect(innerRect, corner * 0.72f, corner * 0.72f, strokePaint)
 
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             textPaint.color = Color.argb(pulseAlpha, 20, 22, 26)
             if (resolvedStyle == SpeedLimitStyle.CANADA_MAX) {
                 textPaint.textSize = max(10f, 24f * scale)
@@ -934,7 +1010,7 @@ class OpenpilotCanvasRenderer {
         if (offsetConverted != 0) {
             val badgeText = if (offsetConverted > 0) "+$offsetConverted" else "$offsetConverted"
             textPaint.textSize = max(9f, 22f * scale)
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             val bw = max(46f * scale, textPaint.measureText(badgeText) + 16f * scale)
             val bh = 34f * scale
             val badgeRect = RectF(signRect.right - bw * 0.75f, signRect.bottom - bh * 0.75f, signRect.right + bw * 0.25f, signRect.bottom + bh * 0.25f)
@@ -954,7 +1030,7 @@ class OpenpilotCanvasRenderer {
             val nextDist = formatDistanceShort(snapshot.speedLimitAheadDistanceM, snapshot.isMetric)
             val chipText = "$nextLimit \u00B7 $nextDist"
             textPaint.textSize = max(9f, 24f * scale)
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             val chipW = max(signW, textPaint.measureText(chipText) + 22f * scale)
             val chipH = 42f * scale
             val chipRect = RectF(
@@ -1012,7 +1088,7 @@ class OpenpilotCanvasRenderer {
         val textLeft = rect.left + 86f * scale
         val maxTextW = rect.right - textLeft - 16f * scale
         textPaint.textAlign = Paint.Align.LEFT
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.color = COLOR_LAT_CYAN
         textPaint.textSize = max(12f, 32f * scale)
         val distText = formatDistanceShort(snapshot.navManeuverDistanceM, snapshot.isMetric)
@@ -1106,7 +1182,7 @@ class OpenpilotCanvasRenderer {
         val gap = 6f * scale
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = max(9f, 20f * scale)
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         lanes.take(6).forEachIndexed { idx, lane ->
             val x = startX + idx * (boxW + gap)
             val r = RectF(x, top, x + boxW, top + boxH)
@@ -1127,7 +1203,7 @@ class OpenpilotCanvasRenderer {
         val secs = durationSec % 60
         val label = String.format(Locale.US, "\u25CF REC %02d:%02d", mins, secs)
         textPaint.textSize = max(10f, 24f * scale)
-        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textPaint.typeface = typefaceMonoBold
         textPaint.textAlign = Paint.Align.CENTER
         val w = textPaint.measureText(label) + 28f * scale
         val h = 42f * scale
@@ -1218,7 +1294,7 @@ class OpenpilotCanvasRenderer {
         val pillH = 66f * scale
 
         textPaint.textSize = max(12f, 34f * scale)
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         val statusW = textPaint.measureText(statusLabel) + padH * 2f
         val statusRect = RectF(right - statusW, top, right, top + pillH)
 
@@ -1265,7 +1341,7 @@ class OpenpilotCanvasRenderer {
         }
 
         textPaint.textSize = max(9f, 25f * scale)
-        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        textPaint.typeface = typefaceMonoNormal
         var prefixW = textPaint.measureText(prefixText)
         var rttW = if (rttText.isNotEmpty()) textPaint.measureText(rttText) else 0f
         var tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
@@ -1335,13 +1411,13 @@ class OpenpilotCanvasRenderer {
 
             textPaint.color = Color.WHITE
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             val fontSize1 = if (alertText1.length > 15) 118f * scale else 156f * scale
             textPaint.textSize = max(24f, fontSize1)
             canvas.drawText(alertText1, safeRect.centerX(), safeRect.centerY() - 24f * scale, textPaint)
 
             if (alertText2.isNotEmpty()) {
-                textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                textPaint.typeface = typefaceNormal
                 textPaint.textSize = max(16f, 76f * scale)
                 canvas.drawText(alertText2, safeRect.centerX(), safeRect.centerY() + 82f * scale, textPaint)
             }
@@ -1364,13 +1440,16 @@ class OpenpilotCanvasRenderer {
         val torqueRaise = if (snapshot.hudLayout != HudLayout.MINIMAL && snapshot.hudSections.showTorqueBar) 74f * scale else 0f
         val bottomEdge = insetRect.bottom - bottomBarReserve - margin - torqueRaise
         val bannerH = (if (alertSize == OpenpilotUiState.ALERT_SIZE_SMALL) 156f else 212f) * scale
-        val rightEdge = max(reserveLeft + 260f * scale, reserveRight)
-        val bannerRect = RectF(
-            reserveLeft,
+        val minRight = min(insetRect.right - margin, reserveLeft + 260f * scale)
+        val rightEdge = max(minRight, reserveRight).coerceAtMost(insetRect.right - margin)
+        val leftEdge = min(reserveLeft, (rightEdge - 160f * scale).coerceAtLeast(insetRect.left + margin))
+        bannerRectScratch.set(
+            leftEdge,
             bottomEdge - bannerH,
             rightEdge,
             bottomEdge,
         )
+        val bannerRect = bannerRectScratch
         val radius = 28f * scale
 
         fillPaint.color = bgColor
@@ -1379,14 +1458,14 @@ class OpenpilotCanvasRenderer {
         val maxTextW = (bannerRect.width() - 40f * scale).coerceAtLeast(100f)
         textPaint.color = Color.WHITE
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         if (alertSize == OpenpilotUiState.ALERT_SIZE_SMALL || alertText2.isEmpty()) {
             textPaint.textSize = fitTextSize(alertText1, max(18f, 62f * scale), maxTextW)
             canvas.drawText(alertText1, bannerRect.centerX(), bannerRect.centerY() + textPaint.textSize * 0.35f, textPaint)
         } else {
             textPaint.textSize = fitTextSize(alertText1, max(18f, 68f * scale), maxTextW)
             canvas.drawText(alertText1, bannerRect.centerX(), bannerRect.centerY() - 16f * scale, textPaint)
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            textPaint.typeface = typefaceNormal
             textPaint.textSize = fitTextSize(alertText2, max(13f, 44f * scale), maxTextW)
             canvas.drawText(alertText2, bannerRect.centerX(), bannerRect.centerY() + 50f * scale, textPaint)
         }
@@ -1631,7 +1710,7 @@ class OpenpilotCanvasRenderer {
 
         // Readout badge directly beneath circle
         val label = String.format(Locale.US, "%.2fG", totalG)
-        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        textPaint.typeface = typefaceMonoBold
         textPaint.textSize = max(9f, 22f * scale)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = 0xEAFFFFFF.toInt()
@@ -1655,7 +1734,7 @@ class OpenpilotCanvasRenderer {
 
         val h = 56f * scale
         val top = bottom - h
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 23f * scale)
         val padH = 20f * scale
         val dotSpace = 20f * scale
@@ -1716,7 +1795,7 @@ class OpenpilotCanvasRenderer {
     }
 
     private fun drawCenterPill(canvas: Canvas, cx: Float, top: Float, scale: Float, label: String, accent: Int) {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(12f, 36f * scale)
         textPaint.textAlign = Paint.Align.CENTER
         val padH = 30f * scale
@@ -1844,7 +1923,7 @@ class OpenpilotCanvasRenderer {
         val personality = snapshot.personality ?: return
         val h = 74f * scale
         val top = bottom - h
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(11f, 30f * scale)
         textPaint.textAlign = Paint.Align.LEFT
         val barsW = 54f * scale
@@ -2144,7 +2223,7 @@ class OpenpilotCanvasRenderer {
         fillPaint.color = 0xBD101318.toInt()
         canvas.drawRoundRect(rect, 14f * scale, 14f * scale, fillPaint)
 
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = typefaceBold
         textPaint.textSize = max(9f, 21f * scale)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = 0xFF9BA6B8.toInt()
@@ -2176,9 +2255,16 @@ class OpenpilotCanvasRenderer {
 
         val cells = ArrayList<Triple<String, String, Int>>(9)
         if (snapshot.clockMode != ClockMode.OFF) {
-            val pattern = if (snapshot.clockMode == ClockMode.HOUR_24) "HH:mm" else "h:mm a"
-            val clockStr = SimpleDateFormat(pattern, Locale.US).format(Date(timeProvider()))
-            cells.add(Triple("", clockStr, Color.WHITE))
+            val nowMs = timeProvider()
+            val minute = nowMs / 60_000L
+            if (minute != cachedClockMinute || snapshot.clockMode != cachedClockMode) {
+                val fmt = if (snapshot.clockMode == ClockMode.HOUR_24) clockFmt24 else clockFmt12
+                clockDate.time = nowMs
+                cachedClockStr = fmt.format(clockDate)
+                cachedClockMinute = minute
+                cachedClockMode = snapshot.clockMode
+            }
+            cells.add(Triple("", cachedClockStr, Color.WHITE))
         }
         val cpuTemp = if (snapshot.cpuTempC > 0.0) "${snapshot.cpuTempC.roundToInt()}°C" else "–"
         val memStr = if (snapshot.deviceSeen && snapshot.memoryUsagePercent > 0) "${snapshot.memoryUsagePercent}%" else "–"
@@ -2213,7 +2299,7 @@ class OpenpilotCanvasRenderer {
             if (cell.second == "__WIFI__") {
                 drawWifiBars(canvas, cx, cy, scale, snapshot.networkStrengthBars)
             } else if (cell.first.isEmpty()) {
-                textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textPaint.typeface = typefaceBold
                 textPaint.textSize = max(10f, 26f * scale)
                 textPaint.color = cell.third
                 textPaint.textAlign = Paint.Align.CENTER
@@ -2221,7 +2307,7 @@ class OpenpilotCanvasRenderer {
             } else {
                 val label = "${cell.first} "
                 textPaint.textSize = max(8f, 18f * scale)
-                textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textPaint.typeface = typefaceBold
                 val lw = textPaint.measureText(label)
                 textPaint.textSize = max(10f, 23f * scale)
                 val vw = textPaint.measureText(cell.second)
@@ -2265,7 +2351,7 @@ class OpenpilotCanvasRenderer {
         canvas.drawRect(safeRect, fillPaint)
 
         textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+        textPaint.typeface = typefaceNormal
         textPaint.color = 0xDDFFFFFF.toInt()
         textPaint.textSize = max(20f, 56f * scale)
         val title = when (snapshot.phase) {
@@ -2280,7 +2366,7 @@ class OpenpilotCanvasRenderer {
         if (snapshot.topologySummary.isNotEmpty()) {
             val isWarn = snapshot.topologySummary.contains("P2P only", ignoreCase = true) ||
                 snapshot.topologySummary.contains("No local Wi-Fi", ignoreCase = true)
-            textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textPaint.typeface = typefaceBold
             textPaint.color = if (isWarn) 0xFFFFCA28.toInt() else 0xFF80D8A6.toInt()
             textPaint.textSize = max(11f, 25f * scale)
             canvas.drawText(snapshot.topologySummary, safeRect.centerX(), y, textPaint)
@@ -2288,7 +2374,7 @@ class OpenpilotCanvasRenderer {
         }
 
         val logs = snapshot.connectionLog.takeLast(6)
-        textPaint.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        textPaint.typeface = typefaceMonoNormal
         textPaint.color = 0x88FFFFFF.toInt()
         textPaint.textSize = max(11f, 26f * scale)
         for (line in logs) {
@@ -2338,12 +2424,11 @@ class OpenpilotCanvasRenderer {
     }
 
     private fun ellipsizeText(text: String, maxWidth: Float): String {
-        if (textPaint.measureText(text) <= maxWidth) return text
-        var end = text.length
-        while (end > 1 && textPaint.measureText("${text.substring(0, end)}…") > maxWidth) {
-            end--
-        }
-        return "${text.substring(0, end)}…"
+        if (text.isEmpty() || textPaint.measureText(text) <= maxWidth) return text
+        val ellipsisW = textPaint.measureText("…")
+        val avail = (maxWidth - ellipsisW).coerceAtLeast(0f)
+        val count = textPaint.breakText(text, true, avail, null).coerceIn(1, text.length)
+        return "${text.substring(0, count)}…"
     }
 
     private fun formatAngle(deg: Double): String {

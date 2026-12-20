@@ -70,7 +70,6 @@ class TripHistoryActivity : AppCompatActivity() {
         btnFilterSafety.setOnClickListener { setFilter(EventFilter.SAFETY) }
 
         updateFilterStyles()
-        refreshData()
     }
 
     override fun onResume() {

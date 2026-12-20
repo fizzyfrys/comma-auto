@@ -81,6 +81,7 @@ class NavPromptTracker {
 }
 
 class NavSpeechEngine(context: Context) {
+    private val lock = Any()
     private val appContext = context.applicationContext
     private val tracker = NavPromptTracker()
 
@@ -88,37 +89,44 @@ class NavSpeechEngine(context: Context) {
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady: Boolean = false
+    private var pendingSpeech: Pair<String, Int>? = null
     private var lastAlertText: String = ""
-    private var lastAlertAtMs: Long = 0L
+    private var lastAlertAtMs: Long = Long.MIN_VALUE
 
-    fun maybeSpeak(snapshot: OpenpilotUiSnapshot, enabled: Boolean) {
-        if (!enabled) return
-        val prompt = tracker.nextPrompt(snapshot) ?: return
-        val engine = ensureTts()
+    fun maybeSpeak(snapshot: OpenpilotUiSnapshot, enabled: Boolean) = synchronized(lock) {
+        if (!enabled) return@synchronized
+        val prompt = tracker.nextPrompt(snapshot) ?: return@synchronized
+        val engine = ensureTtsLocked()
         if (ttsReady) {
             engine.speak(prompt, TextToSpeech.QUEUE_FLUSH, null, "comma_nav_${System.currentTimeMillis()}")
+        } else {
+            pendingSpeech = prompt to TextToSpeech.QUEUE_FLUSH
         }
     }
 
-    fun speakAlert(text: String, enabled: Boolean, nowMs: Long = System.currentTimeMillis()) {
-        if (!enabled || text.isBlank()) return
-        if (text == lastAlertText && nowMs - lastAlertAtMs < 8_000L) return
+    fun speakAlert(text: String, enabled: Boolean, nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        if (!enabled || text.isBlank()) return@synchronized
+        if (text == lastAlertText && lastAlertAtMs != Long.MIN_VALUE && nowMs - lastAlertAtMs < 8_000L) return@synchronized
         lastAlertText = text
         lastAlertAtMs = nowMs
-        val engine = ensureTts()
+        val engine = ensureTtsLocked()
         if (ttsReady) {
             engine.speak(text, TextToSpeech.QUEUE_ADD, null, "comma_alert_$nowMs")
+        } else {
+            pendingSpeech = text to TextToSpeech.QUEUE_ADD
         }
     }
 
-    fun reset() {
+    fun reset() = synchronized(lock) {
         tracker.reset()
+        pendingSpeech = null
         lastAlertText = ""
-        lastAlertAtMs = 0L
+        lastAlertAtMs = Long.MIN_VALUE
     }
 
-    fun shutdown() {
+    fun shutdown() = synchronized(lock) {
         tracker.reset()
+        pendingSpeech = null
         runCatching {
             tts?.stop()
             tts?.shutdown()
@@ -127,13 +135,25 @@ class NavSpeechEngine(context: Context) {
         ttsReady = false
     }
 
-    private fun ensureTts(): TextToSpeech {
+    private fun ensureTtsLocked(): TextToSpeech {
         tts?.let { return it }
         lateinit var created: TextToSpeech
         created = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 runCatching { created.language = Locale.getDefault() }
-                ttsReady = true
+                val pending = synchronized(lock) {
+                    if (tts !== created) {
+                        null
+                    } else {
+                        ttsReady = true
+                        pendingSpeech.also { pendingSpeech = null }
+                    }
+                }
+                if (pending != null) {
+                    runCatching {
+                        created.speak(pending.first, pending.second, null, "comma_pending_${System.currentTimeMillis()}")
+                    }
+                }
             }
         }
         tts = created

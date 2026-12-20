@@ -143,4 +143,22 @@ class CameraProjectorTest {
         assertTrue(nearBox.height() > farBox.height())
         assertEquals(anchor.x, nearBox.centerX(), 0.5f)
     }
+
+    @Test
+    fun mapToScreenRejectsPointsBehindCamera() {
+        val state = OpenpilotUiState()
+        state.applyDeviceState("mici", 50.0)
+        state.applyRoadCameraState("ox03c10")
+        state.applyLiveCalibration(
+            rpyCalib = doubleArrayOf(0.0, 0.0, 0.0),
+            wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
+            calStatus = "calibrated",
+            calibHeight = doubleArrayOf(1.22),
+        )
+        val matrix = CameraProjector.calcFrameMatrix(1280f, 720f, state.snapshot())
+        val clip = RectF(-10000f, -10000f, 10000f, 10000f)
+        org.junit.Assert.assertNull(CameraProjector.mapToScreen(matrix, clip, -10.0, 0.0, 0.0))
+        org.junit.Assert.assertNull(CameraProjector.mapToScreen(matrix, clip, 0.0, 0.0, 0.0))
+        assertNotNull(CameraProjector.mapToScreen(matrix, clip, 10.0, 0.0, 0.0))
+    }
 }

@@ -7,6 +7,7 @@ import ai.comma.auto.service.DriveInsightsSummary
 import ai.comma.auto.service.TripSessionRecord
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,15 +16,18 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStreamReader
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -46,6 +50,9 @@ class BrowserViewServer(
     private val snapshotJpegProvider: (() -> ByteArray)? = null,
 ) {
     private val running = AtomicBoolean(false)
+    private val startLock = Any()
+    private val mjpegClients = AtomicInteger(0)
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
 
@@ -60,15 +67,14 @@ class BrowserViewServer(
         return "http://$ip:$actualPort"
     }
 
-    fun start(scope: CoroutineScope): String? {
-        if (running.get()) return currentUrl()
-        return try {
+    fun start(scope: CoroutineScope): String? = synchronized(startLock) {
+        if (!running.compareAndSet(false, true)) return@synchronized currentUrl()
+        return@synchronized try {
             val socket = ServerSocket(port).apply {
                 reuseAddress = true
             }
             serverSocket = socket
             actualPort = socket.localPort
-            running.set(true)
 
             acceptJob = scope.launch(Dispatchers.IO) {
                 while (isActive && running.get()) {
@@ -98,74 +104,129 @@ class BrowserViewServer(
         acceptJob = null
         runCatching { serverSocket?.close() }
         serverSocket = null
+        val snapshot = activeClients.toList()
+        activeClients.clear()
+        for (client in snapshot) {
+            runCatching { client.close() }
+        }
         if (wasRunning) {
             onLog("Browser View stopped")
         }
     }
 
     private suspend fun handleClient(client: Socket) {
-        client.use { socket ->
-            socket.soTimeout = 10_000
-            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
-            val requestLine = reader.readLine() ?: return
-            while (true) {
-                val header = reader.readLine() ?: break
-                if (header.isEmpty()) break
-            }
+        activeClients.add(client)
+        try {
+            client.use { socket ->
+                socket.soTimeout = 10_000
+                val input = BufferedInputStream(socket.getInputStream(), 4096)
+                val out = socket.getOutputStream()
+                val requestLine = try {
+                    readBoundedLine(input, MAX_REQUEST_LINE_LEN) ?: return
+                } catch (_: IllegalArgumentException) {
+                    writeResponse(out, "414 URI Too Long", "text/plain", "Request Line Too Long".toByteArray(StandardCharsets.US_ASCII))
+                    return
+                }
+                var headerCount = 0
+                while (true) {
+                    val header = try {
+                        readBoundedLine(input, MAX_REQUEST_LINE_LEN) ?: break
+                    } catch (_: IllegalArgumentException) {
+                        writeResponse(out, "431 Request Header Fields Too Large", "text/plain", "Header Too Large".toByteArray(StandardCharsets.US_ASCII))
+                        return
+                    }
+                    if (header.isEmpty()) break
+                    headerCount++
+                    if (headerCount > MAX_HEADERS) {
+                        writeResponse(out, "431 Request Header Fields Too Large", "text/plain", "Too Many Headers".toByteArray(StandardCharsets.US_ASCII))
+                        return
+                    }
+                }
 
-            val parts = requestLine.split(" ")
-            val method = parts.getOrNull(0).orEmpty()
-            val target = parts.getOrNull(1) ?: "/"
-            val path = target.substringBefore('?')
-            val query = target.substringAfter('?', "")
-            val out = socket.getOutputStream()
+                val parts = requestLine.split(" ")
+                val method = parts.getOrNull(0).orEmpty()
+                val target = parts.getOrNull(1) ?: "/"
+                val path = target.substringBefore('?')
+                val query = target.substringAfter('?', "")
 
-            when {
-                path == "/" -> {
-                    writeResponse(out, "200 OK", "text/html; charset=utf-8", buildHtmlPage().toByteArray(StandardCharsets.UTF_8))
-                }
-                path == "/api/state" -> {
-                    val json = buildStateJson(snapshotProvider()).toByteArray(StandardCharsets.UTF_8)
-                    writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
-                }
-                path == "/api/events" -> {
-                    val json = buildEventsJson(eventsProvider()).toByteArray(StandardCharsets.UTF_8)
-                    writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
-                }
-                path == "/api/trips" -> {
-                    val json = buildTripsJson(insightsProvider(), tripsProvider()).toByteArray(StandardCharsets.UTF_8)
-                    writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
-                }
-                path == "/snapshot.jpg" -> {
-                    val jpg = snapshotJpegProvider?.invoke() ?: renderFallbackSnapshotJpeg()
-                    writeResponse(out, "200 OK", "image/jpeg", jpg)
-                }
-                path == "/api/action" && (method == "POST" || method == "GET") -> {
-                    val cmd = extractQueryParam(query, "cmd")
-                    val result = cmd?.let { onAction?.invoke(it) }
-                    val resp = JSONObject().apply {
-                        put("ok", result != null)
-                        put("cmd", cmd ?: "")
-                        put("result", result ?: "unsupported")
-                    }.toString()
-                    val status = if (result != null) "200 OK" else "400 Bad Request"
-                    writeResponse(out, status, "application/json; charset=utf-8", resp.toByteArray(StandardCharsets.UTF_8))
-                }
-                path == "/stream.mjpg" -> {
-                    val hdr = (
-                        "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
-                            "Cache-Control: no-store, no-cache\r\n" +
-                            "Connection: close\r\n\r\n"
-                        ).toByteArray(StandardCharsets.US_ASCII)
-                    out.write(hdr)
-                    out.flush()
-                    streamMjpegFrames(out)
-                }
-                else -> {
-                    writeResponse(out, "404 Not Found", "text/plain", "Not Found".toByteArray(StandardCharsets.US_ASCII))
+                when {
+                    path == "/" -> {
+                        writeResponse(out, "200 OK", "text/html; charset=utf-8", buildHtmlPage().toByteArray(StandardCharsets.UTF_8))
+                    }
+                    path == "/api/state" -> {
+                        val json = buildStateJson(snapshotProvider()).toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/api/events" -> {
+                        val json = buildEventsJson(eventsProvider()).toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/api/trips" -> {
+                        val json = buildTripsJson(insightsProvider(), tripsProvider()).toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/snapshot.jpg" -> {
+                        val jpg = snapshotJpegProvider?.invoke() ?: renderFallbackSnapshotJpeg()
+                        writeResponse(out, "200 OK", "image/jpeg", jpg)
+                    }
+                    path == "/api/action" && (method == "POST" || method == "GET") -> {
+                        val cmd = extractQueryParam(query, "cmd")
+                        val result = cmd?.let { onAction?.invoke(it) }
+                        val resp = JSONObject().apply {
+                            put("ok", result != null)
+                            put("cmd", cmd ?: "")
+                            put("result", result ?: "unsupported")
+                        }.toString()
+                        val status = if (result != null) "200 OK" else "400 Bad Request"
+                        writeResponse(out, status, "application/json; charset=utf-8", resp.toByteArray(StandardCharsets.UTF_8))
+                    }
+                    path == "/stream.mjpg" -> {
+                        if (mjpegClients.incrementAndGet() > MAX_MJPEG_CLIENTS) {
+                            mjpegClients.decrementAndGet()
+                            writeResponse(out, "503 Service Unavailable", "text/plain", "Too many streams".toByteArray(StandardCharsets.US_ASCII))
+                            return
+                        }
+                        try {
+                            val hdr = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
+                                    "Cache-Control: no-store, no-cache\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(StandardCharsets.US_ASCII)
+                            out.write(hdr)
+                            out.flush()
+                            streamMjpegFrames(out)
+                        } finally {
+                            mjpegClients.decrementAndGet()
+                        }
+                    }
+                    else -> {
+                        writeResponse(out, "404 Not Found", "text/plain", "Not Found".toByteArray(StandardCharsets.US_ASCII))
+                    }
                 }
             }
+        } finally {
+            activeClients.remove(client)
+        }
+    }
+
+    private fun readBoundedLine(input: InputStream, maxLen: Int): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b == -1) {
+                return if (sb.isEmpty()) null else sb.toString()
+            }
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') {
+                    sb.setLength(sb.length - 1)
+                }
+                return sb.toString()
+            }
+            if (sb.length >= maxLen) {
+                throw IllegalArgumentException("HTTP line exceeds $maxLen characters")
+            }
+            sb.append(b.toChar())
         }
     }
 
@@ -203,13 +264,20 @@ class BrowserViewServer(
         out.flush()
     }
 
+    private class ExposedByteArrayOutputStream(size: Int) : ByteArrayOutputStream(size) {
+        val rawBuffer: ByteArray get() = buf
+        val length: Int get() = count
+    }
+
     private suspend fun streamMjpegFrames(out: OutputStream) {
         val renderer = OpenpilotCanvasRenderer()
         val frameBmp = Bitmap.createBitmap(STREAM_W, STREAM_H, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(frameBmp)
-        val jpegBuf = ByteArrayOutputStream(64 * 1024)
+        val jpegBuf = ExposedByteArrayOutputStream(64 * 1024)
+        val crlfBytes = "\r\n".toByteArray(StandardCharsets.US_ASCII)
         try {
             while (running.get()) {
+                val frameStartMs = SystemClock.elapsedRealtime()
                 val snap = snapshotProvider()
                 val videoBmp = videoBitmapProvider()?.takeUnless { it.isRecycled }
                 val badges = showBadgesProvider()
@@ -224,17 +292,18 @@ class BrowserViewServer(
                 )
                 jpegBuf.reset()
                 frameBmp.compress(Bitmap.CompressFormat.JPEG, 78, jpegBuf)
-                val bytes = jpegBuf.toByteArray()
+                val size = jpegBuf.length
                 val partHdr = (
                     "--frame\r\n" +
                         "Content-Type: image/jpeg\r\n" +
-                        "Content-Length: ${bytes.size}\r\n\r\n"
+                        "Content-Length: $size\r\n\r\n"
                     ).toByteArray(StandardCharsets.US_ASCII)
                 out.write(partHdr)
-                out.write(bytes)
-                out.write("\r\n".toByteArray(StandardCharsets.US_ASCII))
+                out.write(jpegBuf.rawBuffer, 0, size)
+                out.write(crlfBytes)
                 out.flush()
-                delay(STREAM_FRAME_MS)
+                val elapsedMs = SystemClock.elapsedRealtime() - frameStartMs
+                delay((STREAM_FRAME_MS - elapsedMs).coerceAtLeast(1L))
             }
         } catch (_: Throwable) {
             // Client disconnected or server stopped
@@ -248,13 +317,17 @@ class BrowserViewServer(
         private const val STREAM_W = 960
         private const val STREAM_H = 540
         private const val STREAM_FRAME_MS = 83L
+        private const val MAX_REQUEST_LINE_LEN = 4096
+        private const val MAX_HEADERS = 64
+        private const val MAX_MJPEG_CLIENTS = 4
 
         private fun extractQueryParam(query: String, key: String): String? {
             if (query.isEmpty()) return null
             for (pair in query.split('&')) {
                 val eq = pair.indexOf('=')
                 if (eq > 0 && pair.substring(0, eq) == key) {
-                    return pair.substring(eq + 1)
+                    val raw = pair.substring(eq + 1)
+                    return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrElse { raw }
                 }
             }
             return null
@@ -458,13 +531,28 @@ class BrowserViewServer(
                     const r = await fetch('/api/events', { cache: 'no-store' });
                     const list = await r.json();
                     const box = document.getElementById('cEvents');
+                    box.textContent = '';
                     if (!list.length) {
-                      box.innerHTML = '<div class="ev">No recorded events yet</div>';
+                      const empty = document.createElement('div');
+                      empty.className = 'ev';
+                      empty.textContent = 'No recorded events yet';
+                      box.appendChild(empty);
                       return;
                     }
-                    box.innerHTML = list.slice(0, 6).map(ev =>
-                      '<div class="ev"><span class="tag">' + ev.label + '</span> · ' + ev.title + '<br><small>' + ev.detail + '</small></div>'
-                    ).join('');
+                    list.slice(0, 6).forEach(ev => {
+                      const row = document.createElement('div');
+                      row.className = 'ev';
+                      const tag = document.createElement('span');
+                      tag.className = 'tag';
+                      tag.textContent = String(ev.label ?? '');
+                      row.appendChild(tag);
+                      row.appendChild(document.createTextNode(' · ' + String(ev.title ?? '')));
+                      row.appendChild(document.createElement('br'));
+                      const detail = document.createElement('small');
+                      detail.textContent = String(ev.detail ?? '');
+                      row.appendChild(detail);
+                      box.appendChild(row);
+                    });
                   } catch (e) {}
                 }
                 setInterval(poll, 750);

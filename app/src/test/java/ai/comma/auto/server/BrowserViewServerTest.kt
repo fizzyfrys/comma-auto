@@ -199,4 +199,71 @@ class BrowserViewServerTest {
         }
         assertNull(server.currentUrl())
     }
+
+    @Test
+    fun enforcesHtmlEscapingHttpLimitsAndQueryDecoding() {
+        val received = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val state = OpenpilotUiState()
+        val server = BrowserViewServer(
+            port = 0,
+            snapshotProvider = { state.snapshot() },
+            videoBitmapProvider = { null },
+            showBadgesProvider = { false },
+            ipAddressProvider = { "127.0.0.1" },
+            onAction = { cmd ->
+                received += cmd
+                "ok:$cmd"
+            },
+        )
+        assertNotNull(server.start(scope))
+        val baseUrl = "http://127.0.0.1:${server.actualPort}"
+        try {
+            // 1. Event list rendering uses textContent rather than innerHTML concatenation
+            val html = URL("$baseUrl/").readText()
+            assertFalse(html.contains("box.innerHTML"))
+            assertTrue(html.contains("textContent"))
+
+            // 2. Query parameter URL-decoding
+            val actionConn = (URL("$baseUrl/api/action?cmd=hello%20world").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 2000
+                readTimeout = 2000
+            }
+            assertEquals(200, actionConn.responseCode)
+            val json = JSONObject(actionConn.inputStream.bufferedReader().readText())
+            assertEquals("hello world", json.getString("cmd"))
+            assertEquals(listOf("hello world"), received)
+            actionConn.disconnect()
+
+            // 3. Oversized request line -> 414
+            java.net.Socket("127.0.0.1", server.actualPort).use { sock ->
+                sock.soTimeout = 2000
+                val out = sock.getOutputStream()
+                val longPath = "/" + "a".repeat(4200)
+                out.write("GET $longPath HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+                out.flush()
+                val resp = sock.getInputStream().bufferedReader().readLine().orEmpty()
+                assertTrue("Expected 414 response, got: $resp", resp.contains("414"))
+            }
+
+            // 4. Excessive headers -> 431
+            java.net.Socket("127.0.0.1", server.actualPort).use { sock ->
+                sock.soTimeout = 2000
+                val sb = StringBuilder("GET / HTTP/1.1\r\nHost: localhost\r\n")
+                for (i in 0 until 70) {
+                    sb.append("X-Test-").append(i).append(": v\r\n")
+                }
+                sb.append("\r\n")
+                val out = sock.getOutputStream()
+                out.write(sb.toString().toByteArray())
+                out.flush()
+                val resp = sock.getInputStream().bufferedReader().readLine().orEmpty()
+                assertTrue("Expected 431 response, got: $resp", resp.contains("431"))
+            }
+        } finally {
+            server.stop()
+            scope.cancel()
+        }
+    }
 }

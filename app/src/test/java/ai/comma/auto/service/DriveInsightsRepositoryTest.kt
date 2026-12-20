@@ -74,4 +74,19 @@ class DriveInsightsRepositoryTest {
         assertEquals(2, nextWeek.lifetimeDrives)
         assertEquals(180.0, nextWeek.lifetimeDistanceMeters, 1e-6)
     }
+
+    @Test
+    fun isoWeekKeyUsesWeekBasedYearAndCsvUsesUtcTimestamps() {
+        val dec30_2024Utc = 1_735_516_800_000L // 2024-12-30T00:00:00Z (ISO week 2025-W01)
+        val jan01_2025Utc = 1_735_689_600_000L // 2025-01-01T00:00:00Z (ISO week 2025-W01)
+        assertEquals(202501, DriveInsightsRepository.isoWeekKey(dec30_2024Utc))
+        assertEquals(202501, DriveInsightsRepository.isoWeekKey(jan01_2025Utc))
+
+        val repo = DriveInsightsRepository(RuntimeEnvironment.getApplication())
+        repo.clearAll()
+        repo.recordLiveSample(vEgoMs = 20.0, engaged = true, dtSec = 3.0, nowMs = jan01_2025Utc, roadName = "I-280")
+        repo.markSessionEnded(jan01_2025Utc + 10_000L)
+        val csv = repo.exportTripsCsv(isMetric = true)
+        org.junit.Assert.assertTrue("Expected UTC Z timestamp in CSV:\n$csv", csv.contains("2025-01-01T00:00:00Z"))
+    }
 }

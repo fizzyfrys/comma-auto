@@ -303,6 +303,7 @@ class LiveViewActivity : AppCompatActivity() {
         controlsOverlay.visibility = vis
         txtLiveStatusPill.visibility = vis
         if (visible) {
+            refreshOverlayLabels()
             scheduleControlsHide()
         } else {
             handler.removeCallbacks(hideControlsRunnable)
@@ -317,6 +318,7 @@ class LiveViewActivity : AppCompatActivity() {
     }
 
     private fun refreshOverlayLabels() {
+        if (!controlsVisible || isInPictureInPictureMode) return
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
 

@@ -35,14 +35,14 @@ class CommaForegroundService : Service() {
         val snap = orchestrator.uiState.snapshot()
         val recording = orchestrator.isRecording()
         val browserUrl = snap.browserViewUrl
-        if (!recording && browserUrl.isNullOrBlank()) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
 
         ensureChannel()
         val notification = buildNotification(recording, browserUrl)
         startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (!recording && browserUrl.isNullOrBlank()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 

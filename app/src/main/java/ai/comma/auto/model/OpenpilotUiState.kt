@@ -701,9 +701,86 @@ data class OpenpilotUiSnapshot(
     }
 }
 
+private class FloatRingBuffer(private val capacity: Int) {
+    private val data = FloatArray(capacity)
+    private var head = 0
+    private var size = 0
+
+    fun push(value: Float) {
+        val safe = if (value.isFinite()) value else 0f
+        if (size < capacity) {
+            data[(head + size) % capacity] = safe
+            size++
+        } else {
+            data[head] = safe
+            head = (head + 1) % capacity
+        }
+    }
+
+    fun clear() {
+        head = 0
+        size = 0
+    }
+
+    fun toFloatArray(): FloatArray {
+        if (size == 0) return EMPTY_FLOAT_ARRAY
+        val out = FloatArray(size)
+        val firstChunk = minOf(size, capacity - head)
+        System.arraycopy(data, head, out, 0, firstChunk)
+        if (size > firstChunk) {
+            System.arraycopy(data, 0, out, firstChunk, size - firstChunk)
+        }
+        return out
+    }
+
+    companion object {
+        private val EMPTY_FLOAT_ARRAY = FloatArray(0)
+    }
+}
+
+private class IntRingBuffer(private val capacity: Int) {
+    private val data = IntArray(capacity)
+    private var head = 0
+    private var size = 0
+
+    fun push(value: Int) {
+        if (size < capacity) {
+            data[(head + size) % capacity] = value
+            size++
+        } else {
+            data[head] = value
+            head = (head + 1) % capacity
+        }
+    }
+
+    fun clear() {
+        head = 0
+        size = 0
+    }
+
+    fun toIntArray(): IntArray {
+        if (size == 0) return EMPTY_INT_ARRAY
+        val out = IntArray(size)
+        val firstChunk = minOf(size, capacity - head)
+        System.arraycopy(data, head, out, 0, firstChunk)
+        if (size > firstChunk) {
+            System.arraycopy(data, 0, out, firstChunk, size - firstChunk)
+        }
+        return out
+    }
+
+    companion object {
+        private val EMPTY_INT_ARRAY = IntArray(0)
+    }
+}
+
 class OpenpilotUiState {
     private val lock = Any()
     private val listeners = LinkedHashSet<() -> Unit>()
+    private val frameListeners = LinkedHashSet<() -> Unit>()
+
+    @Volatile
+    private var cachedSnapshot: OpenpilotUiSnapshot? = null
 
     private var phase: ConnectionPhase = ConnectionPhase.DISCONNECTED
     private var status: EngagementStatus = EngagementStatus.DISENGAGED
@@ -893,19 +970,19 @@ class OpenpilotUiState {
     private var navDestinationError: String = ""
 
     // 10-second trace ring buffers
-    private val latAccelWantHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
-    private val latAccelGotHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
-    private val accelCmdHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
-    private val accelActualHistory = ArrayDeque<Float>(TRACE_HISTORY_LENGTH)
+    private val latAccelWantHistory = FloatRingBuffer(TRACE_HISTORY_LENGTH)
+    private val latAccelGotHistory = FloatRingBuffer(TRACE_HISTORY_LENGTH)
+    private val accelCmdHistory = FloatRingBuffer(TRACE_HISTORY_LENGTH)
+    private val accelActualHistory = FloatRingBuffer(TRACE_HISTORY_LENGTH)
     private var linkStats: WebRtcLinkStats = WebRtcLinkStats()
     private var topologySummary: String = ""
     private var overspeedTolerance: Int = 0
     private var leadDeparting: Boolean = false
     private var hudToast: HudToast = HudToast()
     private var liveTrip: LiveTripMetrics = LiveTripMetrics()
-    private val gForceLatHistory = ArrayDeque<Float>(GFORCE_HISTORY_LENGTH)
-    private val gForceLongHistory = ArrayDeque<Float>(GFORCE_HISTORY_LENGTH)
-    private val rttHistory = ArrayDeque<Int>(RTT_HISTORY_LENGTH)
+    private val gForceLatHistory = FloatRingBuffer(GFORCE_HISTORY_LENGTH)
+    private val gForceLongHistory = FloatRingBuffer(GFORCE_HISTORY_LENGTH)
+    private val rttHistory = IntRingBuffer(RTT_HISTORY_LENGTH)
 
     fun addListener(listener: () -> Unit) {
         synchronized(lock) {
@@ -919,10 +996,33 @@ class OpenpilotUiState {
         }
     }
 
+    fun addFrameListener(listener: () -> Unit) {
+        synchronized(lock) {
+            frameListeners.add(listener)
+        }
+    }
+
+    fun removeFrameListener(listener: () -> Unit) {
+        synchronized(lock) {
+            frameListeners.remove(listener)
+        }
+    }
+
+    fun notifyVideoFrame() {
+        val copy: List<() -> Unit>
+        synchronized(lock) {
+            copy = frameListeners.toList()
+        }
+        for (listener in copy) {
+            listener()
+        }
+    }
+
     private fun dispatchListeners() {
         val copy: List<() -> Unit>
         synchronized(lock) {
             version++
+            cachedSnapshot = null
             copy = listeners.toList()
         }
         for (listener in copy) {
@@ -934,180 +1034,185 @@ class OpenpilotUiState {
         dispatchListeners()
     }
 
-    fun snapshot(): OpenpilotUiSnapshot = synchronized(lock) {
-        OpenpilotUiSnapshot(
-            phase = phase,
-            status = status,
-            started = started,
-            vEgo = vEgo,
-            vEgoCluster = vEgoCluster,
-            vCruiseCluster = vCruiseCluster,
-            vEgoClusterSeen = vEgoClusterSeen,
-            steeringAngleDeg = steeringAngleDeg,
-            vCruiseDeprecated = vCruiseDeprecated,
-            enabled = enabled,
-            experimentalMode = experimentalMode,
-            alertText1 = alertText1,
-            alertText2 = alertText2,
-            alertSize = alertSize,
-            alertStatus = alertStatus,
-            openpilotState = openpilotState,
-            pathX = pathX.copyOf(),
-            pathY = pathY.copyOf(),
-            pathZ = pathZ.copyOf(),
-            laneLineX = Array(4) { i -> laneLineX[i].copyOf() },
-            laneLineY = Array(4) { i -> laneLineY[i].copyOf() },
-            laneLineZ = Array(4) { i -> laneLineZ[i].copyOf() },
-            laneLineProbs = laneLineProbs.copyOf(),
-            roadEdgeX = Array(2) { i -> roadEdgeX[i].copyOf() },
-            roadEdgeY = Array(2) { i -> roadEdgeY[i].copyOf() },
-            roadEdgeZ = Array(2) { i -> roadEdgeZ[i].copyOf() },
-            roadEdgeStds = roadEdgeStds.copyOf(),
-            accelerationX = accelerationX.copyOf(),
-            rpyCalib = rpyCalib.copyOf(),
-            wideFromDeviceEuler = wideFromDeviceEuler.copyOf(),
-            calStatus = calStatus,
-            calibHeight = calibHeight.copyOf(),
-            leadOne = leadOne,
-            leadTwo = leadTwo,
-            allowThrottle = allowThrottle,
-            throttleBlend = throttleBlend,
-            longActive = longActive,
-            vTargetKph = vTargetKph,
-            longitudinalPlanSource = longitudinalPlanSource,
-            deviceType = deviceType,
-            sensor = sensor,
-            maxTempC = maxTempC,
-            isMetric = isMetric,
-            streamType = streamType,
-            cameraMode = cameraMode,
-            pathTheme = pathTheme,
-            isConnected = isConnected,
-            activeHost = activeHost,
-            activePort = activePort,
-            telemetryFps = telemetryFps,
-            videoFps = videoFps,
-            connectionLog = connectionLog.toList(),
-            version = version,
-            personality = personality,
-            leftBlinker = leftBlinker,
-            rightBlinker = rightBlinker,
-            leftBlindspot = leftBlindspot,
-            rightBlindspot = rightBlindspot,
-            aEgo = aEgo,
-            standstill = standstill,
-            gasPressed = gasPressed,
-            brakePressed = brakePressed,
-            dmSeen = dmSeen,
-            dmFaceDetected = dmFaceDetected,
-            dmDistracted = dmDistracted,
-            dmAwareness = dmAwareness,
-            shouldStop = shouldStop,
-            aTarget = aTarget,
-            laneChangeState = laneChangeState,
-            laneChangeDirection = laneChangeDirection,
-            hudLayout = hudLayout,
-            nightMode = nightMode,
-            generation = generation,
-            carControlSeen = carControlSeen,
-            latActive = latActive,
-            actuatorsAccel = actuatorsAccel,
-            madsEnabled = madsEnabled,
-            madsActive = madsActive,
-            fcw = fcw,
-            plannedSpeedKph = plannedSpeedKph,
-            stockPlanSource = stockPlanSource,
-            dmIsActiveMode = dmIsActiveMode,
-            dmSleepWarning = dmSleepWarning,
-            calPerc = calPerc,
-            thermalStatus = thermalStatus,
-            networkType = networkType,
-            memoryUsagePercent = memoryUsagePercent,
-            telemetryStale = telemetryStale,
-            isRecording = isRecording,
-            recordingDurationSec = recordingDurationSec,
-            browserViewUrl = browserViewUrl,
-            videoScaleMode = videoScaleMode,
-            speedLimitStyle = speedLimitStyle,
-            leadIndicatorStyle = leadIndicatorStyle,
-            clockMode = clockMode,
-            hudSections = hudSections,
-            speedLimitMs = speedLimitMs,
-            speedLimitLastMs = speedLimitLastMs,
-            speedLimitOffsetMs = speedLimitOffsetMs,
-            speedLimitValid = speedLimitValid,
-            speedLimitLastValid = speedLimitLastValid,
-            speedLimitFinalLastMs = speedLimitFinalLastMs,
-            speedLimitSource = speedLimitSource,
-            speedLimitAssistState = speedLimitAssistState,
-            speedLimitMode = speedLimitMode,
-            speedLimitAheadValid = speedLimitAheadValid,
-            speedLimitAheadMs = speedLimitAheadMs,
-            speedLimitAheadDistanceM = speedLimitAheadDistanceM,
-            roadName = roadName,
-            trueVEgoUi = trueVEgoUi,
-            liveSpeedCorrection = liveSpeedCorrection,
-            cruiseSpeedOffsetKph = cruiseSpeedOffsetKph,
-            targetSteeringAngleDeg = targetSteeringAngleDeg,
-            steeringRateDeg = steeringRateDeg,
-            steeringTorque = steeringTorque,
-            gearShifter = gearShifter,
-            cruiseEnabled = cruiseEnabled,
-            overrideLongitudinal = overrideLongitudinal,
-            curvature = curvature,
-            desiredCurvature = desiredCurvature,
-            lateralControlKind = lateralControlKind,
-            lateralSaturated = lateralSaturated,
-            torqueOutput = torqueOutput,
-            maxLateralAccel = maxLateralAccel,
-            roadRollRad = roadRollRad,
-            carBrand = carBrand,
-            carFlags = carFlags,
-            lateralMode = lateralMode,
-            laneGuard = laneGuard,
-            dmRotationDeg = dmRotationDeg,
-            dmPolicy = dmPolicy,
-            confidenceSeen = confidenceSeen,
-            brakeDisengageProb = brakeDisengageProb,
-            steerOverrideProb = steerOverrideProb,
-            modelConfidence = modelConfidence,
-            deviceSeen = deviceSeen,
-            cpuTempC = cpuTempC,
-            freeSpacePercent = freeSpacePercent,
-            networkStrength = networkStrength,
-            powerDrawW = powerDrawW,
-            gpsSeen = gpsSeen,
-            gpsFix = gpsFix,
-            gpsLat = gpsLat,
-            gpsLon = gpsLon,
-            gpsBearingDeg = gpsBearingDeg,
-            gpsSpeedMs = gpsSpeedMs,
-            navValid = navValid,
-            navPrimary = navPrimary,
-            navSecondary = navSecondary,
-            navManeuverType = navManeuverType,
-            navManeuverModifier = navManeuverModifier,
-            navManeuverDistanceM = navManeuverDistanceM,
-            navDistanceRemainingM = navDistanceRemainingM,
-            navTimeRemainingS = navTimeRemainingS,
-            navLanes = navLanes.toList(),
-            navRouteCount = navRouteCount,
-            navDestinationError = navDestinationError,
-            latAccelWantHistory = latAccelWantHistory.toFloatArray(),
-            latAccelGotHistory = latAccelGotHistory.toFloatArray(),
-            accelCmdHistory = accelCmdHistory.toFloatArray(),
-            accelActualHistory = accelActualHistory.toFloatArray(),
-            linkStats = linkStats,
-            topologySummary = topologySummary,
-            overspeedTolerance = overspeedTolerance,
-            leadDeparting = leadDeparting,
-            hudToast = hudToast,
-            liveTrip = liveTrip,
-            gForceLatHistory = gForceLatHistory.toFloatArray(),
-            gForceLongHistory = gForceLongHistory.toFloatArray(),
-            rttHistory = rttHistory.toIntArray(),
-        )
+    fun snapshot(): OpenpilotUiSnapshot {
+        cachedSnapshot?.let { return it }
+        return synchronized(lock) {
+            cachedSnapshot ?: buildSnapshotLocked().also { cachedSnapshot = it }
+        }
     }
+
+    private fun buildSnapshotLocked(): OpenpilotUiSnapshot = OpenpilotUiSnapshot(
+        phase = phase,
+        status = status,
+        started = started,
+        vEgo = vEgo,
+        vEgoCluster = vEgoCluster,
+        vCruiseCluster = vCruiseCluster,
+        vEgoClusterSeen = vEgoClusterSeen,
+        steeringAngleDeg = steeringAngleDeg,
+        vCruiseDeprecated = vCruiseDeprecated,
+        enabled = enabled,
+        experimentalMode = experimentalMode,
+        alertText1 = alertText1,
+        alertText2 = alertText2,
+        alertSize = alertSize,
+        alertStatus = alertStatus,
+        openpilotState = openpilotState,
+        pathX = pathX,
+        pathY = pathY,
+        pathZ = pathZ,
+        laneLineX = laneLineX,
+        laneLineY = laneLineY,
+        laneLineZ = laneLineZ,
+        laneLineProbs = laneLineProbs,
+        roadEdgeX = roadEdgeX,
+        roadEdgeY = roadEdgeY,
+        roadEdgeZ = roadEdgeZ,
+        roadEdgeStds = roadEdgeStds,
+        accelerationX = accelerationX,
+        rpyCalib = rpyCalib,
+        wideFromDeviceEuler = wideFromDeviceEuler,
+        calStatus = calStatus,
+        calibHeight = calibHeight,
+        leadOne = leadOne,
+        leadTwo = leadTwo,
+        allowThrottle = allowThrottle,
+        throttleBlend = throttleBlend,
+        longActive = longActive,
+        vTargetKph = vTargetKph,
+        longitudinalPlanSource = longitudinalPlanSource,
+        deviceType = deviceType,
+        sensor = sensor,
+        maxTempC = maxTempC,
+        isMetric = isMetric,
+        streamType = streamType,
+        cameraMode = cameraMode,
+        pathTheme = pathTheme,
+        isConnected = isConnected,
+        activeHost = activeHost,
+        activePort = activePort,
+        telemetryFps = telemetryFps,
+        videoFps = videoFps,
+        connectionLog = connectionLog.toList(),
+        version = version,
+        personality = personality,
+        leftBlinker = leftBlinker,
+        rightBlinker = rightBlinker,
+        leftBlindspot = leftBlindspot,
+        rightBlindspot = rightBlindspot,
+        aEgo = aEgo,
+        standstill = standstill,
+        gasPressed = gasPressed,
+        brakePressed = brakePressed,
+        dmSeen = dmSeen,
+        dmFaceDetected = dmFaceDetected,
+        dmDistracted = dmDistracted,
+        dmAwareness = dmAwareness,
+        shouldStop = shouldStop,
+        aTarget = aTarget,
+        laneChangeState = laneChangeState,
+        laneChangeDirection = laneChangeDirection,
+        hudLayout = hudLayout,
+        nightMode = nightMode,
+        generation = generation,
+        carControlSeen = carControlSeen,
+        latActive = latActive,
+        actuatorsAccel = actuatorsAccel,
+        madsEnabled = madsEnabled,
+        madsActive = madsActive,
+        fcw = fcw,
+        plannedSpeedKph = plannedSpeedKph,
+        stockPlanSource = stockPlanSource,
+        dmIsActiveMode = dmIsActiveMode,
+        dmSleepWarning = dmSleepWarning,
+        calPerc = calPerc,
+        thermalStatus = thermalStatus,
+        networkType = networkType,
+        memoryUsagePercent = memoryUsagePercent,
+        telemetryStale = telemetryStale,
+        isRecording = isRecording,
+        recordingDurationSec = recordingDurationSec,
+        browserViewUrl = browserViewUrl,
+        videoScaleMode = videoScaleMode,
+        speedLimitStyle = speedLimitStyle,
+        leadIndicatorStyle = leadIndicatorStyle,
+        clockMode = clockMode,
+        hudSections = hudSections,
+        speedLimitMs = speedLimitMs,
+        speedLimitLastMs = speedLimitLastMs,
+        speedLimitOffsetMs = speedLimitOffsetMs,
+        speedLimitValid = speedLimitValid,
+        speedLimitLastValid = speedLimitLastValid,
+        speedLimitFinalLastMs = speedLimitFinalLastMs,
+        speedLimitSource = speedLimitSource,
+        speedLimitAssistState = speedLimitAssistState,
+        speedLimitMode = speedLimitMode,
+        speedLimitAheadValid = speedLimitAheadValid,
+        speedLimitAheadMs = speedLimitAheadMs,
+        speedLimitAheadDistanceM = speedLimitAheadDistanceM,
+        roadName = roadName,
+        trueVEgoUi = trueVEgoUi,
+        liveSpeedCorrection = liveSpeedCorrection,
+        cruiseSpeedOffsetKph = cruiseSpeedOffsetKph,
+        targetSteeringAngleDeg = targetSteeringAngleDeg,
+        steeringRateDeg = steeringRateDeg,
+        steeringTorque = steeringTorque,
+        gearShifter = gearShifter,
+        cruiseEnabled = cruiseEnabled,
+        overrideLongitudinal = overrideLongitudinal,
+        curvature = curvature,
+        desiredCurvature = desiredCurvature,
+        lateralControlKind = lateralControlKind,
+        lateralSaturated = lateralSaturated,
+        torqueOutput = torqueOutput,
+        maxLateralAccel = maxLateralAccel,
+        roadRollRad = roadRollRad,
+        carBrand = carBrand,
+        carFlags = carFlags,
+        lateralMode = lateralMode,
+        laneGuard = laneGuard,
+        dmRotationDeg = dmRotationDeg,
+        dmPolicy = dmPolicy,
+        confidenceSeen = confidenceSeen,
+        brakeDisengageProb = brakeDisengageProb,
+        steerOverrideProb = steerOverrideProb,
+        modelConfidence = modelConfidence,
+        deviceSeen = deviceSeen,
+        cpuTempC = cpuTempC,
+        freeSpacePercent = freeSpacePercent,
+        networkStrength = networkStrength,
+        powerDrawW = powerDrawW,
+        gpsSeen = gpsSeen,
+        gpsFix = gpsFix,
+        gpsLat = gpsLat,
+        gpsLon = gpsLon,
+        gpsBearingDeg = gpsBearingDeg,
+        gpsSpeedMs = gpsSpeedMs,
+        navValid = navValid,
+        navPrimary = navPrimary,
+        navSecondary = navSecondary,
+        navManeuverType = navManeuverType,
+        navManeuverModifier = navManeuverModifier,
+        navManeuverDistanceM = navManeuverDistanceM,
+        navDistanceRemainingM = navDistanceRemainingM,
+        navTimeRemainingS = navTimeRemainingS,
+        navLanes = navLanes,
+        navRouteCount = navRouteCount,
+        navDestinationError = navDestinationError,
+        latAccelWantHistory = latAccelWantHistory.toFloatArray(),
+        latAccelGotHistory = latAccelGotHistory.toFloatArray(),
+        accelCmdHistory = accelCmdHistory.toFloatArray(),
+        accelActualHistory = accelActualHistory.toFloatArray(),
+        linkStats = linkStats,
+        topologySummary = topologySummary,
+        overspeedTolerance = overspeedTolerance,
+        leadDeparting = leadDeparting,
+        hudToast = hudToast,
+        liveTrip = liveTrip,
+        gForceLatHistory = gForceLatHistory.toFloatArray(),
+        gForceLongHistory = gForceLongHistory.toFloatArray(),
+        rttHistory = rttHistory.toIntArray(),
+    )
 
     fun addConnectionStatus(line: String) {
         synchronized(lock) {
@@ -1115,6 +1220,7 @@ class OpenpilotUiState {
                 connectionLog.removeFirst()
             }
             connectionLog.addLast(line)
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1137,6 +1243,7 @@ class OpenpilotUiState {
                 this.telemetryFps = 0
                 this.videoFps = 0
             }
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1145,6 +1252,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             if (this.telemetryStale == stale) return
             this.telemetryStale = stale
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1154,6 +1262,7 @@ class OpenpilotUiState {
             if (this.isRecording == recording && this.recordingDurationSec == durationSec) return
             this.isRecording = recording
             this.recordingDurationSec = durationSec
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1162,6 +1271,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             if (this.browserViewUrl == url) return
             this.browserViewUrl = url
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1201,6 +1311,7 @@ class OpenpilotUiState {
                 }
             }
             if (pathTheme != null) this.pathTheme = pathTheme
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1209,14 +1320,25 @@ class OpenpilotUiState {
         synchronized(lock) {
             if (this.streamType == type) return
             this.streamType = type
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
 
     fun updateFps(telemetryFps: Int? = null, videoFps: Int? = null) {
         synchronized(lock) {
-            if (telemetryFps != null) this.telemetryFps = telemetryFps
-            if (videoFps != null) this.videoFps = videoFps
+            var changed = false
+            if (telemetryFps != null && this.telemetryFps != telemetryFps) {
+                this.telemetryFps = telemetryFps
+                changed = true
+            }
+            if (videoFps != null && this.videoFps != videoFps) {
+                this.videoFps = videoFps
+                changed = true
+            }
+            if (changed) {
+                cachedSnapshot = null
+            }
         }
     }
 
@@ -1369,6 +1491,7 @@ class OpenpilotUiState {
             hudToast = HudToast()
             liveTrip = LiveTripMetrics()
             linkStats = WebRtcLinkStats()
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1421,6 +1544,7 @@ class OpenpilotUiState {
             if (!this.vEgoClusterSeen && vEgoCluster != 0.0) {
                 this.vEgoClusterSeen = true
             }
+            cachedSnapshot = null
         }
     }
 
@@ -1445,6 +1569,7 @@ class OpenpilotUiState {
             this.openpilotState = openpilotState
             this.started = true
             updateEngagementStatusLocked()
+            cachedSnapshot = null
         }
     }
 
@@ -1453,6 +1578,7 @@ class OpenpilotUiState {
             this.madsEnabled = madsEnabled
             this.madsActive = madsActive
             updateEngagementStatusLocked()
+            cachedSnapshot = null
         }
     }
 
@@ -1460,22 +1586,24 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.overrideLongitudinal = overrideLongitudinal
             updateEngagementStatusLocked()
+            cachedSnapshot = null
         }
     }
 
     fun applyControlsState(
         vCruiseDeprecated: Double,
-        curvature: Double = this.curvature,
-        desiredCurvature: Double = this.desiredCurvature,
-        lateralControlKind: String = this.lateralControlKind,
+        curvature: Double? = null,
+        desiredCurvature: Double? = null,
+        lateralControlKind: String? = null,
         lateralSaturated: Boolean = false,
     ) {
         synchronized(lock) {
             this.vCruiseDeprecated = vCruiseDeprecated
-            this.curvature = curvature
-            this.desiredCurvature = desiredCurvature
-            if (lateralControlKind.isNotEmpty()) this.lateralControlKind = lateralControlKind
+            if (curvature != null) this.curvature = curvature
+            if (desiredCurvature != null) this.desiredCurvature = desiredCurvature
+            if (!lateralControlKind.isNullOrEmpty()) this.lateralControlKind = lateralControlKind
             this.lateralSaturated = lateralSaturated
+            cachedSnapshot = null
         }
     }
 
@@ -1502,11 +1630,11 @@ class OpenpilotUiState {
             this.laneLineX = laneLineX
             this.laneLineY = laneLineY
             this.laneLineZ = laneLineZ
-            this.laneLineProbs = laneLineProbs
+            this.laneLineProbs = laneLineProbs.copyOf()
             this.roadEdgeX = roadEdgeX
             this.roadEdgeY = roadEdgeY
             this.roadEdgeZ = roadEdgeZ
-            this.roadEdgeStds = roadEdgeStds
+            this.roadEdgeStds = roadEdgeStds.copyOf()
             this.accelerationX = accelerationX
 
             if (brakeDisengageProb != null || steerOverrideProb != null) {
@@ -1539,22 +1667,15 @@ class OpenpilotUiState {
                 abs(actuatorsAccel) > 0.01 -> actuatorsAccel
                 else -> aTarget
             }
-            pushHistory(latAccelWantHistory, if (latActive) (desiredCurvature * v2).toFloat() else 0f)
-            pushHistory(latAccelGotHistory, latGot.toFloat())
-            pushHistory(accelCmdHistory, if (longActive) actuatorsAccel.toFloat() else 0f)
-            pushHistory(accelActualHistory, aEgo.toFloat())
-            pushHistory(gForceLatHistory, (latGot / GRAVITY_MS2).toFloat(), GFORCE_HISTORY_LENGTH)
-            pushHistory(gForceLongHistory, (effAccel / GRAVITY_MS2).toFloat(), GFORCE_HISTORY_LENGTH)
+            latAccelWantHistory.push(if (latActive) (desiredCurvature * v2).toFloat() else 0f)
+            latAccelGotHistory.push(latGot.toFloat())
+            accelCmdHistory.push(if (longActive) actuatorsAccel.toFloat() else 0f)
+            accelActualHistory.push(aEgo.toFloat())
+            gForceLatHistory.push((latGot / GRAVITY_MS2).toFloat())
+            gForceLongHistory.push((effAccel / GRAVITY_MS2).toFloat())
+            cachedSnapshot = null
         }
         dispatchListeners()
-    }
-
-    private fun pushHistory(queue: ArrayDeque<Float>, value: Float, maxLen: Int = TRACE_HISTORY_LENGTH) {
-        val safe = if (value.isFinite()) value else 0f
-        if (queue.size >= maxLen) {
-            queue.removeFirst()
-        }
-        queue.addLast(safe)
     }
 
     fun applyLiveCalibration(
@@ -1565,11 +1686,12 @@ class OpenpilotUiState {
         calPerc: Int = 100,
     ) {
         synchronized(lock) {
-            this.rpyCalib = rpyCalib
-            this.wideFromDeviceEuler = wideFromDeviceEuler
+            this.rpyCalib = rpyCalib.copyOf()
+            this.wideFromDeviceEuler = wideFromDeviceEuler.copyOf()
             this.calStatus = calStatus
-            this.calibHeight = calibHeight
+            this.calibHeight = calibHeight.copyOf()
             this.calPerc = calPerc.coerceIn(0, 100)
+            cachedSnapshot = null
         }
     }
 
@@ -1577,6 +1699,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.leadOne = leadOne
             this.leadTwo = leadTwo
+            cachedSnapshot = null
         }
     }
 
@@ -1605,6 +1728,7 @@ class OpenpilotUiState {
             val targetDeg = Math.toDegrees(atan2(pitch * 2.0, yaw))
             val diff = ((targetDeg - dmRotationDeg + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
             this.dmRotationDeg += 0.35 * diff
+            cachedSnapshot = null
         }
     }
 
@@ -1613,6 +1737,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.laneChangeState = laneChangeState
             this.laneChangeDirection = direction
+            cachedSnapshot = null
         }
     }
 
@@ -1633,32 +1758,34 @@ class OpenpilotUiState {
             this.plannedSpeedKph = plannedSpeedKph
             if (source.isNotEmpty()) this.stockPlanSource = source
             if (personality != null) this.personality = personality
+            cachedSnapshot = null
         }
     }
 
     fun applyLongitudinalPlanSP(
         vTargetKph: Double?,
         source: String,
-        speedLimitMs: Double = this.speedLimitMs,
-        speedLimitLastMs: Double = this.speedLimitLastMs,
-        speedLimitOffsetMs: Double = this.speedLimitOffsetMs,
-        speedLimitValid: Boolean = this.speedLimitValid,
-        speedLimitLastValid: Boolean = this.speedLimitLastValid,
-        speedLimitFinalLastMs: Double = this.speedLimitFinalLastMs,
-        speedLimitSource: String = this.speedLimitSource,
-        speedLimitAssistState: String = this.speedLimitAssistState,
+        speedLimitMs: Double? = null,
+        speedLimitLastMs: Double? = null,
+        speedLimitOffsetMs: Double? = null,
+        speedLimitValid: Boolean? = null,
+        speedLimitLastValid: Boolean? = null,
+        speedLimitFinalLastMs: Double? = null,
+        speedLimitSource: String? = null,
+        speedLimitAssistState: String? = null,
     ) {
         synchronized(lock) {
             this.vTargetKph = vTargetKph
             this.longitudinalPlanSource = source
-            this.speedLimitMs = speedLimitMs
-            this.speedLimitLastMs = speedLimitLastMs
-            this.speedLimitOffsetMs = speedLimitOffsetMs
-            this.speedLimitValid = speedLimitValid
-            this.speedLimitLastValid = speedLimitLastValid
-            this.speedLimitFinalLastMs = speedLimitFinalLastMs
-            this.speedLimitSource = speedLimitSource
-            this.speedLimitAssistState = speedLimitAssistState
+            if (speedLimitMs != null) this.speedLimitMs = speedLimitMs
+            if (speedLimitLastMs != null) this.speedLimitLastMs = speedLimitLastMs
+            if (speedLimitOffsetMs != null) this.speedLimitOffsetMs = speedLimitOffsetMs
+            if (speedLimitValid != null) this.speedLimitValid = speedLimitValid
+            if (speedLimitLastValid != null) this.speedLimitLastValid = speedLimitLastValid
+            if (speedLimitFinalLastMs != null) this.speedLimitFinalLastMs = speedLimitFinalLastMs
+            if (speedLimitSource != null) this.speedLimitSource = speedLimitSource
+            if (speedLimitAssistState != null) this.speedLimitAssistState = speedLimitAssistState
+            cachedSnapshot = null
         }
     }
 
@@ -1673,6 +1800,7 @@ class OpenpilotUiState {
             this.speedLimitAheadMs = speedLimitAheadMs
             this.speedLimitAheadDistanceM = speedLimitAheadDistanceM
             this.roadName = roadName
+            cachedSnapshot = null
         }
     }
 
@@ -1689,18 +1817,21 @@ class OpenpilotUiState {
             this.actuatorsAccel = actuatorsAccel
             this.targetSteeringAngleDeg = targetSteeringAngleDeg
             updateEngagementStatusLocked()
+            cachedSnapshot = null
         }
     }
 
     fun applyCarControlSP(laneGuard: LaneGuardData) {
         synchronized(lock) {
             this.laneGuard = laneGuard
+            cachedSnapshot = null
         }
     }
 
     fun applyCarOutput(torque: Double, torqueOutputCan: Double) {
         synchronized(lock) {
             this.torqueOutput = torque
+            cachedSnapshot = null
             val angleCapable = carBrand.equals("rivian", ignoreCase = true) &&
                 (carFlags and RIVIAN_ANGLE_HARNESS_FLAG) != 0
             if (!angleCapable || !latActive) {
@@ -1732,12 +1863,16 @@ class OpenpilotUiState {
             if (maxLateralAccel != null && maxLateralAccel.isFinite() && maxLateralAccel > 0.1) {
                 this.maxLateralAccel = maxLateralAccel
             }
+            cachedSnapshot = null
         }
     }
 
     fun applyVehicleParameters(rollRad: Double) {
         synchronized(lock) {
-            if (rollRad.isFinite()) this.roadRollRad = rollRad
+            if (rollRad.isFinite()) {
+                this.roadRollRad = rollRad
+                cachedSnapshot = null
+            }
         }
     }
 
@@ -1764,6 +1899,7 @@ class OpenpilotUiState {
             if (carMaxLateralAccel != null && carMaxLateralAccel.isFinite() && carMaxLateralAccel > 0.1) {
                 this.maxLateralAccel = carMaxLateralAccel
             }
+            cachedSnapshot = null
         }
     }
 
@@ -1793,6 +1929,7 @@ class OpenpilotUiState {
             if (networkStrength.isNotEmpty()) this.networkStrength = networkStrength
             if (powerDrawW >= 0.0) this.powerDrawW = powerDrawW
             if (started != null) this.started = started
+            cachedSnapshot = null
         }
     }
 
@@ -1800,6 +1937,7 @@ class OpenpilotUiState {
         if (sensor.isEmpty()) return
         synchronized(lock) {
             this.sensor = sensor
+            cachedSnapshot = null
         }
     }
 
@@ -1813,6 +1951,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.gpsSeen = true
             this.gpsFix = hasFix
+            cachedSnapshot = null
             if (!hasFix) return
             this.gpsLat = latitude
             this.gpsLon = longitude
@@ -1836,6 +1975,7 @@ class OpenpilotUiState {
     ) {
         synchronized(lock) {
             this.navValid = valid
+            cachedSnapshot = null
             if (!valid) {
                 this.navLanes = emptyList()
                 this.navPrimary = ""
@@ -1852,19 +1992,21 @@ class OpenpilotUiState {
             this.navManeuverDistanceM = maneuverDistanceM
             this.navDistanceRemainingM = distanceRemainingM
             this.navTimeRemainingS = timeRemainingS
-            this.navLanes = lanes
+            this.navLanes = lanes.toList()
         }
     }
 
     fun applyNavRoute(coordinateCount: Int) {
         synchronized(lock) {
             this.navRouteCount = coordinateCount.coerceAtLeast(0)
+            cachedSnapshot = null
         }
     }
 
     fun applyNavDestinationResult(ok: Boolean, error: String) {
         synchronized(lock) {
             this.navDestinationError = if (ok) "" else error.ifEmpty { "Destination rejected by comma" }
+            cachedSnapshot = null
         }
     }
 
@@ -1872,11 +2014,9 @@ class OpenpilotUiState {
         synchronized(lock) {
             this.linkStats = stats
             if (stats.rttMs >= 0) {
-                if (rttHistory.size >= RTT_HISTORY_LENGTH) {
-                    rttHistory.removeFirst()
-                }
-                rttHistory.addLast(stats.rttMs)
+                rttHistory.push(stats.rttMs)
             }
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1885,6 +2025,7 @@ class OpenpilotUiState {
         synchronized(lock) {
             if (this.leadDeparting == departing) return
             this.leadDeparting = departing
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
@@ -1901,22 +2042,27 @@ class OpenpilotUiState {
             } else {
                 HudToast(text = text, accentColor = accentColor, expiresAtMs = nowMs + durationMs.coerceAtLeast(1L))
             }
+            cachedSnapshot = null
         }
         dispatchListeners()
     }
 
-    fun updateLiveTrip(metrics: LiveTripMetrics) {
+    fun updateLiveTrip(metrics: LiveTripMetrics, notify: Boolean = true) {
         synchronized(lock) {
             if (this.liveTrip == metrics) return
             this.liveTrip = metrics
+            cachedSnapshot = null
         }
-        dispatchListeners()
+        if (notify) {
+            dispatchListeners()
+        }
     }
 
     fun setTopologySummary(summary: String) {
         synchronized(lock) {
             if (this.topologySummary == summary) return
             this.topologySummary = summary
+            cachedSnapshot = null
         }
         dispatchListeners()
     }

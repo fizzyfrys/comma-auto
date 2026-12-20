@@ -12,46 +12,88 @@ class CerealJsonAdapter(
     private val onDisconnectMessage: ((String) -> Unit)? = null,
     private val onNavInstructionUpdate: (() -> Unit)? = null,
 ) {
+    private val lock = Any()
     private val buffer = StringBuilder()
 
     fun reset() {
-        buffer.setLength(0)
+        synchronized(lock) {
+            buffer.setLength(0)
+        }
     }
 
     fun apply(state: OpenpilotUiState, rawMessage: String): Boolean {
         if (rawMessage.isEmpty()) return false
-        if (buffer.length + rawMessage.length > MAX_BUFFER_SIZE) {
-            buffer.setLength(0)
-            return false
-        }
-        buffer.append(rawMessage)
-
-        var didUpdate = false
-        var remaining = buffer.toString()
-
-        while (true) {
-            val boundary = remaining.indexOf("}{")
-            if (boundary == -1) break
-            val jsonPart = remaining.substring(0, boundary + 1)
-            if (tryApply(state, jsonPart)) {
-                didUpdate = true
+        synchronized(lock) {
+            val source: CharSequence = if (buffer.isEmpty()) {
+                if (rawMessage.length > MAX_BUFFER_SIZE) {
+                    return false
+                }
+                rawMessage
+            } else {
+                if (buffer.length + rawMessage.length > MAX_BUFFER_SIZE) {
+                    buffer.setLength(0)
+                    return false
+                }
+                buffer.append(rawMessage)
+                buffer
             }
-            remaining = remaining.substring(boundary + 1)
-        }
 
-        val trimmed = remaining.trim()
-        if (trimmed.isNotEmpty() && trimmed.endsWith("}")) {
-            if (tryApply(state, trimmed)) {
-                didUpdate = true
+            var didUpdate = false
+            var objStart = -1
+            var depth = 0
+            var inString = false
+            var escaped = false
+
+            for (i in 0 until source.length) {
+                val c = source[i]
+                if (depth == 0) {
+                    if (c == '{') {
+                        objStart = i
+                        depth = 1
+                        inString = false
+                        escaped = false
+                    }
+                } else {
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false
+                        } else if (c == '\\') {
+                            escaped = true
+                        } else if (c == '"') {
+                            inString = false
+                        }
+                    } else {
+                        when (c) {
+                            '"' -> inString = true
+                            '{' -> depth++
+                            '}' -> {
+                                depth--
+                                if (depth == 0 && objStart >= 0) {
+                                    val jsonObj = source.subSequence(objStart, i + 1).toString()
+                                    if (tryApply(state, jsonObj)) {
+                                        didUpdate = true
+                                    }
+                                    objStart = -1
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            remaining = ""
-        }
 
-        buffer.setLength(0)
-        if (remaining.isNotEmpty()) {
-            buffer.append(remaining)
+            if (depth > 0 && objStart >= 0) {
+                if (source === buffer) {
+                    if (objStart > 0) {
+                        buffer.delete(0, objStart)
+                    }
+                } else {
+                    buffer.append(source, objStart, source.length)
+                }
+            } else {
+                buffer.setLength(0)
+            }
+            return didUpdate
         }
-        return didUpdate
     }
 
     private fun tryApply(state: OpenpilotUiState, raw: String): Boolean {
@@ -692,14 +734,67 @@ class CerealJsonAdapter(
 
     companion object {
         private const val MAX_BUFFER_SIZE = 256 * 1024
-        private val NON_FINITE_REGEX = Regex("""\b(?:-?Infinity|NaN)\b""")
+
+        private fun isJsonTokenBoundary(c: Char): Boolean {
+            return c == ':' || c == ',' || c == '[' || c == ']' || c == '{' || c == '}' || c.isWhitespace()
+        }
 
         internal fun sanitizeNonFiniteNumbers(raw: String): String {
-            return if (raw.contains("NaN") || raw.contains("Infinity")) {
-                NON_FINITE_REGEX.replace(raw, "null")
-            } else {
-                raw
+            if (!raw.contains("NaN") && !raw.contains("Infinity")) {
+                return raw
             }
+            val len = raw.length
+            val sb = StringBuilder(len)
+            var inString = false
+            var escaped = false
+            var i = 0
+            while (i < len) {
+                val c = raw[i]
+                if (inString) {
+                    sb.append(c)
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        inString = false
+                    }
+                    i++
+                    continue
+                }
+                if (c == '"') {
+                    inString = true
+                    sb.append(c)
+                    i++
+                    continue
+                }
+                val prevOk = i == 0 || isJsonTokenBoundary(raw[i - 1])
+                if (prevOk) {
+                    when {
+                        (c == '-' || c == '+') && raw.startsWith("Infinity", i + 1) &&
+                            (i + 9 == len || isJsonTokenBoundary(raw[i + 9])) -> {
+                            sb.append("null")
+                            i += 9
+                            continue
+                        }
+                        c == 'I' && raw.startsWith("Infinity", i) &&
+                            (i + 8 == len || isJsonTokenBoundary(raw[i + 8])) -> {
+                            sb.append("null")
+                            i += 8
+                            continue
+                        }
+                        c == 'N' && raw.startsWith("NaN", i) &&
+                            (i + 3 == len || isJsonTokenBoundary(raw[i + 3])) -> {
+                            sb.append("null")
+                            i += 3
+                            continue
+                        }
+                    }
+                }
+                sb.append(c)
+                i++
+            }
+            return sb.toString()
         }
 
         private fun JSONObject.optFiniteDouble(key: String, fallback: Double): Double {

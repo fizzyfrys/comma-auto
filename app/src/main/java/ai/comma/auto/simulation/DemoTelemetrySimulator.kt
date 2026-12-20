@@ -21,67 +21,73 @@ import kotlin.math.sin
 class DemoTelemetrySimulator(
     private val uiState: OpenpilotUiState,
 ) {
+    private val lock = Any()
     private var simJob: Job? = null
     private var t = 0.0
 
     fun start(scope: CoroutineScope) {
-        stop()
-        uiState.setConnectionState(
-            phase = ConnectionPhase.DEMO_SIMULATION,
-            connected = true,
-            host = "demo.comma.local",
-            port = 5001,
-        )
-        uiState.addConnectionStatus("Demo simulator active (20 Hz highway scene)")
-        uiState.applyDeviceState(
-            deviceType = "mici",
-            maxTempC = 54.0,
-            thermalStatus = "green",
-            networkType = "wifi",
-            memoryUsagePercent = 44,
-            cpuTempC = 54.0,
-            freeSpacePercent = 72.0,
-            networkStrength = "great",
-            powerDrawW = 6.8,
-            started = true,
-        )
-        uiState.applyCarParams(brand = "rivian", flags = 2, maxLateralAccel = 2.5)
-        uiState.applyOpviewParams(
-            isMetric = null,
-            speedLimitMode = 2,
-            carBrand = "rivian",
-            carFlags = 2,
-            carMaxLateralAccel = 2.5,
-        )
-        uiState.applyRoadCameraState(sensor = "ox03c10")
-        uiState.applyLiveCalibration(
-            rpyCalib = doubleArrayOf(0.0, 0.015, 0.0),
-            wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
-            calStatus = "calibrated",
-            calibHeight = doubleArrayOf(1.22),
-            calPerc = 100,
-        )
-        uiState.applyLinkStats(
-            ai.comma.auto.model.WebRtcLinkStats(
-                rttMs = 12,
-                videoBitrateKbps = 4200,
-                packetsLost = 0L,
-                jitterMs = 2,
-            ),
-        )
+        synchronized(lock) {
+            simJob?.cancel()
+            simJob = null
+            uiState.setConnectionState(
+                phase = ConnectionPhase.DEMO_SIMULATION,
+                connected = true,
+                host = "demo.comma.local",
+                port = 5001,
+            )
+            uiState.addConnectionStatus("Demo simulator active (20 Hz highway scene)")
+            uiState.applyDeviceState(
+                deviceType = "mici",
+                maxTempC = 54.0,
+                thermalStatus = "green",
+                networkType = "wifi",
+                memoryUsagePercent = 44,
+                cpuTempC = 54.0,
+                freeSpacePercent = 72.0,
+                networkStrength = "great",
+                powerDrawW = 6.8,
+                started = true,
+            )
+            uiState.applyCarParams(brand = "rivian", flags = 2, maxLateralAccel = 2.5)
+            uiState.applyOpviewParams(
+                isMetric = null,
+                speedLimitMode = 2,
+                carBrand = "rivian",
+                carFlags = 2,
+                carMaxLateralAccel = 2.5,
+            )
+            uiState.applyRoadCameraState(sensor = "ox03c10")
+            uiState.applyLiveCalibration(
+                rpyCalib = doubleArrayOf(0.0, 0.015, 0.0),
+                wideFromDeviceEuler = doubleArrayOf(0.0, 0.0, 0.0),
+                calStatus = "calibrated",
+                calibHeight = doubleArrayOf(1.22),
+                calPerc = 100,
+            )
+            uiState.applyLinkStats(
+                ai.comma.auto.model.WebRtcLinkStats(
+                    rttMs = 12,
+                    videoBitrateKbps = 4200,
+                    packetsLost = 0L,
+                    jitterMs = 2,
+                ),
+            )
 
-        simJob = scope.launch {
-            while (isActive) {
-                emitFrame(t)
-                t += 0.05
-                delay(50L)
+            simJob = scope.launch {
+                while (isActive) {
+                    emitFrame(t)
+                    t += 0.05
+                    delay(50L)
+                }
             }
         }
     }
 
     fun stop() {
-        simJob?.cancel()
-        simJob = null
+        synchronized(lock) {
+            simJob?.cancel()
+            simJob = null
+        }
     }
 
     private fun emitFrame(timeSec: Double) {
@@ -259,6 +265,7 @@ class DemoTelemetrySimulator(
                 disengagements = 0,
                 bookmarks = 1,
             ),
+            notify = false,
         )
 
         val n = 33
