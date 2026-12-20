@@ -1,11 +1,13 @@
 package ai.comma.auto.service
 
 import ai.comma.auto.discovery.CommaDiscoveryManager
+import ai.comma.auto.discovery.WifiDirectGroupController
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
@@ -80,6 +82,7 @@ class CommaConnectionOrchestrator(
     val rollingClipBuffer = RollingClipBuffer()
 
     private val discoveryManager = CommaDiscoveryManager(appContext)
+    private val wifiDirectController = WifiDirectGroupController(appContext) { msg -> logStatus(msg) }
     private val simulator = DemoTelemetrySimulator(uiState)
     private val watchdog = DataWatchdog()
     private val eventDetector = DriveEventDetector()
@@ -976,11 +979,13 @@ class CommaConnectionOrchestrator(
                 )
 
                 val streamType = uiState.snapshot().streamType
+                val includeVideo = !activeSettings.telemetryOnly
                 val connectSucceeded = try {
                     webRtcClient.connect(
                         host = targetHost,
                         port = targetPort,
                         camera = streamType.wireName,
+                        includeVideo = includeVideo,
                     )
                     synchronized(settingsLock) {
                         activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
@@ -1044,11 +1049,20 @@ class CommaConnectionOrchestrator(
             if (last.isNotEmpty()) return last to settings.port
         }
 
+        val allowP2p = settings.connectivityMode == ConnectivityMode.WIFI_DIRECT_AP
+        if (allowP2p && !wifiDirectController.isActive()) {
+            wifiDirectController.startGroup(
+                ssid = settings.wifiDirectSsid,
+                passphrase = settings.wifiDirectPassphrase,
+            )
+        }
+
         uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = settings.port)
         val cached = settings.lastKnownHost.takeIf { it.isNotBlank() }
         val discovered = discoveryManager.discover(
             port = settings.port,
             cachedHost = cached,
+            allowP2pSubnet = allowP2p,
             onProgress = { msg -> logStatus(msg) },
         )
         if (discovered != null) {
@@ -1142,6 +1156,7 @@ class CommaConnectionOrchestrator(
 
     private fun stopEverything() {
         stopConnectionWorkOnly()
+        wifiDirectController.stopGroup()
         safetyAudio.release()
         if (videoRecorder.isRecording()) {
             stopRecordingAsync()

@@ -161,6 +161,7 @@ class WebRtcStreamClient(
         host: String,
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
         camera: String = "road",
+        includeVideo: Boolean = true,
     ) = withContext(Dispatchers.IO) {
         val gen = connectGeneration.incrementAndGet()
         closeInternal()
@@ -230,25 +231,30 @@ class WebRtcStreamClient(
                 setupDataChannel(dc, gen)
             }
 
-            pc.addTransceiver(
-                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
-                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
-            )
+            if (includeVideo) {
+                pc.addTransceiver(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY),
+                )
+            }
 
-            listener.onStatusLog("Creating WebRTC offer ($camera)...")
+            val streamLabel = if (includeVideo) camera else "telemetry-only"
+            listener.onStatusLog("Creating WebRTC offer ($streamLabel)...")
             val rawOffer = pc.awaitCreateOffer()
             if (gen != connectGeneration.get()) return@withContext
 
-            val h264Offer = SessionDescription(rawOffer.type, SdpUtils.preferH264(rawOffer.description))
+            val offerSdp = if (includeVideo) SdpUtils.preferH264(rawOffer.description) else rawOffer.description
+            val h264Offer = SessionDescription(rawOffer.type, offerSdp)
             pc.awaitSetLocalDescription(h264Offer)
             if (gen != connectGeneration.get()) return@withContext
 
-            listener.onStatusLog("Signaling http://$host:$port/stream...")
+            listener.onStatusLog("Signaling http://$host:$port/stream ($streamLabel)...")
             val answer = apiClient.postStream(
                 host = host,
                 port = port,
                 offerSdp = h264Offer.description,
                 camera = camera,
+                includeVideo = includeVideo,
                 onServiceFallback = { msg -> listener.onStatusLog(msg) },
             )
             if (gen != connectGeneration.get()) return@withContext

@@ -40,6 +40,19 @@ enum class CameraMode(val displayName: String) {
     }
 }
 
+/** Network transport strategy for reaching comma webrtcd without burning mobile hotspot data. */
+enum class ConnectivityMode(val displayName: String, val shortLabel: String) {
+    AUTO_LAN("Auto LAN / Hotspot", "Auto LAN"),
+    WIFI_DIRECT_AP("Wi-Fi Direct Virtual AP", "P2P AP"),
+    COMMA_AP_SCOPED("Comma AP (App-Scoped)", "Comma AP");
+
+    fun next(): ConnectivityMode = when (this) {
+        AUTO_LAN -> WIFI_DIRECT_AP
+        WIFI_DIRECT_AP -> COMMA_AP_SCOPED
+        COMMA_AP_SCOPED -> AUTO_LAN
+    }
+}
+
 /** openpilot driving personality; [bars] mirrors the follow-distance bars on the comma UI. */
 enum class DrivingPersonality(val label: String, val bars: Int) {
     AGGRESSIVE("AGGRESSIVE", 1),

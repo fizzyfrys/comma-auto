@@ -39,6 +39,7 @@ class WebrtcdApiClient(
         port: Int = DEFAULT_PORT,
         offerSdp: String,
         camera: String = "road",
+        includeVideo: Boolean = true,
         servicesOut: List<String> = BRIDGE_SERVICES_OUT,
         onServiceFallback: ((String) -> Unit)? = null,
     ): StreamAnswer {
@@ -50,6 +51,7 @@ class WebrtcdApiClient(
                     port = port,
                     offerSdp = offerSdp,
                     camera = camera,
+                    includeVideo = includeVideo,
                     servicesOut = services,
                 )
             } catch (e: WebrtcdException) {
@@ -75,12 +77,13 @@ class WebrtcdApiClient(
         port: Int,
         offerSdp: String,
         camera: String,
+        includeVideo: Boolean,
         servicesOut: List<String>,
     ): StreamAnswer {
         val urlHost = formatHostForUrl(host)
         val payload = JSONObject().apply {
             put("sdp", offerSdp)
-            put("cameras", JSONArray(listOf(camera)))
+            put("cameras", if (includeVideo) JSONArray(listOf(camera)) else JSONArray())
             put("bridge_services_in", JSONArray())
             put("bridge_services_out", JSONArray(servicesOut))
             put("enabled", true)

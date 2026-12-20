@@ -3,6 +3,7 @@ package ai.comma.auto.service
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
@@ -76,6 +77,12 @@ data class CommaSettings(
     val fallbackToSavedHosts: Boolean = true,
     val dashcamLoopBuffer: Boolean = false,
     val demoScenario: DemoScenario = DemoScenario.HIGHWAY_AUTO,
+    val connectivityMode: ConnectivityMode = ConnectivityMode.AUTO_LAN,
+    val telemetryOnly: Boolean = false,
+    val wifiDirectSsid: String = DEFAULT_WIFI_DIRECT_SSID,
+    val wifiDirectPassphrase: String = DEFAULT_WIFI_DIRECT_PASS,
+    val commaApSsid: String = "",
+    val commaApPassphrase: String = "",
 ) {
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
@@ -152,6 +159,8 @@ data class CommaSettings(
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
         const val DISPLAY_WIDESCREEN_1280X720 = "1280x720 Widescreen"
         const val DISPLAY_COOLWALK_TILE = "720x688 Coolwalk Tile"
+        const val DEFAULT_WIFI_DIRECT_SSID = "DIRECT-CA-CommaAuto"
+        const val DEFAULT_WIFI_DIRECT_PASS = "commaauto5g"
     }
 }
 
@@ -226,6 +235,15 @@ class CommaSettingsRepository(context: Context) {
             dashcamLoopBuffer = prefs.getBoolean(KEY_DASHCAM_LOOP_BUFFER, false),
             demoScenario = runCatching { DemoScenario.valueOf(prefs.getString(KEY_DEMO_SCENARIO, "")!!) }
                 .getOrDefault(DemoScenario.HIGHWAY_AUTO),
+            connectivityMode = runCatching { ConnectivityMode.valueOf(prefs.getString(KEY_CONNECTIVITY_MODE, "")!!) }
+                .getOrDefault(ConnectivityMode.AUTO_LAN),
+            telemetryOnly = prefs.getBoolean(KEY_TELEMETRY_ONLY, false),
+            wifiDirectSsid = prefs.getString(KEY_WIFI_DIRECT_SSID, CommaSettings.DEFAULT_WIFI_DIRECT_SSID)
+                ?.ifBlank { CommaSettings.DEFAULT_WIFI_DIRECT_SSID } ?: CommaSettings.DEFAULT_WIFI_DIRECT_SSID,
+            wifiDirectPassphrase = prefs.getString(KEY_WIFI_DIRECT_PASS, CommaSettings.DEFAULT_WIFI_DIRECT_PASS)
+                ?.ifBlank { CommaSettings.DEFAULT_WIFI_DIRECT_PASS } ?: CommaSettings.DEFAULT_WIFI_DIRECT_PASS,
+            commaApSsid = prefs.getString(KEY_COMMA_AP_SSID, "").orEmpty(),
+            commaApPassphrase = prefs.getString(KEY_COMMA_AP_PASS, "").orEmpty(),
         )
     }
 
@@ -300,6 +318,12 @@ class CommaSettingsRepository(context: Context) {
             .putBoolean(KEY_FALLBACK_SAVED_HOSTS, next.fallbackToSavedHosts)
             .putBoolean(KEY_DASHCAM_LOOP_BUFFER, next.dashcamLoopBuffer)
             .putString(KEY_DEMO_SCENARIO, next.demoScenario.name)
+            .putString(KEY_CONNECTIVITY_MODE, next.connectivityMode.name)
+            .putBoolean(KEY_TELEMETRY_ONLY, next.telemetryOnly)
+            .putString(KEY_WIFI_DIRECT_SSID, next.wifiDirectSsid.trim().ifEmpty { CommaSettings.DEFAULT_WIFI_DIRECT_SSID })
+            .putString(KEY_WIFI_DIRECT_PASS, next.wifiDirectPassphrase.trim().ifEmpty { CommaSettings.DEFAULT_WIFI_DIRECT_PASS })
+            .putString(KEY_COMMA_AP_SSID, next.commaApSsid.trim())
+            .putString(KEY_COMMA_AP_PASS, next.commaApPassphrase)
 
         if (!next.vehicleLocationEnabled) {
             editor.remove(KEY_PARKED_LOCATION)
@@ -538,6 +562,12 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_FALLBACK_SAVED_HOSTS = "fallback_saved_hosts"
         private const val KEY_DASHCAM_LOOP_BUFFER = "dashcam_loop_buffer"
         private const val KEY_DEMO_SCENARIO = "demo_scenario"
+        private const val KEY_CONNECTIVITY_MODE = "connectivity_mode"
+        private const val KEY_TELEMETRY_ONLY = "telemetry_only_mode"
+        private const val KEY_WIFI_DIRECT_SSID = "wifi_direct_ssid"
+        private const val KEY_WIFI_DIRECT_PASS = "wifi_direct_passphrase"
+        private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"
+        private const val KEY_COMMA_AP_PASS = "comma_ap_passphrase"
         private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"

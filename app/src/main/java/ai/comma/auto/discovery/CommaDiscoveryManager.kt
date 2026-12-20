@@ -50,9 +50,10 @@ class CommaDiscoveryManager(
     suspend fun discover(
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
         cachedHost: String? = null,
+        allowP2pSubnet: Boolean = false,
         onProgress: (String) -> Unit = {},
     ): DiscoveredCommaDevice? = withContext(Dispatchers.IO) {
-        val localIps = getLocalIpv4Addresses()
+        val localIps = getLocalIpv4Addresses(allowP2pSubnet = allowP2pSubnet)
 
         if (!cachedHost.isNullOrBlank() && isSameSubnet24(cachedHost, localIps)) {
             onProgress("Checking cached host $cachedHost:$port...")
@@ -290,9 +291,9 @@ class CommaDiscoveryManager(
         return result
     }
 
-    private fun getLocalIpv4Addresses(): List<String> {
+    private fun getLocalIpv4Addresses(allowP2pSubnet: Boolean = false): List<String> {
         return collectInterfaceIpv4Pairs()
-            .filterNot { (name, _) -> isExcludedInterface(name) }
+            .filterNot { (name, _) -> isExcludedInterface(name, allowP2p = allowP2pSubnet) }
             .sortedBy { (name, _) -> interfacePriority(name) }
             .map { it.second }
             .distinct()
@@ -384,7 +385,7 @@ class CommaDiscoveryManager(
             "10.0.0.1",
         )
 
-        internal fun isExcludedInterface(name: String): Boolean {
+        internal fun isExcludedInterface(name: String, allowP2p: Boolean = false): Boolean {
             val n = name.lowercase()
             return n == "lo" ||
                 n.startsWith("rmnet") ||
@@ -397,7 +398,7 @@ class CommaDiscoveryManager(
                 n.startsWith("ppp") ||
                 n.startsWith("wg") ||
                 n.startsWith("tap") ||
-                n.startsWith("p2p")
+                (!allowP2p && n.startsWith("p2p"))
         }
 
         internal fun interfacePriority(name: String): Int {
