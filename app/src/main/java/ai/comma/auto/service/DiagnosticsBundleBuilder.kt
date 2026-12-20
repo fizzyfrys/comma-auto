@@ -63,6 +63,13 @@ object DiagnosticsBundleBuilder {
             put("leadIndicatorStyle", settings.leadIndicatorStyle.name)
             put("overspeedTolerance", settings.overspeedTolerance)
             put("audioSafetyChimes", settings.audioSafetyChimes)
+            put("audioCopilotMode", settings.audioCopilotMode.name)
+            put("dashcamLoopBuffer", settings.dashcamLoopBuffer)
+            put("dashcamBufferSec", snapshot.dashcamBufferSec)
+            put("sunnypilotDetected", snapshot.sunnypilotDetected)
+            put("activeDrivingModel", snapshot.activeDrivingModelLabel)
+            put("nnlcModel", snapshot.spModel.nnlcModelName)
+            put("comfortScore", snapshot.comfortScore)
             put("weekDrives", insights.weekDrives)
             put("weekDistanceKm", (insights.weekDistanceKm * 100.0).roundToInt() / 100.0)
             put("weekDurationSec", insights.weekDurationSec)
@@ -92,7 +99,10 @@ object DiagnosticsBundleBuilder {
         }
         sb.appendLine("Streams: ${snapshot.videoFps} fps video | ${snapshot.telemetryFps} Hz telemetry$linkPart | Watchdog stale=$watchdogStale restarts=$watchdogRestarts")
         sb.appendLine("Health: CPU ${snapshot.cpuTempC.roundToInt()}°C | Mem ${snapshot.memoryUsagePercent}% | DiskUsed ${(100 - snapshot.freeSpacePercent).roundToInt()}% | Power ${String.format(Locale.US, "%.1f", snapshot.powerDrawW)}W | Net ${snapshot.networkStrength}")
-        sb.appendLine("Preset: ${settings.activePreset.displayName} | Overspeed +${settings.overspeedTolerance} | Chimes=${settings.audioSafetyChimes} | Events=$recentEventsCount | Trips=$recentTripsCount")
+        val forkLabel = if (snapshot.sunnypilotDetected) "sunnypilot" else "openpilot"
+        val nnlcPart = snapshot.spModel.nnlcModelName.takeIf { it.isNotEmpty() }?.let { " | NNLC=$it" } ?: ""
+        sb.appendLine("Fork/Model: $forkLabel | ${snapshot.activeDrivingModelLabel}$nnlcPart | Comfort=${snapshot.comfortScore}/100 (${snapshot.comfortLabel}) | LoopBuf=${snapshot.dashcamBufferSec}s")
+        sb.appendLine("Preset: ${settings.activePreset.displayName} | Overspeed +${settings.overspeedTolerance} | Audio=${settings.audioCopilotMode.displayName} | Loop=${settings.dashcamLoopBuffer} | Events=$recentEventsCount | Trips=$recentTripsCount")
         sb.appendLine("Insights (This Week): ${insights.weekDrives} drives, ${String.format(Locale.US, "%.1f", insights.weekDistanceMiles)} mi (${String.format(Locale.US, "%.1f", insights.weekDistanceKm)} km), ${insights.engagementPercent}% engaged")
         sb.appendLine()
         sb.appendLine("--- Connection Log ---")

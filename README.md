@@ -1,167 +1,148 @@
 # CommaAuto
 
-[![Build Android APK](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml/badge.svg)](https://github.com/fizzyfrys/comma-auto/actions/workflows/build.yml)
+**Native Android Auto projection, companion HUD, and local-network cockpit for [openpilot](https://github.com/commaai/openpilot) & [sunnypilot](https://github.com/sunnypilot/sunnypilot).**
 
-**Native Android Auto head unit UI & companion viewer for openpilot / comma 3 / 3X / 4** — inspired by [CommaView](https://commaview.com) and [RiView](https://github.com/gerrylum/RiView) / [opview](https://github.com/eFiniLan/opview).
+Stream live `webrtcd` H.264 video and 20 Hz `cereal` telemetry directly from your comma device onto your factory Android Auto head unit, phone, or car browser — **no AI box, no cloud account, and no internet required.**
 
-CommaAuto turns your Android phone (connected via **USB** or **Wireless Android Auto**) into a low-latency openpilot HUD projection system without modifying your factory head unit or buying a CarPlay AI box. Track implementation status across every feature in **[FEATURE_PARITY.md](FEATURE_PARITY.md)**.
+[Features](#features) · [sunnypilot](#sunnypilot-support) · [Screenshots](#screenshots) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Build](#build--verification)
+
+<p align="center">
+  <img src="docs/screenshots/head-unit-sunnypilot-hud.png" alt="CommaAuto sunnypilot HUD on Android Auto" width="820" />
+</p>
+
+---
+
+## Features
+
+### Live HUD & Head-Unit Projection
+- **Native Android Auto `NavigationTemplate`** (`minCarApiLevel = 2`) with Coolwalk split-screen tile adaptation alongside Spotify/media.
+- **3 HUD layouts** (`Full`, `Detailed`, `Minimal`) and **5 one-tap presets** (`Highway`, `Pro`, `Sunny`, `Stealth`, `City`).
+- **12 toggleable HUD sections** including road name tab, regional speed-limit signs (`US` / `CA` / `EU`), torque/lane-guard arc, confidence ball, turn-by-turn nav chevrons, 2D G-force meter, compass, live trip strip, sunnypilot pills, Blendful ribbon, and closing-rate TTC.
+- **Automatic speed-based camera switching** (`wideRoad` in town, `road` on highway), night dimming (`Auto` / `Day` / `Night`), and head-unit touch gestures (horizontal fling = HUD layout, vertical fling up = `★` bookmark, down = camera cycle, pinch = framing).
+
+### sunnypilot Support
+Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — zero extra setup required:
+
+| Feature | What CommaAuto Shows & Does | Cereal Source |
+|---|---|---|
+| **MADS Dual-Axis States** | Distinguishes `MADS` (lat-only active), `MADS · PAUSED`, `MADS · READY`, and full engagement on the header & MAX box | `selfdriveStateSP` / `carControlSP` |
+| **Smart Cruise Control (SCC)** | Live `SCC-V <target>` (vision curve) and `SCC-M <target>` (map curve) pills with predicted curve slowdown status | `longitudinalPlanSP.smartCruiseControl` |
+| **ICBM** | Displays Intelligent Cruise Button Management state (`preActive` / `holding` / `increasing` / `decreasing`) | `selfdriveStateSP` / `carParamsSP` |
+| **Blendful Lane Ribbon** | Variance-weighted 3D cyan centerline ribbon projected onto the road (pulses amber when going around) | `modelDataV2SP` + `modelV2.laneLineStds` |
+| **Road-Edge LC Guard** | Priority `◄ EDGE BLOCK ►` warning pill, safety event log, and chime/voice cue when blinking toward a blocked edge | `modelDataV2SP` |
+| **Green Light & Lead Depart** | Bright `GREEN LIGHT ▲` alert pill, HUD toast, audio chime, and spoken cue when stopped at lights | `longitudinalPlanSP.e2eAlerts` |
+| **Model / Runner / NNLC** | Surfaces active driving model name, runner (`tinygrad`/`snpe`), and Neural Network Lateral Control model across HUD, Details, AA status & Diagnostics | `modelManagerSP`, `carParamsSP` |
+| **Fused GPS & Speed Limit** | Uses sunnypilot's fused GPS stream and car-reported speed limit when available | `gpsLocationSP`, `carStateSP` |
+
+### Unique Companion & Safety Features
+- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save 20s` export to starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
+- **Voice Co-Pilot Mode (`Off` / `Chimes` / `Voice Co-Pilot`)** — Speaks concise alerts (`"Green light"`, `"Closing fast, 2.4 seconds"`, `"Road edge blocking lane change"`, `"Steering paused"`) via Android TTS alongside critical alerts and turn-by-turn prompts.
+- **Live Ride Comfort Score (0–100)** — Deterministic smoothness score (`SMOOTH` / `STEADY` / `FIRM` / `ROUGH`) derived from longitudinal/lateral jerk, steering rate spikes, hard braking, and lateral saturation.
+- **Driving Model Showdown** — Ranks openpilot/sunnypilot models side-by-side in **Trip Analytics** and Cockpit v3 by miles driven, assisted %, MADS %, comfort score, and disengagements per 100 mi.
+- **Closing-Rate TTC & Standstill Timer** — Shows amber/red `TTC x.xs` directly on lead chevrons/boxes and Detailed pills when closing quickly, plus an intersection wait timer (`STOPPED m:ss`).
+- **Pre-Drive Readiness Check** — Live one-line check on the Drive tab covering fork/model, WebRTC link quality, thermals, disk space, calibration, GPS fix, and map speed limits.
+- **Opt-In GPX 1.1 Route Breadcrumbs** — Logs color-coded routes (`engaged` / `MADS` / `manual`) **only** when GPS opt-in is enabled, exports `.gpx` files, and wipes all stored routes immediately when toggled off.
+- **3-Scenario Offline Demo Simulator** — Preview `Highway 1.0`, `sunnypilot MADS + SCC-V`, and `City Green Light` at 20 Hz with no comma device connected.
+- **Browser View Cockpit v3** — Local LAN HTTP/MJPEG dashboard (port `8088`) with sunnypilot/Comfort cards, Model Showdown, offline `<canvas>` GPS route trace, `/api/models`, `/api/routes`, `/api/trip.gpx`, and 13 remote quick actions.
+
+### Android Auto & Phone Companion
+- **4-Tab Phone Hub** (`Drive`, `Connect`, `HUD`, `Drives`) with sticky mirror preview (`800×480`, `1280×720`, `720×688 Coolwalk Tile`) and Day/Night preview switcher.
+- **Fullscreen Live View & PiP** with `DetailsDashboardView` 4-card telemetry grid, double-tap bookmark, swipe layout cycling, `Snap`, and `Save 20s`.
+- **Foreground Session Protection** (`CommaForegroundService`) keeps Live Copy MP4 recording and LAN Browser View alive in the background.
+- **Privacy-First Local Storage** — Saved-host failover (e.g. Tailscale), `/schema` link latency probe, JSON backup/restore (with v1 migration), CSV/GPX exports, and redacted diagnostics bundles.
 
 ---
 
 ## Screenshots
 
-### Android Auto Head Unit — Live Road View, Compass, Color RTT & Bookmark Star
-![Android Auto Head Unit Live HUD](docs/screenshots/head-unit-live-hud.png)
+| Live HUD (Android Auto) | sunnypilot HUD (Blendful + SCC-V) |
+|---|---|
+| ![Live HUD](docs/screenshots/head-unit-live-hud.png) | ![sunnypilot HUD](docs/screenshots/head-unit-sunnypilot-hud.png) |
+| **Trip Analytics & Model Showdown** | **Browser Cockpit v3** |
+| ![Trip Analytics](docs/screenshots/phone-trip-analytics.png) | ![Browser Cockpit v3](docs/screenshots/browser-view-cockpit.png) |
 
-### Android Auto Head Unit — openpilot 1.0 Autospeed, Nav Turn Banner & Blind-Spot Danger
-![Android Auto Head Unit openpilot 1.0 Autospeed](docs/screenshots/head-unit-autospeed-alert.png)
+<details>
+<summary><b>More screenshots (Autospeed, Detailed HUD, Coolwalk Split, Night Mode, Details Dashboard, Phone Hub)</b></summary>
 
-### Android Auto Head Unit — `Detailed` HUD (2D G-Force Meter, Live Trip, Compass & Toast)
-![Android Auto Head Unit Detailed HUD](docs/screenshots/head-unit-detailed-hud.png)
+| | |
+|---|---|
+| ![Autospeed Alert](docs/screenshots/head-unit-autospeed-alert.png) | ![Detailed HUD](docs/screenshots/head-unit-detailed-hud.png) |
+| ![Coolwalk Split](docs/screenshots/head-unit-coolwalk-spotify.png) | ![Night Lead Departure](docs/screenshots/head-unit-lead-departure-night.png) |
+| ![Details Dashboard](docs/screenshots/phone-details-dashboard.png) | ![Phone Companion Hub](docs/screenshots/phone-companion-app.png) |
 
-### Android Auto Head Unit — Night Stealth, Lead Departure Alert & Live Copy Recording
-![Android Auto Head Unit Night Stealth Lead Departure](docs/screenshots/head-unit-lead-departure-night.png)
-
-### Android Auto Coolwalk — Split-Screen Compact Tile Beside Spotify & Google Maps Turn Banner
-![Android Auto Coolwalk Split-Screen with Spotify and Google Maps](docs/screenshots/head-unit-coolwalk-spotify.png)
-
-### Live Telemetry Details Dashboard — 4-Card Traces, 2D G-Force & Mini PiP Camera
-![Live Telemetry Details Dashboard](docs/screenshots/phone-details-dashboard.png)
-
-### Browser View Cockpit v2 — Live MJPEG Stream, Telemetry Sidebar, Event Feed & Controls
-![Browser View Cockpit v2](docs/screenshots/browser-view-cockpit.png)
-
-### Companion Phone App & Trip Analytics / Event Timeline
-<p align="center">
-  <img src="docs/screenshots/phone-companion-app.png" width="350" alt="CommaAuto Companion Phone UI" />
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/screenshots/phone-trip-analytics.png" width="350" alt="CommaAuto Trip Analytics and Event Timeline" />
-</p>
+</details>
 
 ---
 
-## How It Works
+## Quick Start
 
-1. **Same-LAN Discovery, Host Probe & Auto-Failover (`webrtcd` Port `5001`)**:
-   - Discovers your comma 3 / 3X / 4 automatically via cached host, gateway/ARP/`ip neigh`, mDNS (`_ssh._tcp`), UDP `5004`, and prioritized `/24` LAN sweeps — with optional **auto-failover to Saved Hosts** (e.g., Tailscale IPs) and a one-tap **`Test Link`** TCP + HTTP `/schema` latency probe.
-   - Negotiates low-latency **H.264 WebRTC** video (`road`, `wideRoad`, `driver`) with automatic `webrtcd` service fallback (`WebrtcdApiClient`), `DataWatchdog` stall detection (`1500ms` stale / `4000ms` backoff restart), 15s takeover pause, and color-graded link quality (`EXCELLENT` / `GOOD` / `FAIR` / `POOR`).
-2. **Android Auto `SurfaceCallback` + Coolwalk Split-Screen Projection**:
-   - Registers an `androidx.car.app.CarAppService` (`CATEGORY_NAVIGATION`) with `NavigationTemplate`, 4-action `ActionStrip` (Cam, Demo/Live, Setup, and one-tap **★ Bookmark**), 4-icon `MapActionStrip`, and hardware `SurfaceCallback` projection with horizontal flings (`HUD Layout`), vertical flings (`UP` = Bookmark, `DOWN` = Cycle Camera), and pinch scaling.
-   - **Coexists with Google Maps / Waze & Spotify**: Omits `NavigationManager.navigationStarted()`, so Maps or Waze keeps routing focus and Heads-Up Turn Notifications (HUN) on Coolwalk while preserving the active WebRTC session.
-3. **Glanceable & Detailed openpilot HUD (`Full` / `Detailed` / `Minimal` + One-Tap Presets)**:
-   - **One-Tap HUD Presets**: Switch instantly between `Highway Cruise`, `Telemetry Pro`, `Night Stealth`, and `City Wide`, or toggle all 9 sections individually (Road Name, Speed Limit, Torque Arc, Confidence Ball, Nav Guidance, Bottom Status Bar, 2D G-Force Meter, Heading Compass, and Live Trip Strip).
-   - **Safety Alerts, Audio Chimes & Lead Departure**: 3D path (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`), 4x lane lines, 2x road edges, `Chevron`/`Box` lead targets, torque/lane-guard arc with road-roll compensation, rotating DM awareness cone, red blind-spot + blinker conflict danger escalation, configurable overspeed tolerance (`+0`/`+5`/`+10`/`+15`), **Lead Moving** departure chime + pill while stopped, optional tone chimes (`SafetyAudioEngine`), and animated HUD action toasts.
-4. **Live View Gestures, Snapshots, Event Timeline, Trip Analytics & Cockpit v2**:
-   - **Companion Tabs & Backup**: 4-tab companion (`Drive`, `Connect`, `HUD`, `Drives`) with sticky mirror preview (`800x480`, `1280x720`, `720x688 Coolwalk`), live trip counter, one-tap `★ Mark` + `Snapshot`, `Send Home`/`Send Work`, and full settings/hosts/places JSON **Backup & Restore** (`SettingsBackupCodec`).
-   - **Fullscreen `LiveViewActivity`**: Auto-hiding controls, Android **PiP**, double-tap bookmark & swipe HUD cycling, and RiView-style 4-card **`DetailsDashboardView`** with 2D G-Force friction circle, link quality, and live trip rows.
-   - **Live Copy MP4 Recording, PNG Snapshots & Gallery (`RecordingsActivity`)**: Auto-record while engaged, auto-star clips on logged safety events, capture single-frame PNG snapshots (`HudSnapshotCapturer`) with export to `Pictures/CommaAuto`, filter by **All / Starred / Events / Snaps**, and tap storage summary to cycle quota (`2–16 GB`).
-   - **Trip Analytics & Safety Event Timeline (`TripHistoryActivity`)**: Automatic detection & debounced logging of disengagements, critical alerts, blind-spot conflicts, hard braking, sustained steer saturation, thermal warnings, and bookmarks (`DriveEventDetector`) alongside a 7-trip KPI & engagement chart (`DriveSummaryChartView`), clip timestamp links, and location-redacted CSV export.
-   - **Browser View Cockpit v2 (`:8088`)**: Stream live MJPEG video + `/snapshot.jpg` + `/api/state` + `/api/events` + `/api/trips` over local Wi-Fi with a telemetry sidebar, G-force readout, event feed, and remote controls (`POST /api/action`).
+1. **Install & connect** — Sideload the APK on an Android 10+ phone (`minSdk 29`) connected to your comma device's hotspot/LAN (or Tailscale VPN).
+2. **Try offline or pair** — Toggle **Demo Simulation Mode** (and cycle through 3 scenarios) to preview immediately, or tap **Auto-Scan LAN** / enter your comma IP (`webrtcd` port `5001`).
+3. **Project to your car** — Launch **CommaAuto** from Android Auto. Tap the screen to show settings (strictly 6 rows per screen, depth ≤ 4: `Settings → Display → sunnypilot & Dashcam / More HUD & Capture`).
+
+### Supported Network Topologies
+
+| Topology | How CommaAuto Connects |
+|---|---|
+| **comma hotspot + Wired AA** | Auto-discovers `192.168.43.1:5001` via gateway/subnet probe |
+| **Wireless AA (STA+AP) + comma** | Monitors active stream with `DataWatchdog` while tolerating secondary interface churn |
+| **Tailscale / WireGuard VPN** | Configure a **Saved Host** and enable auto-failover across LAN & VPN |
+| **Indoors / No Hardware** | Built-in 20 Hz `DemoTelemetrySimulator` (`Highway 1.0`, `sunnypilot MADS + SCC-V`, `City Green Light`) |
 
 ---
 
-## Wired vs. Wireless Android Auto
+## Architecture
 
-- **Wired USB AA**: Leaves the phone's Wi-Fi completely free for either **Phone Mobile Hotspot** (recommended 5 GHz) or the **comma Wi-Fi Hotspot**.
-- **Wireless Android Auto**: Uses `wlan0` Wi-Fi Direct P2P (`p2p0`) for the head unit display, so use **Phone Mobile Hotspot (STA+AP)** on dual-band phones, an in-car router, or **Tailscale VPN** (with Saved-Host Auto-Failover) — do not join the comma's hotspot while Wireless AA is running. `CommaDiscoveryManager` prioritizes SoftAP (`swlan*`/`ap*`), excludes `p2p*`/cellular/VPN from `/24` scans, and shows live network status in **AA Topology**. See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for details.
-
----
-
-## Project Architecture
+<details>
+<summary><b>Click to expand module layout</b></summary>
 
 ```text
-comma-auto/
-├── FEATURE_PARITY.md                          # CommaView / RiView / AA wireless & Coolwalk checklist
-├── CONTRIBUTING.md                            # Dev setup, Car App Library row limits & PR guidelines
-├── CHANGELOG.md                               # Release notes and unreleased improvements
-├── app/src/main/java/ai/comma/auto/
-│   ├── CommaAutoApp.kt                        # Shared application singleton
-│   ├── model/OpenpilotUiState.kt              # Thread-safe UI snapshot, G-force/RTT buffers, presets & live trip
-│   ├── math/CameraProjector.kt                # 3x3 openpilot intrinsics, scale modes, LeadBox & 3D->2D projection
-│   ├── protocol/CerealJsonAdapter.kt          # Streaming JSON parser (navInstruction, laneGuard, visionPolicyState, etc.)
-│   ├── webrtc/
-│   │   ├── SdpUtils.kt                        # H.264 + RTX SDP payload prioritization
-│   │   ├── WebrtcdApiClient.kt                # webrtcd /stream fallback + /schema TCP/HTTP latency probe
-│   │   ├── I420BitmapConverter.kt             # Triple-buffered YUV scratch pools -> ARGB_8888 converter
-│   │   └── WebRtcStreamClient.kt              # PeerConnection, DataChannel, nav commands & RTCP getStats polling
-│   ├── discovery/CommaDiscoveryManager.kt     # SoftAP-prioritized LAN discovery, p2p* exclusion & AA topology summary
-│   ├── simulation/DemoTelemetrySimulator.kt   # 20 Hz comma 4 demo generator (nav turns, speed limits, G-force, live trip)
-│   ├── service/
-│   │   ├── CommaSettingsRepository.kt         # Settings, HUD presets, Saved Hosts, Places & Parked Spot persistence
-│   │   ├── SettingsBackupCodec.kt             # JSON schema backup export/import for settings, hosts & saved places
-│   │   ├── CommaForegroundService.kt          # dataSync foreground service keeping recording & Browser View alive
-│   │   ├── DataWatchdog.kt                    # 1500ms stale detection, exponential-backoff reconnect & takeover check
-│   │   ├── DriveInsightsRepository.kt         # Weekly/lifetime stats, per-session TripSessionRecord history & CSV export
-│   │   ├── DriveEventRepository.kt            # Safety/bookmark event timeline storage & redacted CSV/JSON export
-│   │   ├── DriveEventDetector.kt              # Deterministic debounced safety/disengage/thermal/bookmark event detector
-│   │   ├── SafetyAudioEngine.kt               # Lead-departure detector & tone chimes (engage, blind-spot, overspeed)
-│   │   ├── SharedPlaceParser.kt               # Google Maps / geo: / short-link destination parser
-│   │   ├── DiagnosticsBundleBuilder.kt        # Redacted JSON support bundle generator (link quality, presets & stats)
-│   │   ├── NavSpeechEngine.kt                 # Android TTS spoken nav guidance, critical alerts & prompt deduplicator
-│   │   └── CommaConnectionOrchestrator.kt     # Shared orchestrator: failover, recorder, snapshots, chimes & browser
-│   ├── recording/
-│   │   ├── ClipStore.kt                       # MP4 metadata, road/event counts, starring, MediaStore & quota pruning
-│   │   ├── HudSnapshotCapturer.kt             # Instant PNG snapshot capture + JPEG stream helper + Pictures export
-│   │   └── HudVideoRecorder.kt                # MediaCodec + MediaMuxer live HUD MP4 encoder (hardware Canvas path)
-│   ├── server/BrowserViewServer.kt            # LAN Cockpit v2 HTTP/MJPEG server (/snapshot.jpg, /api/events, /api/trips)
-│   ├── render/OpenpilotCanvasRenderer.kt      # Shared Canvas HUD renderer (Compass, 2D G-force, Live Trip, Toast & PiP)
-│   ├── car/
-│   │   ├── CommaCarAppService.kt              # Android Auto CarAppService (minCarApiLevel = 2)
-│   │   ├── CommaCarSession.kt                 # Persistent SurfaceCallback & dark-mode session (no nav focus hijack)
-│   │   ├── CommaCarScreen.kt                  # NavigationTemplate + 4-btn ActionStrip (incl. Bookmark) + MapActionStrip
-│   │   ├── CommaCarSettingsScreen.kt          # 6-row primary Setup ListTemplate
-│   │   ├── CommaCarDisplaySettingsScreen.kt   # 6-row Display, Speed Limit Sign, Framing & More submenu
-│   │   ├── CommaCarMoreSettingsScreen.kt      # 6-row openpilot Mode, Lead Style, Pills, Chimes, REC & Browser View
-│   │   └── CarSurfaceRenderer.kt              # 30 FPS hardware Canvas loop + horizontal/vertical flings & pinch zoom
-│   └── ui/
-│       ├── LiveHudPreviewView.kt              # Companion mirror preview (Standard, Widescreen, Coolwalk Tile, Day/Night)
-│       ├── DetailsDashboardView.kt            # RiView-style 4-card dashboard with 2D G-Force circle, Link & Trip rows
-│       ├── DriveSummaryChartView.kt           # 7-trip distance & engagement % Canvas analytics chart + 4 KPI badges
-│       ├── TripHistoryActivity.kt             # Trip Analytics, filterable Safety Event Timeline & CSV export
-│       ├── LiveViewActivity.kt                # Fullscreen Live View, PiP, double-tap bookmark, swipe HUD & Snapshot
-│       ├── RecordingsActivity.kt              # MP4 & PNG Snapshot gallery (All/Starred/Events/Snaps + quota cap cycle)
-│       └── MainActivity.kt                    # 4-tab companion UI (Drive, Connect, HUD Presets, Drives/Backup)
-└── docs/
-    ├── ANDROID_AUTO_SETUP.md                  # Full setup, Wireless vs Wired AA & Maps/Waze/Spotify guide
-    ├── VIDEO_ON_ANDROID_AUTO.md               # How live video works on AA + step-by-step setup & troubleshooting
-    └── screenshots/                           # Rendered Android Auto, Coolwalk, Browser Cockpit & companion PNGs
+app/src/main/java/ai/comma/auto/
+├── car/          # Native Android Auto CarAppService, SurfaceRenderer & 6-row screens
+├── discovery/    # Subnet/gateway auto-discovery & AA network topology inspector
+├── math/         # 3D-to-2D camera projection & lead chevron/box geometry
+├── model/        # OpenpilotUiState, snapshots, sunnypilot structs, presets & enums
+├── protocol/     # Streaming cereal JSON adapter (openpilot + sunnypilot *SP msgs)
+├── recording/    # Live Copy MP4 recorder, PNG snapshot capturer & 20s RollingClipBuffer
+├── render/       # OpenpilotCanvasRenderer (HUD, Blendful ribbon, TTC, status bar)
+├── server/       # BrowserViewServer (Cockpit v3 HTTP/MJPEG + /api/models, /routes, .gpx)
+├── service/      # Orchestrator, RideComfortScorer, TripRouteStore, Readiness, SafetyAudio
+├── simulation/   # 3-scenario 20 Hz DemoTelemetrySimulator
+├── ui/           # 4-tab MainActivity, LiveViewActivity, DetailsDashboardView, TripHistory
+└── webrtc/       # webrtcd signaling API & PeerConnection stats/data-channel client
 ```
+
+See [FEATURE_PARITY.md](FEATURE_PARITY.md) for the full feature matrix and [CHANGELOG.md](CHANGELOG.md) for release notes.
+
+</details>
 
 ---
 
-## Build & Verify
+## Build & Verification
 
-Requirements: JDK 21, Gradle `9.9.4` (via `./gradlew`), and Android SDK (Platform 36, Build Tools 35/36).
+<details>
+<summary><b>Gradle commands & CI requirements</b></summary>
+
+Requires **JDK 17/21** and Android SDK (`compileSdk 36`, `targetSdk 36`, `minSdk 29`).
 
 ```bash
-# Build debug & R8-shrunk release APKs
-./gradlew assembleDebug assembleRelease
+# Run unit tests (Robolectric + JUnit)
+./gradlew testDebugUnitTest --no-daemon --console=plain
 
-# Run unit tests (Cereal parser, I420 converter, WebRTC stats, renderer, Browser View, Car templates)
-./gradlew testDebugUnitTest
+# Run Android Lint (abortOnError = true)
+./gradlew lintDebug --no-daemon --console=plain
 
-# Run Android Lint (abortOnError enabled)
-./gradlew lintDebug
+# Build debug & minified/shrunk release APKs
+./gradlew assembleDebug assembleRelease --no-daemon --console=plain
+
+# Regenerate README screenshots
+./gradlew testDebugUnitTest --tests "ai.comma.auto.screenshot.ReadmeScreenshotGeneratorTest" --no-daemon --console=plain
 ```
 
-The compiled APKs are written to:
-- `app/build/outputs/apk/debug/app-debug.apk`
-- `app/build/outputs/apk/release/app-release-unsigned.apk`
-
-### GitHub Actions CI
-
-Every push to `main`, pull request against `main`, and manual **Actions -> Build Android APK -> Run workflow** dispatch runs unit tests, Android Lint, and builds both `CommaAuto-debug.apk` (ready to sideload) and `CommaAuto-release-unsigned.apk` (plus optional signed release APKs when `SIGNING_KEYSTORE_B64` repository secrets are configured) as downloadable workflow artifacts. Pushing a `v*` tag automatically publishes both APKs to a GitHub Release.
+</details>
 
 ---
 
-## Setup Guide
+## Contributing & License
 
-**Start here:** **[docs/VIDEO_ON_ANDROID_AUTO.md](docs/VIDEO_ON_ANDROID_AUTO.md)** — how the live road-camera video reaches the Android Auto screen (and why Android Auto allows it), plus a step-by-step install, in-car verification checklist, and troubleshooting table.
-
-See **[docs/ANDROID_AUTO_SETUP.md](docs/ANDROID_AUTO_SETUP.md)** for complete instructions covering:
-- Enabling `webrtcd` & `stream_encoderd` onroad in openpilot
-- Fixing the ALSA audio exception in `webrtcd.py`
-- Enabling Android Auto Developer Mode and **Unknown sources** for sideloaded apps
-- Testing with Android Auto Desktop Head Unit (DHU)
-- **Wired vs. Wireless Android Auto** network topologies
-- **Coexisting with Google Maps / Waze & Spotify** on Coolwalk
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Released under the [MIT License](LICENSE).

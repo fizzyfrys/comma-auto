@@ -1,21 +1,27 @@
 package ai.comma.auto.simulation
 
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.NavLaneData
 import ai.comma.auto.model.OpenpilotUiState
+import ai.comma.auto.model.SunnypilotBlendfulState
+import ai.comma.auto.model.SunnypilotIcbmState
+import ai.comma.auto.model.SunnypilotModelInfo
+import ai.comma.auto.model.SunnypilotSccState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Generates realistic 20 Hz openpilot telemetry so the HUD, Details view,
+ * Generates realistic 20 Hz openpilot and sunnypilot telemetry so the HUD, Details view,
  * and Android Auto surface can be previewed and verified indoors without a live comma device.
  */
 class DemoTelemetrySimulator(
@@ -24,20 +30,23 @@ class DemoTelemetrySimulator(
     private val lock = Any()
     private var simJob: Job? = null
     private var t = 0.0
+    private var activeScenario: DemoScenario = DemoScenario.HIGHWAY_AUTO
 
-    fun start(scope: CoroutineScope) {
+    fun start(scope: CoroutineScope, scenario: DemoScenario = DemoScenario.HIGHWAY_AUTO) {
         synchronized(lock) {
             simJob?.cancel()
             simJob = null
+            activeScenario = scenario
+            t = 0.0
             uiState.setConnectionState(
                 phase = ConnectionPhase.DEMO_SIMULATION,
                 connected = true,
                 host = "demo.comma.local",
                 port = 5001,
             )
-            uiState.addConnectionStatus("Demo simulator active (20 Hz highway scene)")
+            uiState.addConnectionStatus("Demo simulator active (20 Hz · ${scenario.displayName})")
             uiState.applyDeviceState(
-                deviceType = "mici",
+                deviceType = if (scenario == DemoScenario.HIGHWAY_AUTO) "mici" else "tizi",
                 maxTempC = 54.0,
                 thermalStatus = "green",
                 networkType = "wifi",
@@ -48,11 +57,15 @@ class DemoTelemetrySimulator(
                 powerDrawW = 6.8,
                 started = true,
             )
-            uiState.applyCarParams(brand = "rivian", flags = 2, maxLateralAccel = 2.5)
+            uiState.applyCarParams(
+                brand = if (scenario == DemoScenario.HIGHWAY_AUTO) "rivian" else "toyota",
+                flags = 2,
+                maxLateralAccel = 2.5,
+            )
             uiState.applyOpviewParams(
                 isMetric = null,
                 speedLimitMode = 2,
-                carBrand = "rivian",
+                carBrand = if (scenario == DemoScenario.HIGHWAY_AUTO) "rivian" else "toyota",
                 carFlags = 2,
                 carMaxLateralAccel = 2.5,
             )
@@ -72,10 +85,41 @@ class DemoTelemetrySimulator(
                     jitterMs = 2,
                 ),
             )
+            when (scenario) {
+                DemoScenario.SUNNYPILOT_MADS_SCC -> {
+                    uiState.applyCarParamsSP(nnlcModelName = "toyota_rav4_nnlc", icbmAvailable = true)
+                    uiState.applyModelManagerSP(
+                        SunnypilotModelInfo(
+                            activeName = "Duck Amigo",
+                            internalName = "duck_amigo_20hz",
+                            runner = "tinygrad",
+                            is20hz = true,
+                            nnlcModelName = "toyota_rav4_nnlc",
+                        ),
+                    )
+                }
+                DemoScenario.CITY_GREEN_LIGHT -> {
+                    uiState.applyCarParamsSP(nnlcModelName = "city_lat_v2", icbmAvailable = false)
+                    uiState.applyModelManagerSP(
+                        SunnypilotModelInfo(
+                            activeName = "Blue Diamond v2",
+                            internalName = "blue_diamond_v2",
+                            runner = "tinygrad",
+                            is20hz = true,
+                            nnlcModelName = "city_lat_v2",
+                        ),
+                    )
+                }
+                DemoScenario.HIGHWAY_AUTO -> Unit
+            }
 
             simJob = scope.launch {
                 while (isActive) {
-                    emitFrame(t)
+                    when (activeScenario) {
+                        DemoScenario.HIGHWAY_AUTO -> emitFrame(t)
+                        DemoScenario.SUNNYPILOT_MADS_SCC -> emitSunnypilotMadsFrame(t)
+                        DemoScenario.CITY_GREEN_LIGHT -> emitCityGreenLightFrame(t)
+                    }
                     t += 0.05
                     delay(50L)
                 }
@@ -328,6 +372,446 @@ class DemoTelemetrySimulator(
             accelerationX = accelX,
             brakeDisengageProb = if (slowingCurve) 0.18 else 0.04,
             steerOverrideProb = if (distracted) 0.15 else 0.03,
+            laneLineStds = doubleArrayOf(0.45, 0.14, 0.15, 0.48),
+        )
+    }
+
+    private fun emitSunnypilotMadsFrame(timeSec: Double) {
+        val cycle = timeSec % 20.0
+        val curve = 0.0026 * sin(timeSec * 0.5)
+        val speedMs = 28.6 + 1.4 * sin(timeSec * 0.4)
+        val madsOnlyPhase = cycle in 6.0..12.0
+        val sccVisionPhase = cycle in 12.0..17.5
+        val sccMapPhase = cycle in 17.5..20.0
+        val edgeBlockPhase = cycle in 7.0..9.5
+        val longActive = !madsOnlyPhase
+
+        val aEgoVal = when {
+            sccVisionPhase || sccMapPhase -> -1.15 * sin(((cycle - 12.0).coerceAtLeast(0.0) / 8.0) * PI)
+            else -> 0.28 * sin(timeSec * 0.4)
+        }
+        val steerAngle = curve * 1550.0
+        val desiredCurv = curve * 2.15
+        val actualCurv = curve * 1.98
+
+        uiState.applyCarState(
+            vEgo = speedMs,
+            vEgoCluster = speedMs * 1.01,
+            vCruiseCluster = 112.654, // 70 mph
+            steeringAngleDeg = steerAngle,
+            leftBlinker = edgeBlockPhase,
+            rightBlindspot = false,
+            aEgo = aEgoVal,
+            standstill = false,
+            steeringRateDeg = 2.6 * sin(timeSec * 0.8),
+            steeringTorque = 0.22 * sin(timeSec * 0.5),
+            gearShifter = "drive",
+            cruiseEnabled = longActive,
+        )
+        uiState.applyControlsState(
+            vCruiseDeprecated = 112.654,
+            curvature = actualCurv,
+            desiredCurvature = desiredCurv,
+            lateralControlKind = "torqueState",
+            lateralSaturated = false,
+        )
+        uiState.applyVehicleParameters(rollRad = 0.015 * sin(timeSec * 0.3))
+        uiState.applyModelMeta(laneChangeState = 0, direction = 0)
+        uiState.applyDriverMonitoring(
+            faceDetected = true,
+            isDistracted = false,
+            awareness = 0.96,
+            isActiveMode = true,
+            headPitchRad = 0.03 * sin(timeSec * 0.25),
+            headYawRad = 0.06 * sin(timeSec * 0.4),
+            dmPolicy = "vision",
+        )
+        uiState.applyCarControl(
+            longActive = longActive,
+            latActive = true,
+            actuatorsAccel = aEgoVal,
+            targetSteeringAngleDeg = steerAngle + 0.5 * sin(timeSec * 0.7),
+        )
+        uiState.applyCarOutput(torque = 0.24 * sin(timeSec * 0.5), torqueOutputCan = 0.0)
+        uiState.applyCarControlSP(
+            LaneGuardData(
+                seen = true,
+                enabled = true,
+                active = edgeBlockPhase,
+                pausedReason = "none",
+                curvature = if (edgeBlockPhase) -0.00015 else 0.0,
+                source = if (edgeBlockPhase) "roadEdge" else "laneLine",
+                leftLineGuarded = true,
+                rightLineGuarded = true,
+                leftEdgeGuarded = true,
+                rightEdgeGuarded = false,
+                leftGap = if (edgeBlockPhase) 0.38 else 0.72,
+                rightGap = 0.84,
+            ),
+        )
+        uiState.applySelfdriveStateSP(
+            madsEnabled = true,
+            madsActive = true,
+            madsState = "enabled",
+            madsAvailable = true,
+            icbm = SunnypilotIcbmState(
+                available = true,
+                state = if (sccVisionPhase) "holding" else if (madsOnlyPhase) "inactive" else "preActive",
+                sendButton = if (sccVisionPhase) "decrease" else "none",
+                vTargetKph = if (sccVisionPhase) 90.12 else 112.654,
+            ),
+        )
+        uiState.applyCarStateSP(speedLimitMs = 29.0576)
+        uiState.applyLiveMapDataSP(
+            speedLimitAheadValid = true,
+            speedLimitAheadMs = 24.5872,
+            speedLimitAheadDistanceM = 390.0 - ((timeSec * 7.0) % 210.0),
+            roadName = "I-280 / CA-84 Woodside",
+        )
+        val sccTargetKph = when {
+            sccVisionPhase -> 90.12 // 56 mph curve
+            sccMapPhase -> 83.68 // 52 mph map curve
+            else -> null
+        }
+        val planSource = when {
+            sccVisionPhase -> "sccVision"
+            sccMapPhase -> "sccMap"
+            else -> "cruise"
+        }
+        uiState.applyLongitudinalPlanSP(
+            vTargetKph = sccTargetKph,
+            source = planSource,
+            speedLimitMs = 29.0576,
+            speedLimitLastMs = 29.0576,
+            speedLimitOffsetMs = 2.2352,
+            speedLimitValid = true,
+            speedLimitLastValid = true,
+            speedLimitFinalLastMs = 31.2928,
+            speedLimitSource = "osm",
+            speedLimitAssistState = "enabled",
+            scc = SunnypilotSccState(
+                visionEnabled = true,
+                visionActive = sccVisionPhase,
+                visionState = if (sccVisionPhase) "active" else "enabled",
+                visionTargetKph = if (sccVisionPhase) 90.12 else null,
+                visionCurrentLatAccel = curve * speedMs * speedMs,
+                visionMaxPredLatAccel = if (sccVisionPhase) 1.95 else 0.72,
+                mapEnabled = true,
+                mapActive = sccMapPhase,
+                mapState = if (sccMapPhase) "active" else "enabled",
+                mapTargetKph = if (sccMapPhase) 83.68 else null,
+            ),
+            greenLightAlert = false,
+            leadDepartAlert = false,
+        )
+        uiState.applyModelDataV2SP(
+            SunnypilotBlendfulState(
+                seen = true,
+                trust = 0.89,
+                leftProb = 0.94,
+                rightProb = 0.91,
+                laneWidth = 3.6,
+                goingAround = cycle in 14.0..17.0,
+                laneTurnDirection = "none",
+                leftEdgeBlock = edgeBlockPhase,
+                rightEdgeBlock = false,
+            ),
+        )
+        uiState.applyLongitudinalPlan(
+            allowThrottle = longActive && !sccVisionPhase,
+            shouldStop = false,
+            aTarget = aEgoVal,
+            plannedSpeedKph = sccTargetKph,
+            source = "e2e",
+            personality = DrivingPersonality.RELAXED,
+        )
+        uiState.applyGps(
+            hasFix = true,
+            latitude = 37.4280 + timeSec * 0.00009,
+            longitude = -122.2480 - timeSec * 0.00005,
+            speedMs = speedMs,
+            bearingDeg = 315.0,
+        )
+        uiState.applyNavInstruction(valid = false)
+        uiState.applySelfdriveState(
+            enabled = longActive,
+            experimentalMode = false,
+            alertText1 = if (edgeBlockPhase) "Left Edge Blocking Lane Change" else "",
+            alertText2 = if (edgeBlockPhase) "Blendful road edge guard" else "",
+            alertSize = if (edgeBlockPhase) OpenpilotUiState.ALERT_SIZE_SMALL else OpenpilotUiState.ALERT_SIZE_NONE,
+            alertStatus = OpenpilotUiState.ALERT_STATUS_USER_PROMPT,
+            openpilotState = if (longActive) "enabled" else "preEnabled",
+            personality = DrivingPersonality.RELAXED,
+        )
+        val demoDurSec = 1140L + timeSec.toLong()
+        uiState.updateLiveTrip(
+            ai.comma.auto.model.LiveTripMetrics(
+                active = true,
+                distanceMeters = 28_400.0 + timeSec * speedMs,
+                durationSec = demoDurSec,
+                engagedSec = (demoDurSec * 0.62).toLong(),
+                maxSpeedMs = 31.4,
+                peakLatG = 0.22,
+                peakLongG = 0.14,
+                disengagements = 0,
+                bookmarks = 2,
+                madsLatSec = (demoDurSec * 0.34).toLong(),
+                comfortScore = 94,
+                drivingModel = "Duck Amigo",
+            ),
+        )
+        uiState.updateComfortMetrics(94, "SMOOTH")
+        uiState.updateStandstillDuration(0)
+        emitDemoGeometry(
+            curve = curve,
+            speedMs = speedMs,
+            leadDist = 36.0 + 4.0 * sin(timeSec * 0.35),
+            leadRelV = -1.2 * sin(timeSec * 0.35),
+            accelXVal = if (sccVisionPhase) -0.7 else 0.35,
+            brakeProb = 0.05,
+            steerProb = 0.03,
+            laneLineStds = doubleArrayOf(0.42, 0.12, 0.14, 0.45),
+        )
+    }
+
+    private fun emitCityGreenLightFrame(timeSec: Double) {
+        val cycle = timeSec % 24.0
+        val stopped = cycle in 6.0..15.0
+        val greenPhase = cycle in 15.0..18.5
+        val closingPhase = cycle in 1.5..5.2
+
+        val speedMs = when {
+            cycle < 6.0 -> max(0.0, 14.8 * (1.0 - cycle / 6.0))
+            stopped -> 0.0
+            cycle < 18.5 -> max(0.0, (cycle - 15.0) * 1.4)
+            else -> 5.0 + (cycle - 18.5) * 1.85
+        }
+        val aEgoVal = when {
+            cycle < 6.0 -> -2.1
+            stopped -> 0.0
+            else -> 1.45
+        }
+        val standstillSec = if (stopped) (cycle - 6.0).toInt().coerceAtLeast(1) else 0
+        val leadDist = when {
+            closingPhase -> max(7.0, 24.0 - (cycle - 1.5) * 4.2)
+            stopped -> 6.8
+            greenPhase -> 7.0 + (cycle - 15.0) * 3.1
+            else -> 21.0
+        }
+        val leadRelV = when {
+            closingPhase -> -4.6
+            stopped -> 0.0
+            greenPhase -> 3.6
+            else -> -0.5
+        }
+        val curve = 0.0005 * sin(timeSec * 0.4)
+
+        uiState.applyCarState(
+            vEgo = speedMs,
+            vEgoCluster = speedMs,
+            vCruiseCluster = 56.327, // 35 mph
+            steeringAngleDeg = curve * 1100.0,
+            leftBlinker = false,
+            rightBlindspot = false,
+            aEgo = aEgoVal,
+            standstill = stopped,
+            steeringRateDeg = 1.4 * sin(timeSec * 0.6),
+            steeringTorque = 0.14 * sin(timeSec * 0.5),
+            gearShifter = "drive",
+            cruiseEnabled = true,
+        )
+        uiState.applyControlsState(
+            vCruiseDeprecated = 56.327,
+            curvature = curve,
+            desiredCurvature = curve * 1.05,
+            lateralControlKind = "angleState",
+            lateralSaturated = false,
+        )
+        uiState.applyVehicleParameters(rollRad = 0.0)
+        uiState.applyModelMeta(laneChangeState = 0, direction = 0)
+        uiState.applyDriverMonitoring(
+            faceDetected = true,
+            isDistracted = false,
+            awareness = 0.98,
+            isActiveMode = true,
+            headPitchRad = 0.0,
+            headYawRad = 0.0,
+            dmPolicy = "vision",
+        )
+        uiState.applyCarControl(
+            longActive = true,
+            latActive = true,
+            actuatorsAccel = aEgoVal,
+            targetSteeringAngleDeg = curve * 1150.0,
+        )
+        uiState.applyCarOutput(torque = 0.0, torqueOutputCan = 0.0)
+        uiState.applyCarControlSP(LaneGuardData(seen = false))
+        uiState.applySelfdriveStateSP(
+            madsEnabled = true,
+            madsActive = true,
+            madsState = "enabled",
+            madsAvailable = true,
+            icbm = SunnypilotIcbmState(available = false),
+        )
+        uiState.applyLiveMapDataSP(
+            speedLimitAheadValid = false,
+            speedLimitAheadMs = 0.0,
+            speedLimitAheadDistanceM = 0.0,
+            roadName = "El Camino Real",
+        )
+        uiState.applyLongitudinalPlanSP(
+            vTargetKph = null,
+            source = "cruise",
+            speedLimitMs = 15.6464,
+            speedLimitLastMs = 15.6464,
+            speedLimitOffsetMs = 0.0,
+            speedLimitValid = true,
+            speedLimitLastValid = true,
+            speedLimitFinalLastMs = 15.6464,
+            speedLimitSource = "osm",
+            speedLimitAssistState = "enabled",
+            scc = SunnypilotSccState(visionEnabled = true, mapEnabled = true),
+            greenLightAlert = greenPhase,
+            leadDepartAlert = greenPhase,
+        )
+        uiState.applyModelDataV2SP(
+            SunnypilotBlendfulState(
+                seen = true,
+                trust = 0.82,
+                leftProb = 0.89,
+                rightProb = 0.86,
+                laneWidth = 3.4,
+                goingAround = false,
+            ),
+        )
+        uiState.applyLongitudinalPlan(
+            allowThrottle = !stopped,
+            shouldStop = stopped || closingPhase,
+            aTarget = aEgoVal,
+            plannedSpeedKph = null,
+            source = "e2e",
+            personality = DrivingPersonality.STANDARD,
+        )
+        uiState.applyGps(
+            hasFix = true,
+            latitude = 37.3940 + timeSec * 0.00003,
+            longitude = -122.1260 - timeSec * 0.00002,
+            speedMs = speedMs,
+            bearingDeg = 318.0,
+        )
+        uiState.applyNavInstruction(valid = false)
+        uiState.applySelfdriveState(
+            enabled = true,
+            experimentalMode = false,
+            alertText1 = if (greenPhase) "Green Light" else "",
+            alertText2 = if (greenPhase) "Lead vehicle moving" else "",
+            alertSize = if (greenPhase) OpenpilotUiState.ALERT_SIZE_SMALL else OpenpilotUiState.ALERT_SIZE_NONE,
+            alertStatus = OpenpilotUiState.ALERT_STATUS_NORMAL,
+            openpilotState = "enabled",
+            personality = DrivingPersonality.STANDARD,
+        )
+        val demoDurSec = 420L + timeSec.toLong()
+        uiState.updateLiveTrip(
+            ai.comma.auto.model.LiveTripMetrics(
+                active = true,
+                distanceMeters = 4_920.0 + timeSec * max(speedMs, 1.0),
+                durationSec = demoDurSec,
+                engagedSec = (demoDurSec * 0.88).toLong(),
+                maxSpeedMs = 17.2,
+                peakLatG = 0.16,
+                peakLongG = 0.23,
+                disengagements = 0,
+                bookmarks = 1,
+                madsLatSec = (demoDurSec * 0.08).toLong(),
+                comfortScore = 89,
+                drivingModel = "Blue Diamond v2",
+            ),
+        )
+        uiState.updateComfortMetrics(89, "SMOOTH")
+        uiState.updateStandstillDuration(standstillSec)
+        emitDemoGeometry(
+            curve = curve,
+            speedMs = speedMs,
+            leadDist = leadDist,
+            leadRelV = leadRelV,
+            accelXVal = if (closingPhase) -1.1 else 0.45,
+            brakeProb = if (closingPhase) 0.34 else 0.05,
+            steerProb = 0.03,
+            laneLineStds = doubleArrayOf(0.45, 0.15, 0.16, 0.45),
+        )
+    }
+
+    private fun emitDemoGeometry(
+        curve: Double,
+        speedMs: Double,
+        leadDist: Double,
+        leadRelV: Double,
+        accelXVal: Double,
+        brakeProb: Double,
+        steerProb: Double,
+        laneLineStds: DoubleArray,
+    ) {
+        val n = 33
+        val pathX = DoubleArray(n)
+        val pathY = DoubleArray(n)
+        val pathZ = DoubleArray(n)
+        val accelX = DoubleArray(n)
+
+        val laneX = Array(4) { DoubleArray(n) }
+        val laneY = Array(4) { DoubleArray(n) }
+        val laneZ = Array(4) { DoubleArray(n) }
+        val edgeX = Array(2) { DoubleArray(n) }
+        val edgeY = Array(2) { DoubleArray(n) }
+        val edgeZ = Array(2) { DoubleArray(n) }
+
+        val lateralOffsets = doubleArrayOf(-5.2, -1.85, 1.85, 5.2)
+        val edgeOffsets = doubleArrayOf(-6.4, 6.4)
+
+        for (i in 0 until n) {
+            val frac = i / (n - 1.0)
+            val x = 100.0 * frac * frac
+            val latCurve = curve * x * x
+            pathX[i] = x
+            pathY[i] = latCurve
+            pathZ[i] = 0.0
+            accelX[i] = accelXVal
+
+            val laneSway = latCurve * 0.92
+            for (l in 0 until 4) {
+                laneX[l][i] = x
+                laneY[l][i] = laneSway + lateralOffsets[l]
+                laneZ[l][i] = ai.comma.auto.math.CameraProjector.HEIGHT_INIT
+            }
+            for (e in 0 until 2) {
+                edgeX[e][i] = x
+                edgeY[e][i] = laneSway + edgeOffsets[e]
+                edgeZ[e][i] = ai.comma.auto.math.CameraProjector.HEIGHT_INIT
+            }
+        }
+
+        val leadIdx = n / 2
+        val leadY = -pathY[leadIdx]
+        uiState.applyRadarState(
+            leadOne = LeadVehicleData(status = true, dRel = leadDist, vRel = leadRelV, yRel = leadY, radar = true),
+            leadTwo = null,
+        )
+        uiState.updateFps(telemetryFps = 20, videoFps = 30)
+        uiState.applyModelV2(
+            pathX = pathX,
+            pathY = pathY,
+            pathZ = pathZ,
+            laneLineX = laneX,
+            laneLineY = laneY,
+            laneLineZ = laneZ,
+            laneLineProbs = doubleArrayOf(0.45, 0.95, 0.96, 0.42),
+            roadEdgeX = edgeX,
+            roadEdgeY = edgeY,
+            roadEdgeZ = edgeZ,
+            roadEdgeStds = doubleArrayOf(0.15, 0.18),
+            accelerationX = accelX,
+            brakeDisengageProb = brakeProb,
+            steerOverrideProb = steerProb,
+            laneLineStds = laneLineStds,
         )
     }
 }

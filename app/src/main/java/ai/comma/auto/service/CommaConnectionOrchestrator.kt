@@ -1,10 +1,12 @@
 package ai.comma.auto.service
 
 import ai.comma.auto.discovery.CommaDiscoveryManager
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.LeadIndicatorStyle
@@ -21,6 +23,7 @@ import ai.comma.auto.recording.ClipStore
 import ai.comma.auto.recording.HudSnapshotCapturer
 import ai.comma.auto.recording.HudVideoRecorder
 import ai.comma.auto.recording.RecordedClip
+import ai.comma.auto.recording.RollingClipBuffer
 import ai.comma.auto.server.BrowserViewServer
 import ai.comma.auto.simulation.DemoTelemetrySimulator
 import ai.comma.auto.webrtc.WebRtcListener
@@ -40,6 +43,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import org.webrtc.PeerConnection
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -51,9 +56,10 @@ import kotlin.math.roundToInt
 
 /**
  * Coordinates discovery, WebRTC video + cereal data-channel streaming, DataWatchdog recovery,
- * DriveInsights tracking, DriveEvent detection, safety audio cues, Live Copy MP4 recording,
- * PNG snapshots, Browser View v2 server, spoken nav prompts, speed-based camera switching, and Demo Mode.
- * Shared across both Android Auto CarAppService and the companion phone UI.
+ * DriveInsights tracking, DriveEvent detection, RideComfort scoring, opt-in GPS route logging,
+ * rolling 20s dashcam loop buffer, safety audio/voice co-pilot cues, Live Copy MP4 recording,
+ * PNG snapshots, Browser View v3 Cockpit server, spoken nav prompts, speed-based camera switching,
+ * and multi-scenario Demo Mode. Shared across both Android Auto CarAppService and the phone UI.
  */
 class CommaConnectionOrchestrator(
     context: Context,
@@ -69,6 +75,9 @@ class CommaConnectionOrchestrator(
     val driveInsights = DriveInsightsRepository(appContext)
     val eventRepo = DriveEventRepository(appContext)
     val snapshotCapturer = HudSnapshotCapturer(appContext)
+    val comfortScorer = RideComfortScorer()
+    val tripRouteStore = TripRouteStore(appContext)
+    val rollingClipBuffer = RollingClipBuffer()
 
     private val discoveryManager = CommaDiscoveryManager(appContext)
     private val simulator = DemoTelemetrySimulator(uiState)
@@ -82,6 +91,9 @@ class CommaConnectionOrchestrator(
     private val lastInsightSampleMs = AtomicLong(0L)
     private val lastParkedSaveMs = AtomicLong(0L)
     private val takeoverPauseUntilMs = AtomicLong(0L)
+    private val standstillStartMs = AtomicLong(0L)
+    private val lastLoopAutoSaveMs = AtomicLong(0L)
+    private var dashcamLoopJob: Job? = null
 
     @Volatile
     private var activeSettings: CommaSettings = settingsRepo.load()
@@ -114,6 +126,13 @@ class CommaConnectionOrchestrator(
                 videoBitmap = latestVideoBitmap.get(),
                 showBadges = activeSettings.showTelemetryBadges,
             )
+        },
+        modelsJsonProvider = { buildModelsJson() },
+        routesJsonProvider = {
+            if (activeSettings.vehicleLocationEnabled) tripRouteStore.buildRoutesJson() else """{"activeCount":0,"routes":[]}"""
+        },
+        gpxProvider = {
+            if (activeSettings.vehicleLocationEnabled) tripRouteStore.exportGpx() else ""
         },
     )
 
@@ -256,12 +275,26 @@ class CommaConnectionOrchestrator(
             activeSettings = updated
             shouldReconnect = forceReconnect ||
                 prev.demoMode != updated.demoMode ||
+                (updated.demoMode && prev.demoScenario != updated.demoScenario) ||
                 prev.manualHost != updated.manualHost ||
                 prev.port != updated.port ||
                 prev.autoDiscover != updated.autoDiscover
             cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode
         }
         applySettingsToState(updated)
+        if (!updated.vehicleLocationEnabled) {
+            tripRouteStore.clearAll()
+        }
+        if (prev.dashcamLoopBuffer != updated.dashcamLoopBuffer) {
+            if (updated.dashcamLoopBuffer) {
+                syncDashcamLoopJob()
+            } else {
+                dashcamLoopJob?.cancel()
+                dashcamLoopJob = null
+                rollingClipBuffer.clear()
+                uiState.updateDashcamBufferSec(0)
+            }
+        }
 
         if (clientRefCount.get() > 0) {
             if (shouldReconnect) {
@@ -365,6 +398,113 @@ class CommaConnectionOrchestrator(
         updateSettings { it.copy(audioSafetyChimes = next) }
         logStatus("Safety audio chimes -> ${if (next) "ON" else "OFF"}")
         return next
+    }
+
+    fun cycleAudioCopilotMode(): AudioCopilotMode {
+        val next = activeSettings.audioCopilotMode.next()
+        updateSettings { it.copy(audioCopilotMode = next) }
+        uiState.showHudToast("AUDIO · ${next.displayName.uppercase(Locale.US)}", accentColor = 0xFF00E5FF.toInt())
+        logStatus("Co-Pilot Audio -> ${next.displayName}")
+        return next
+    }
+
+    fun cycleDemoScenario(): DemoScenario {
+        val next = activeSettings.demoScenario.next()
+        updateSettings { it.copy(demoScenario = next) }
+        uiState.showHudToast("DEMO · ${next.displayName}", accentColor = 0xFF00E5FF.toInt())
+        logStatus("Demo scenario -> ${next.displayName}")
+        return next
+    }
+
+    fun readinessReport(): ReadinessReport = ReadinessEvaluator.evaluate(uiState.snapshot(), activeSettings)
+
+    fun exportLatestGpx(tripId: String? = null): String {
+        if (!activeSettings.vehicleLocationEnabled) return ""
+        return tripRouteStore.exportGpx(tripId)
+    }
+
+    fun modelLeaderboard(): List<ModelShowdownEntry> = driveInsights.computeModelLeaderboard()
+
+    private fun buildModelsJson(): String {
+        val arr = JSONArray()
+        for (entry in modelLeaderboard()) {
+            arr.put(
+                JSONObject().apply {
+                    put("modelName", entry.modelName)
+                    put("forkName", entry.forkName)
+                    put("trips", entry.tripCount)
+                    put("distanceMiles", (entry.totalDistanceMiles * 10.0).roundToInt() / 10.0)
+                    put("distanceKm", (entry.totalDistanceKm * 10.0).roundToInt() / 10.0)
+                    put("engagementPct", entry.avgEngagementPct)
+                    put("madsPct", entry.avgMadsPct)
+                    put("assistedPct", (entry.avgEngagementPct + entry.avgMadsPct).coerceIn(0, 100))
+                    put("avgComfortScore", entry.avgComfortScore)
+                    put("disengagementsPer100Mi", (entry.disengagementsPer100Mi * 10.0).roundToInt() / 10.0)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    fun saveDashcamLoopClipAsync(
+        reason: String = "Manual Save",
+        onComplete: ((RecordedClip?) -> Unit)? = null,
+    ) {
+        scope.launch {
+            val snap = uiState.snapshot()
+            val limitBytes = activeSettings.recordingStorageLimitGb.toLong() * 1024L * 1024L * 1024L
+            val clip = rollingClipBuffer.saveBufferedClip(
+                clipStore = clipStore,
+                deviceName = snap.friendlyDeviceName.ifEmpty { "comma" },
+                reason = reason,
+                storageLimitBytes = limitBytes,
+            )
+            if (clip != null) {
+                uiState.showHudToast("20s CLIP SAVED", accentColor = 0xFF80D8A6.toInt())
+                logStatus("Saved 20s dashcam loop (${clip.durationSec}s · ${clip.fileName})")
+            } else {
+                logStatus("Dashcam loop buffer empty — enable Dashcam Loop during stream")
+            }
+            withContext(Dispatchers.Main) {
+                onComplete?.invoke(clip)
+            }
+        }
+    }
+
+    private fun syncDashcamLoopJob() {
+        if (!activeSettings.dashcamLoopBuffer || clientRefCount.get() <= 0) {
+            dashcamLoopJob?.cancel()
+            dashcamLoopJob = null
+            return
+        }
+        if (dashcamLoopJob?.isActive == true) return
+        dashcamLoopJob = scope.launch {
+            while (isActive && activeSettings.dashcamLoopBuffer && clientRefCount.get() > 0) {
+                val snap = uiState.snapshot()
+                if (snap.isConnected || snap.phase == ConnectionPhase.DEMO_SIMULATION) {
+                    val bytes = runCatching {
+                        snapshotCapturer.renderJpegBytes(
+                            snapshot = snap,
+                            videoBitmap = latestVideoBitmap.get(),
+                            showBadges = activeSettings.showTelemetryBadges,
+                            width = 720,
+                            height = 405,
+                            quality = 72,
+                        )
+                    }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        rollingClipBuffer.pushFrame(
+                            jpegBytes = bytes,
+                            width = 720,
+                            height = 405,
+                            roadName = snap.roadName,
+                        )
+                        uiState.updateDashcamBufferSec(rollingClipBuffer.bufferedSeconds())
+                    }
+                }
+                delay(250L)
+            }
+        }
     }
 
     fun toggleDemoMode(): Boolean {
@@ -525,11 +665,21 @@ class CommaConnectionOrchestrator(
         "layout" -> cycleHudLayout().displayName
         "theme" -> cyclePathTheme().displayName
         "record" -> if (toggleRecording()) "recording" else "stopped"
+        "save_loop" -> {
+            saveDashcamLoopClipAsync("Browser Cockpit")
+            "saving (${rollingClipBuffer.bufferedSeconds()}s)"
+        }
         "bookmark" -> bookmarkMoment().title
         "snapshot" -> captureHudSnapshot()?.fileName ?: "failed"
         "preset" -> cyclePreset().displayName
+        "preset_sunny" -> {
+            applyPreset(HudPreset.SUNNYPILOT)
+            HudPreset.SUNNYPILOT.displayName
+        }
         "night" -> cycleNightMode().displayName
         "scale" -> cycleVideoScaleMode().displayName
+        "scenario" -> cycleDemoScenario().displayName
+        "audio_mode" -> cycleAudioCopilotMode().displayName
         else -> null
     }
 
@@ -619,6 +769,33 @@ class CommaConnectionOrchestrator(
         if (activeSettings.demoMode) return
         if (snap.phase != ConnectionPhase.CONNECTED) return
         val now = System.currentTimeMillis()
+
+        // Track standstill timer for intersection wait & green-light wait awareness
+        if (snap.vEgo < 0.35 && (snap.standstill || snap.gearShifter == "drive" || snap.gearShifter == "unknown")) {
+            val startedAt = standstillStartMs.get()
+            if (startedAt == 0L) {
+                standstillStartMs.compareAndSet(0L, now)
+                uiState.updateStandstillDuration(0)
+            } else {
+                uiState.updateStandstillDuration(((now - startedAt) / 1000L).toInt())
+            }
+        } else {
+            if (standstillStartMs.getAndSet(0L) != 0L) {
+                uiState.updateStandstillDuration(0)
+            }
+        }
+
+        // Update ride comfort scorer smoothly
+        val liveComfort = comfortScorer.ingest(
+            vEgoMs = snap.vEgo,
+            longAccelMs2 = snap.effectiveAccelMs2,
+            latAccelMs2 = snap.latAccelGot,
+            steerRateDegS = snap.steeringRateDeg,
+            lateralSaturated = snap.lateralSaturated,
+            nowMs = now,
+        )
+        uiState.updateComfortMetrics(liveComfort, comfortScorer.gradeLabel(liveComfort))
+
         val prev = lastInsightSampleMs.get()
         if (prev == 0L) {
             lastInsightSampleMs.set(now)
@@ -637,6 +814,10 @@ class CommaConnectionOrchestrator(
                     latG = snap.lateralG,
                     longG = snap.longitudinalG,
                     maxTempC = snap.maxTempC,
+                    madsLatOnly = snap.isMadsLatOnly,
+                    comfortScore = comfortScorer.sessionAverageScore(),
+                    drivingModel = snap.activeDrivingModelLabel,
+                    forkName = if (snap.sunnypilotDetected) "sunnypilot" else "openpilot",
                 )
                 uiState.updateLiveTrip(driveInsights.currentTripMetrics())
             }
@@ -645,6 +826,16 @@ class CommaConnectionOrchestrator(
         evaluateSafetyAndEvents(snap, isDemo = false, nowMs = now)
 
         if (activeSettings.vehicleLocationEnabled && snap.gpsFix) {
+            if (snap.vEgo > 0.8) {
+                tripRouteStore.recordPoint(
+                    lat = snap.gpsLat,
+                    lon = snap.gpsLon,
+                    speedMs = snap.vEgo,
+                    engaged = snap.isEngaged,
+                    madsOnly = snap.isMadsLatOnly,
+                    nowMs = now,
+                )
+            }
             val minInterval = if (snap.vEgo < 0.8) 3_000L else 10_000L
             val prevSave = lastParkedSaveMs.get()
             if (now - prevSave >= minInterval) {
@@ -676,13 +867,24 @@ class CommaConnectionOrchestrator(
         isDemo: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        val cues = safetyAudio.evaluate(snap, activeSettings.audioSafetyChimes, nowMs)
+        val copilotMode = activeSettings.audioCopilotMode
+        val audioEnabled = copilotMode != AudioCopilotMode.OFF || activeSettings.audioSafetyChimes
+        val cues = safetyAudio.evaluate(snap, audioEnabled, nowMs)
         uiState.setLeadDeparting(safetyAudio.isLeadDeparting(nowMs))
         if (SafetyCue.LEAD_DEPARTED in cues) {
             uiState.showHudToast("LEAD MOVING \u25B2", accentColor = 0xFF0DF87A.toInt(), durationMs = 2_500L, nowMs = nowMs)
             logStatus("Lead vehicle moving ahead")
         }
-        if (SafetyCue.CRITICAL_ALERT in cues && activeSettings.spokenNavGuidance) {
+        if (SafetyCue.GREEN_LIGHT in cues) {
+            uiState.showHudToast("GREEN LIGHT \u25B2", accentColor = 0xFF0DF87A.toInt(), durationMs = 2_500L, nowMs = nowMs)
+            logStatus("Green light detected ahead")
+        }
+
+        if (copilotMode == AudioCopilotMode.VOICE_COPILOT && cues.isNotEmpty()) {
+            SafetyCueDetector.spokenPhraseFor(cues.first(), snap)?.let { phrase ->
+                navSpeechEngine.speakAlert(phrase, enabled = true, nowMs = nowMs)
+            }
+        } else if (SafetyCue.CRITICAL_ALERT in cues && activeSettings.spokenNavGuidance) {
             navSpeechEngine.speakAlert(snap.effectiveAlertText1, enabled = true, nowMs = nowMs)
         }
         if (isDemo) return
@@ -702,6 +904,14 @@ class CommaConnectionOrchestrator(
             if (videoRecorder.isRecording()) {
                 videoRecorder.noteClipEvent(autoStar = activeSettings.autoStarOnEvent)
             }
+            if (activeSettings.dashcamLoopBuffer &&
+                (ev.type == DriveEventType.CRITICAL_ALERT || ev.type == DriveEventType.HARD_BRAKE)
+            ) {
+                val prevAuto = lastLoopAutoSaveMs.get()
+                if (nowMs - prevAuto >= 20_000L && lastLoopAutoSaveMs.compareAndSet(prevAuto, nowMs)) {
+                    saveDashcamLoopClipAsync("Auto: ${ev.title}")
+                }
+            }
             logStatus("Event: ${ev.title} (${ev.detail})")
         }
     }
@@ -711,6 +921,9 @@ class CommaConnectionOrchestrator(
             refreshTopologySummary()
         }
         val settings = activeSettings
+        if (settings.dashcamLoopBuffer) {
+            syncDashcamLoopJob()
+        }
         if (settings.demoMode) {
             latestVideoBitmap.set(null)
             webRtcClient.close()
@@ -718,8 +931,10 @@ class CommaConnectionOrchestrator(
             watchdog.reset()
             eventDetector.reset()
             safetyAudio.reset()
+            comfortScorer.reset()
+            standstillStartMs.set(0L)
             uiState.resetTelemetry()
-            simulator.start(scope)
+            simulator.start(scope, settings.demoScenario)
             return
         }
 
@@ -898,13 +1113,26 @@ class CommaConnectionOrchestrator(
         sessionEpoch.incrementAndGet()
         connectionLoopJob?.cancel()
         connectionLoopJob = null
+        dashcamLoopJob?.cancel()
+        dashcamLoopJob = null
         simulator.stop()
         latestVideoBitmap.set(null)
         webRtcClient.close()
-        driveInsights.markSessionEnded()
+        val endedTrip = driveInsights.markSessionEnded()
+        if (endedTrip != null && activeSettings.vehicleLocationEnabled && tripRouteStore.activePointCount() >= 2) {
+            tripRouteStore.finalizeTrip(
+                tripId = endedTrip.id,
+                roadName = endedTrip.roadName,
+                modelName = endedTrip.drivingModel,
+            )
+        }
         eventDetector.reset()
         safetyAudio.reset()
         navSpeechEngine.reset()
+        comfortScorer.reset()
+        standstillStartMs.set(0L)
+        uiState.updateStandstillDuration(0)
+        uiState.updateDashcamBufferSec(rollingClipBuffer.bufferedSeconds())
         lastInsightSampleMs.set(0L)
         if (autoStartedRecording && videoRecorder.isRecording()) {
             stopRecordingAsync()

@@ -38,6 +38,7 @@ class TripHistoryActivity : AppCompatActivity() {
     private lateinit var btnFilterBookmarks: MaterialButton
     private lateinit var btnFilterDisengages: MaterialButton
     private lateinit var btnFilterSafety: MaterialButton
+    private lateinit var modelShowdownContainer: LinearLayout
     private lateinit var eventsContainer: LinearLayout
     private lateinit var tripsContainer: LinearLayout
 
@@ -53,10 +54,12 @@ class TripHistoryActivity : AppCompatActivity() {
         btnFilterBookmarks = findViewById(R.id.btnEventFilterBookmarks)
         btnFilterDisengages = findViewById(R.id.btnEventFilterDisengages)
         btnFilterSafety = findViewById(R.id.btnEventFilterSafety)
+        modelShowdownContainer = findViewById(R.id.modelShowdownContainer)
         eventsContainer = findViewById(R.id.eventsContainer)
         tripsContainer = findViewById(R.id.tripsContainer)
 
         findViewById<MaterialButton>(R.id.btnTripBack).setOnClickListener { finish() }
+        findViewById<MaterialButton>(R.id.btnExportGpx).setOnClickListener { exportGpxRoute() }
         findViewById<MaterialButton>(R.id.btnExportTripsCsv).setOnClickListener { exportCsvReport() }
         findViewById<MaterialButton>(R.id.btnClearEvents).setOnClickListener {
             orchestrator.eventRepo.clearAll()
@@ -107,6 +110,8 @@ class TripHistoryActivity : AppCompatActivity() {
             EventFilter.SAFETY -> setOf(
                 DriveEventType.CRITICAL_ALERT,
                 DriveEventType.BLINDSPOT_CONFLICT,
+                DriveEventType.ROAD_EDGE_BLOCK,
+                DriveEventType.CLOSING_FAST,
                 DriveEventType.HARD_BRAKE,
                 DriveEventType.STEER_SATURATED,
                 DriveEventType.THERMAL_WARNING,
@@ -121,6 +126,58 @@ class TripHistoryActivity : AppCompatActivity() {
         val dateFmt = SimpleDateFormat("MMM d · h:mm a", Locale.US)
         val speedUnit = if (settings.isMetric) "km/h" else "mph"
         val speedConv = if (settings.isMetric) MS_TO_KPH else MS_TO_MPH
+
+        val models = orchestrator.modelLeaderboard()
+        modelShowdownContainer.removeAllViews()
+        if (models.isEmpty()) {
+            modelShowdownContainer.addView(emptyMessageView(getString(R.string.models_empty)))
+        } else {
+            val distUnit = if (settings.isMetric) "km" else "mi"
+            for (m in models.take(6)) {
+                val card = MaterialCardView(this).apply {
+                    setCardBackgroundColor(getColor(R.color.comma_surface))
+                    strokeColor = getColor(R.color.comma_border)
+                    strokeWidth = (1 * density).toInt()
+                    radius = 12f * density
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { setMargins(0, 0, 0, gapBottom) }
+                }
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(pad, pad, pad, pad)
+                }
+                val forkTag = if (m.forkName.isNotBlank()) " · ${m.forkName}" else ""
+                val title = TextView(this).apply {
+                    text = "${m.modelName}$forkTag · ${m.tripCount} trip(s)"
+                    setTextColor(getColor(R.color.comma_cyan))
+                    textSize = 13f
+                }
+                val dist = if (settings.isMetric) m.totalDistanceKm else m.totalDistanceMiles
+                val assisted = (m.avgEngagementPct + m.avgMadsPct).coerceIn(0, 100)
+                val meta = TextView(this).apply {
+                    text = String.format(
+                        Locale.US,
+                        "%.1f %s · %d%% assisted (%d%% ENG / %d%% MADS) · C%d · %.1f dis/100mi",
+                        dist,
+                        distUnit,
+                        assisted,
+                        m.avgEngagementPct,
+                        m.avgMadsPct,
+                        m.avgComfortScore,
+                        m.disengagementsPer100Mi,
+                    )
+                    setTextColor(getColor(R.color.comma_text_secondary))
+                    textSize = 11.5f
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                }
+                col.addView(title)
+                col.addView(meta)
+                card.addView(col)
+                modelShowdownContainer.addView(card)
+            }
+        }
 
         eventsContainer.removeAllViews()
         if (filteredEvents.isEmpty()) {
@@ -184,14 +241,16 @@ class TripHistoryActivity : AppCompatActivity() {
                 }
                 val dist = if (settings.isMetric) trip.distanceKm else trip.distanceMiles
                 val road = trip.roadName.ifBlank { "Drive Session" }
+                val madsPart = if (trip.madsPercent > 0) " · ${trip.madsPercent}% MADS" else ""
                 val title = TextView(this).apply {
                     text = String.format(
                         Locale.US,
-                        "%s · %.1f %s · %d%% engaged",
+                        "%s · %.1f %s · %d%% engaged%s",
                         road,
                         dist,
                         distUnit,
                         trip.engagementPercent,
+                        madsPart,
                     )
                     setTextColor(getColor(R.color.comma_text_primary))
                     textSize = 13f
@@ -199,15 +258,18 @@ class TripHistoryActivity : AppCompatActivity() {
                 val mins = (trip.durationSec / 60L).coerceAtLeast(1L)
                 val maxSpd = (trip.maxSpeedMs * speedConv).roundToInt()
                 val peakG = maxOf(trip.peakLatG, trip.peakLongG)
+                val modelPart = if (trip.drivingModel.isNotBlank()) " · ${trip.drivingModel}" else ""
                 val meta = TextView(this).apply {
                     text = String.format(
                         Locale.US,
-                        "%s · %d min · max %d %s · %.2fG peak · %d marks · %d disengages",
+                        "%s · %d min · max %d %s · %.2fG · C%d%s · %d marks · %d disengages",
                         dateFmt.format(Date(trip.startedAtMs)),
                         mins,
                         maxSpd,
                         speedUnit,
                         peakG,
+                        trip.comfortScore,
+                        modelPart,
                         trip.bookmarks,
                         trip.disengagements,
                     )
@@ -231,6 +293,29 @@ class TripHistoryActivity : AppCompatActivity() {
             textSize = 12.5f
             setPadding(0, pad / 2, 0, pad)
         }
+    }
+
+    private fun exportGpxRoute() {
+        val settings = orchestrator.currentSettings()
+        if (!settings.vehicleLocationEnabled) {
+            Toast.makeText(
+                this,
+                "Enable GPS opt-in in Drives tab to record & export GPX routes",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        val gpx = orchestrator.exportLatestGpx()
+        if (!gpx.contains("<trkpt")) {
+            Toast.makeText(this, "No recorded GPS route yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_SUBJECT, "CommaAuto Route.gpx")
+            putExtra(Intent.EXTRA_TEXT, gpx)
+        }
+        startActivity(Intent.createChooser(intent, "Share CommaAuto GPX Route"))
     }
 
     private fun exportCsvReport() {

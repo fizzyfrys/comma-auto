@@ -21,6 +21,8 @@ class DriveEventDetector {
     private var lastDisengageMs: Long = Long.MIN_VALUE
     private var lastCriticalMs: Long = Long.MIN_VALUE
     private var lastBlindspotMs: Long = Long.MIN_VALUE
+    private var lastEdgeBlockMs: Long = Long.MIN_VALUE
+    private var lastClosingFastMs: Long = Long.MIN_VALUE
     private var lastHardBrakeMs: Long = Long.MIN_VALUE
     private var lastSteerSatMs: Long = Long.MIN_VALUE
     private var lastThermalMs: Long = Long.MIN_VALUE
@@ -101,6 +103,52 @@ class DriveEventDetector {
                         type = DriveEventType.BLINDSPOT_CONFLICT,
                         title = "$side Blind-Spot Conflict",
                         detail = "Blinker active at $speedVal $unit",
+                        speedMs = snap.vEgo,
+                        roadName = snap.roadName,
+                        latitude = lat,
+                        longitude = lon,
+                        clipId = activeClipId,
+                        clipOffsetSec = clipOffsetSec,
+                    ),
+                )
+            }
+        }
+
+        // 3b. sunnypilot Road-Edge lane change block
+        if ((snap.isRoadEdgeBlockedLeft || snap.isRoadEdgeBlockedRight) && snap.vEgo >= 2.0) {
+            if (lastEdgeBlockMs == Long.MIN_VALUE || nowMs - lastEdgeBlockMs >= COOLDOWN_EDGE_BLOCK_MS) {
+                lastEdgeBlockMs = nowMs
+                val side = if (snap.isRoadEdgeBlockedLeft) "Left" else "Right"
+                events.add(
+                    DriveEvent(
+                        id = nextId(nowMs),
+                        timestampMs = nowMs,
+                        type = DriveEventType.ROAD_EDGE_BLOCK,
+                        title = "$side Road-Edge LC Block",
+                        detail = "Lane change blocked at $speedVal $unit",
+                        speedMs = snap.vEgo,
+                        roadName = snap.roadName,
+                        latitude = lat,
+                        longitude = lon,
+                        clipId = activeClipId,
+                        clipOffsetSec = clipOffsetSec,
+                    ),
+                )
+            }
+        }
+
+        // 3c. Rapid closing rate (low TTC)
+        if (snap.isClosingFast) {
+            if (lastClosingFastMs == Long.MIN_VALUE || nowMs - lastClosingFastMs >= COOLDOWN_CLOSING_FAST_MS) {
+                lastClosingFastMs = nowMs
+                val ttc = snap.leadTtcSec ?: 0.0
+                events.add(
+                    DriveEvent(
+                        id = nextId(nowMs),
+                        timestampMs = nowMs,
+                        type = DriveEventType.CLOSING_FAST,
+                        title = "Closing Fast",
+                        detail = String.format(Locale.US, "TTC %.1fs at %d %s", ttc, speedVal, unit),
                         speedMs = snap.vEgo,
                         roadName = snap.roadName,
                         latitude = lat,
@@ -224,6 +272,8 @@ class DriveEventDetector {
         lastDisengageMs = Long.MIN_VALUE
         lastCriticalMs = Long.MIN_VALUE
         lastBlindspotMs = Long.MIN_VALUE
+        lastEdgeBlockMs = Long.MIN_VALUE
+        lastClosingFastMs = Long.MIN_VALUE
         lastHardBrakeMs = Long.MIN_VALUE
         lastSteerSatMs = Long.MIN_VALUE
         lastThermalMs = Long.MIN_VALUE
@@ -235,6 +285,8 @@ class DriveEventDetector {
         private const val COOLDOWN_DISENGAGE_MS = 6_000L
         private const val COOLDOWN_CRITICAL_MS = 8_000L
         private const val COOLDOWN_BLINDSPOT_MS = 6_000L
+        private const val COOLDOWN_EDGE_BLOCK_MS = 6_000L
+        private const val COOLDOWN_CLOSING_FAST_MS = 10_000L
         private const val COOLDOWN_HARD_BRAKE_MS = 10_000L
         private const val STEER_SAT_SUSTAIN_MS = 1_500L
         private const val COOLDOWN_STEER_SAT_MS = 15_000L

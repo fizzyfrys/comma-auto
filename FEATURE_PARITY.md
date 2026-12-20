@@ -112,21 +112,30 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Native Android Auto `CarAppService` (`NavigationTemplate` + `SurfaceCallback`) | CommaAuto | Yes | N/A | Drives factory Android Auto screens without AI boxes (`minCarApiLevel = 2`) |
 | [x] | Android Auto horizontal/vertical fling & pinch gestures | CommaAuto | Yes | N/A | Horizontal fling cycles HUD layout; vertical fling UP bookmarks & DOWN cycles camera; pinch toggles framing |
 | [x] | Coolwalk split-screen compact tile adaptation (alongside Spotify / media) | CommaAuto | Yes | N/A | Width-aware `hudScale` & `isCompactTile` layout stack Speed Limit below `MAX`, plus `720x688 Coolwalk Tile` preview in companion app |
-| [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 3 levels (`Settings` 6 rows -> `Display` 6 rows -> `More HUD & Capture` 6 rows incl. Safety Chimes) respecting Car App limits |
-| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview, one-tap HUD presets, overspeed tolerance, `★ Mark`, `Snapshot`, `Test Link` & monochrome icon |
-| [x] | Settings, Saved Hosts & Places JSON Backup / Restore | CommaAuto | N/A | Yes | `SettingsBackupCodec` exports and restores complete app config via clipboard or `ACTION_SEND` |
-| [x] | Fullscreen immersive phone/tablet `LiveViewActivity` with touch gestures | Both | N/A | Yes | Keep-screen-on viewer with `DetailsDashboardView` toggle, double-tap bookmark, swipe HUD cycle & `Snap` capture |
+| [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 4 levels max (`Settings` 6 -> `Display` 6 -> `sunnypilot & Dashcam` 6 / `More HUD & Capture` 6) respecting Car App limits |
+| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview, 5 HUD presets (incl. `Sunny`), `Save 20s` loop, Readiness check, Demo Scenario cycler, Audio Co-Pilot & 12 HUD toggles |
+| [x] | Settings, Saved Hosts & Places JSON Backup / Restore | CommaAuto | N/A | Yes | `SettingsBackupCodec` exports and restores complete app config (incl. v1 `audioSafetyChimes` migration) via clipboard or `ACTION_SEND` |
+| [x] | Fullscreen immersive phone/tablet `LiveViewActivity` with touch gestures | Both | N/A | Yes | Keep-screen-on viewer with `DetailsDashboardView` toggle, double-tap bookmark, swipe HUD cycle, `Snap` & `Save 20s` capture |
 | [x] | Android Picture-in-Picture (PiP) floating live HUD mode | RiView | N/A | Yes | Compact floating HUD via `isPipMode` (`onUserLeaveHint()` auto-enters PiP while connected) |
-| [x] | Browser View Cockpit v2 (MJPEG + Telemetry Sidebar + Events + Actions) | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG, `/snapshot.jpg`, `/api/state`, `/api/events`, `/api/trips`, and 9 remote actions |
+| [x] | Browser View Cockpit v3 (MJPEG + sunnypilot + Model Showdown + Route Canvas) | CommaView | Toggle | Yes | `BrowserViewServer` serves live MJPEG, `/snapshot.jpg`, `/api/state`, `/api/events`, `/api/trips`, `/api/models`, `/api/routes`, `/api/trip.gpx`, and 13 actions |
 | [x] | Auto-open Live View on connect setting | CommaView | N/A | Yes | Launches fullscreen `LiveViewActivity` once per connection session |
 | [–] | YouTube / RTMP 1080p live streaming & cloud account sync | CommaView | N/A | Out of scope | CommaAuto remains local-network-only with zero cloud accounts |
 
 ---
 
-## 8. Drive Insights, Vehicle Location & Ecosystem
+## 8. sunnypilot Support, Drive Insights & Unique Features
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | Weekly, lifetime & per-session drive stats (`TripSessionRecord`) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with ISO week rollover, max speed, peak G, engagement % & CSV export |
-| [x] | Opt-in Vehicle / Parked Location tracking (`gpsLocationExternal`) | CommaView | N/A | Yes | Saves last parked spot while enabled (`Open Map` via `geo:`); deletes stored coords when turned off and redacts diagnostics |
+| [x] | sunnypilot MADS dual-axis states (`MADS`, `PAUSED`, `READY`) & `ICBM` pill | sunnypilot | Yes | Yes | Parses `selfdriveStateSP` (`carControlSP` fallback) & `carParamsSP` |
+| [x] | sunnypilot `SCC-V` / `SCC-M` curve & map speed control pills | sunnypilot | Yes | Yes | Parses `longitudinalPlanSP.smartCruiseControl` with target speed readout |
+| [x] | sunnypilot Blendful 3D cyan lane centerline ribbon & `EDGE BLOCK` guard | sunnypilot | Yes | Yes | Variance-weighted centerline from `modelDataV2SP` + `modelV2.laneLineStds` (amber when going around) |
+| [x] | sunnypilot `GREEN LIGHT ▲` alert & active model / runner / NNLC status | sunnypilot | Yes | Yes | Parses `e2eAlerts`, `modelManagerSP`, `carParamsSP.neuralNetworkLateralControl` |
+| [x] | 20s Rolling Dashcam Loop Buffer (`Save 20s` + event auto-save) | CommaAuto | Yes | Yes | RAM-bounded `RollingClipBuffer` (~80 JPEG frames / 6 MB) flushes to starred H.264 MP4 |
+| [x] | Audio Co-Pilot Mode (`Off / Chimes / Voice Co-Pilot` TTS) | CommaAuto | Yes | Yes | Speaks safety cues (`Green light`, `Closing fast`, `Road edge blocking lane change`, `Steering paused`) |
+| [x] | Live Ride Comfort Score (`0..100` `SMOOTH`–`ROUGH`) & Closing-Rate TTC | CommaAuto | Yes | Yes | `RideComfortScorer` jerk/braking/steer-rate metric + lead TTC pill & standstill wait timer (`STOPPED m:ss`) |
+| [x] | Driving Model Showdown leaderboard & Pre-Drive Readiness Check | CommaAuto | Status | Yes | Ranks models by assisted %, MADS %, comfort, and disengagements/100 mi; `ReadinessEvaluator` checks fork/link/thermal/disk/cal/GPS/mapd |
+| [x] | Weekly, lifetime & per-session drive stats (`TripSessionRecord`) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with MADS %, Comfort, Model, ISO week rollover & CSV export |
+| [x] | Opt-in Vehicle / Parked Location & GPX 1.1 Route Breadcrumbs | CommaAuto | N/A | Yes | `TripRouteStore` records only when GPS opt-in is on, exports GPX 1.1 XML, wipes via `clearAll()` when disabled |
+| [x] | 3-Scenario Offline Demo Simulator (`Highway 1.0`, `sunnypilot MADS`, `City Green Light`) | CommaAuto | Yes | Yes | Full 20 Hz preview of openpilot & sunnypilot features with no hardware required |
 | [–] | Community driving leaderboard & achievements | CommaView | N/A | Out of scope | Requires central cloud backend |
 | [–] | Fork param editor & offline OSM speed-limit tile downloader | Both | N/A | Out of scope | Managed directly on comma device (`webrtcd` bridge) |

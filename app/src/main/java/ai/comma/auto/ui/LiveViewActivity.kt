@@ -54,6 +54,7 @@ class LiveViewActivity : AppCompatActivity() {
     private lateinit var btnLiveBrowser: MaterialButton
     private lateinit var btnLiveBookmark: MaterialButton
     private lateinit var btnLiveSnapshot: MaterialButton
+    private lateinit var btnLiveSaveLoop: MaterialButton
 
     private val handler = Handler(Looper.getMainLooper())
     private var detailsMode: Boolean = false
@@ -89,6 +90,7 @@ class LiveViewActivity : AppCompatActivity() {
         btnLiveBrowser = findViewById(R.id.btnLiveBrowser)
         btnLiveBookmark = findViewById(R.id.btnLiveBookmark)
         btnLiveSnapshot = findViewById(R.id.btnLiveSnapshot)
+        btnLiveSaveLoop = findViewById(R.id.btnLiveSaveLoop)
 
         val toggleOverlayClickListener = View.OnClickListener {
             if (!isInPictureInPictureMode) {
@@ -207,6 +209,18 @@ class LiveViewActivity : AppCompatActivity() {
                     orchestrator.captureHudSnapshot(exportToGallery = false)
                 }
                 val msg = if (snap != null) "Saved ${snap.fileName}" else "Snapshot failed"
+                Toast.makeText(this@LiveViewActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+            scheduleControlsHide()
+        }
+
+        btnLiveSaveLoop.setOnClickListener {
+            orchestrator.saveDashcamLoopClipAsync("Live View") { clip ->
+                val msg = if (clip != null) {
+                    "Saved ${clip.durationSec}s dashcam loop"
+                } else {
+                    "Buffer empty — enable Dashcam Loop during stream"
+                }
                 Toast.makeText(this@LiveViewActivity, msg, Toast.LENGTH_SHORT).show()
             }
             scheduleControlsHide()
@@ -341,6 +355,11 @@ class LiveViewActivity : AppCompatActivity() {
         btnLiveBrowser.setTextColor(
             getColor(if (snap.browserViewUrl != null) R.color.comma_green else R.color.comma_text_primary),
         )
+        btnLiveSaveLoop.text = if (snap.dashcamBufferSec > 0) {
+            getString(R.string.action_save_loop_fmt, snap.dashcamBufferSec)
+        } else {
+            getString(R.string.action_save_loop)
+        }
 
         val parts = mutableListOf<String>()
         parts += snap.phase.label.uppercase(java.util.Locale.US)

@@ -6,6 +6,7 @@ import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.service.CommaSettings
+import ai.comma.auto.service.ReadinessStatus
 import ai.comma.auto.service.SavedCommaHost
 import ai.comma.auto.service.SavedPlace
 import ai.comma.auto.service.SharedPlaceParser
@@ -62,13 +63,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSendWork: MaterialButton
     private lateinit var btnBookmarkMoment: MaterialButton
     private lateinit var btnCaptureSnapshot: MaterialButton
+    private lateinit var btnSaveLoop: MaterialButton
     private lateinit var txtDriveLinkStats: TextView
     private lateinit var txtDriveTripSummary: TextView
+    private lateinit var txtReadinessSummary: TextView
 
     private lateinit var editHost: TextInputEditText
     private lateinit var editPort: TextInputEditText
     private lateinit var switchAutoDiscover: MaterialSwitch
     private lateinit var switchDemoMode: MaterialSwitch
+    private lateinit var btnDemoScenario: MaterialButton
     private lateinit var switchFallbackSavedHosts: MaterialSwitch
     private lateinit var btnConnect: MaterialButton
     private lateinit var btnScan: MaterialButton
@@ -88,6 +92,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var btnPresetHighway: MaterialButton
     private lateinit var btnPresetPro: MaterialButton
+    private lateinit var btnPresetSunny: MaterialButton
     private lateinit var btnPresetStealth: MaterialButton
     private lateinit var btnPresetCity: MaterialButton
     private lateinit var btnCameraMode: MaterialButton
@@ -100,13 +105,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnLeadStyle: MaterialButton
     private lateinit var btnClockMode: MaterialButton
     private lateinit var btnOverspeedTolerance: MaterialButton
+    private lateinit var btnAudioCopilotMode: MaterialButton
     private lateinit var btnHudSections: MaterialButton
     private lateinit var switchMetric: MaterialSwitch
     private lateinit var switchBadges: MaterialSwitch
     private lateinit var switchAutoOpenLive: MaterialSwitch
     private lateinit var switchAutoRecord: MaterialSwitch
+    private lateinit var switchDashcamLoop: MaterialSwitch
     private lateinit var switchSpokenNav: MaterialSwitch
-    private lateinit var switchAudioChimes: MaterialSwitch
     private lateinit var switchAutoStarEvent: MaterialSwitch
     private lateinit var btnSettingsBackup: MaterialButton
 
@@ -172,13 +178,16 @@ class MainActivity : AppCompatActivity() {
         btnSendWork = findViewById(R.id.btnSendWork)
         btnBookmarkMoment = findViewById(R.id.btnBookmarkMoment)
         btnCaptureSnapshot = findViewById(R.id.btnCaptureSnapshot)
+        btnSaveLoop = findViewById(R.id.btnSaveLoop)
         txtDriveLinkStats = findViewById(R.id.txtDriveLinkStats)
         txtDriveTripSummary = findViewById(R.id.txtDriveTripSummary)
+        txtReadinessSummary = findViewById(R.id.txtReadinessSummary)
 
         editHost = findViewById(R.id.editHost)
         editPort = findViewById(R.id.editPort)
         switchAutoDiscover = findViewById(R.id.switchAutoDiscover)
         switchDemoMode = findViewById(R.id.switchDemoMode)
+        btnDemoScenario = findViewById(R.id.btnDemoScenario)
         switchFallbackSavedHosts = findViewById(R.id.switchFallbackSavedHosts)
         btnConnect = findViewById(R.id.btnConnect)
         btnScan = findViewById(R.id.btnScan)
@@ -198,6 +207,7 @@ class MainActivity : AppCompatActivity() {
 
         btnPresetHighway = findViewById(R.id.btnPresetHighway)
         btnPresetPro = findViewById(R.id.btnPresetPro)
+        btnPresetSunny = findViewById(R.id.btnPresetSunny)
         btnPresetStealth = findViewById(R.id.btnPresetStealth)
         btnPresetCity = findViewById(R.id.btnPresetCity)
         btnCameraMode = findViewById(R.id.btnCameraMode)
@@ -210,13 +220,14 @@ class MainActivity : AppCompatActivity() {
         btnLeadStyle = findViewById(R.id.btnLeadStyle)
         btnClockMode = findViewById(R.id.btnClockMode)
         btnOverspeedTolerance = findViewById(R.id.btnOverspeedTolerance)
+        btnAudioCopilotMode = findViewById(R.id.btnAudioCopilotMode)
         btnHudSections = findViewById(R.id.btnHudSections)
         switchMetric = findViewById(R.id.switchMetric)
         switchBadges = findViewById(R.id.switchBadges)
         switchAutoOpenLive = findViewById(R.id.switchAutoOpenLive)
         switchAutoRecord = findViewById(R.id.switchAutoRecord)
+        switchDashcamLoop = findViewById(R.id.switchDashcamLoop)
         switchSpokenNav = findViewById(R.id.switchSpokenNav)
-        switchAudioChimes = findViewById(R.id.switchAudioChimes)
         switchAutoStarEvent = findViewById(R.id.switchAutoStarEvent)
         btnSettingsBackup = findViewById(R.id.btnSettingsBackup)
 
@@ -238,8 +249,8 @@ class MainActivity : AppCompatActivity() {
         switchBadges.isChecked = s.showTelemetryBadges
         switchAutoOpenLive.isChecked = s.autoOpenLiveView
         switchAutoRecord.isChecked = s.autoRecordOnDrive
+        switchDashcamLoop.isChecked = s.dashcamLoopBuffer
         switchSpokenNav.isChecked = s.spokenNavGuidance
-        switchAudioChimes.isChecked = s.audioSafetyChimes
         switchAutoStarEvent.isChecked = s.autoStarOnEvent
         updateButtonLabels(s)
         selectTab(R.id.nav_drive)
@@ -331,6 +342,17 @@ class MainActivity : AppCompatActivity() {
                 refreshDiagnostics()
             }
         }
+        btnSaveLoop.setOnClickListener {
+            orchestrator.saveDashcamLoopClipAsync("Phone Companion") { clip ->
+                val msg = if (clip != null) {
+                    "Saved ${clip.durationSec}s dashcam loop (${clip.fileName})"
+                } else {
+                    "Buffer empty — enable Dashcam Loop during stream"
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                refreshDiagnostics()
+            }
+        }
 
         btnVehicleProfile.setOnClickListener {
             val next = orchestrator.updateSettings { current ->
@@ -371,6 +393,14 @@ class MainActivity : AppCompatActivity() {
             refreshDiagnostics()
         }
 
+        btnDemoScenario.setOnClickListener {
+            val next = orchestrator.cycleDemoScenario()
+            updateButtonLabels(orchestrator.currentSettings())
+            Toast.makeText(this, "Demo Scenario: ${next.displayName}", Toast.LENGTH_SHORT).show()
+            hudPreview.invalidate()
+            refreshDiagnostics()
+        }
+
         switchFallbackSavedHosts.setOnCheckedChangeListener { _, isChecked ->
             if (updatingUi) return@setOnCheckedChangeListener
             orchestrator.updateSettings { it.copy(fallbackToSavedHosts = isChecked) }
@@ -406,14 +436,15 @@ class MainActivity : AppCompatActivity() {
             orchestrator.updateSettings { it.copy(autoRecordOnDrive = isChecked) }
         }
 
+        switchDashcamLoop.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            orchestrator.updateSettings { it.copy(dashcamLoopBuffer = isChecked) }
+            refreshDiagnostics()
+        }
+
         switchSpokenNav.setOnCheckedChangeListener { _, isChecked ->
             if (updatingUi) return@setOnCheckedChangeListener
             orchestrator.updateSettings { it.copy(spokenNavGuidance = isChecked) }
-        }
-
-        switchAudioChimes.setOnCheckedChangeListener { _, isChecked ->
-            if (updatingUi) return@setOnCheckedChangeListener
-            orchestrator.updateSettings { it.copy(audioSafetyChimes = isChecked) }
         }
 
         switchAutoStarEvent.setOnCheckedChangeListener { _, isChecked ->
@@ -508,6 +539,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnPresetHighway.setOnClickListener { applyPresetAction(HudPreset.HIGHWAY) }
         btnPresetPro.setOnClickListener { applyPresetAction(HudPreset.TELEMETRY_PRO) }
+        btnPresetSunny.setOnClickListener { applyPresetAction(HudPreset.SUNNYPILOT) }
         btnPresetStealth.setOnClickListener { applyPresetAction(HudPreset.NIGHT_STEALTH) }
         btnPresetCity.setOnClickListener { applyPresetAction(HudPreset.CITY_WIDE) }
 
@@ -569,6 +601,12 @@ class MainActivity : AppCompatActivity() {
             orchestrator.cycleOverspeedTolerance()
             updateButtonLabels(orchestrator.currentSettings())
             hudPreview.invalidate()
+        }
+
+        btnAudioCopilotMode.setOnClickListener {
+            val next = orchestrator.cycleAudioCopilotMode()
+            updateButtonLabels(orchestrator.currentSettings())
+            Toast.makeText(this, "Co-Pilot Audio: ${next.displayName}", Toast.LENGTH_SHORT).show()
         }
 
         btnHudSections.setOnClickListener {
@@ -688,6 +726,9 @@ class MainActivity : AppCompatActivity() {
             "2D G-Force Meter (Detailed)",
             "Heading Compass",
             "Live Trip Strip (Detailed)",
+            "sunnypilot MADS / SCC / ICBM",
+            "Blendful Lane Ribbon",
+            "Closing-Rate TTC",
         )
         val checked = booleanArrayOf(
             current.showRoadName,
@@ -699,6 +740,9 @@ class MainActivity : AppCompatActivity() {
             current.showGForceMeter,
             current.showCompass,
             current.showTripStrip,
+            current.showSunnypilotHud,
+            current.showBlendfulRibbon,
+            current.showClosingTtc,
         )
         MaterialAlertDialogBuilder(this)
             .setTitle("HUD Sections")
@@ -718,6 +762,9 @@ class MainActivity : AppCompatActivity() {
                             showGForceMeter = checked[6],
                             showCompass = checked[7],
                             showTripStrip = checked[8],
+                            showSunnypilotHud = checked[9],
+                            showBlendfulRibbon = checked[10],
+                            showClosingTtc = checked[11],
                         ),
                     )
                 }
@@ -938,10 +985,13 @@ class MainActivity : AppCompatActivity() {
         btnClockMode.text = getString(R.string.label_clock_fmt, settings.clockMode.displayName)
         val spdUnit = if (settings.isMetric) "km/h" else "mph"
         btnOverspeedTolerance.text = getString(R.string.label_overspeed_fmt, settings.overspeedTolerance, spdUnit)
+        btnAudioCopilotMode.text = getString(R.string.label_audio_copilot_fmt, settings.audioCopilotMode.displayName)
+        btnDemoScenario.text = getString(R.string.action_demo_scenario_fmt, settings.demoScenario.displayName)
         val activeColor = getColor(R.color.comma_cyan)
         val inactiveColor = getColor(R.color.comma_text_secondary)
         btnPresetHighway.setTextColor(if (settings.activePreset == HudPreset.HIGHWAY) activeColor else inactiveColor)
         btnPresetPro.setTextColor(if (settings.activePreset == HudPreset.TELEMETRY_PRO) activeColor else inactiveColor)
+        btnPresetSunny.setTextColor(if (settings.activePreset == HudPreset.SUNNYPILOT) activeColor else inactiveColor)
         btnPresetStealth.setTextColor(if (settings.activePreset == HudPreset.NIGHT_STEALTH) activeColor else inactiveColor)
         btnPresetCity.setTextColor(if (settings.activePreset == HudPreset.CITY_WIDE) activeColor else inactiveColor)
         btnVehicleProfile.text = settings.displayProfile
@@ -1002,6 +1052,13 @@ class MainActivity : AppCompatActivity() {
         )
         btnQuickRecord.setTextColor(
             getColor(if (snap.isRecording) R.color.comma_red else R.color.comma_text_primary),
+        )
+        btnSaveLoop.setTextIfChanged(
+            if (snap.dashcamBufferSec > 0) {
+                getString(R.string.action_save_loop_fmt, snap.dashcamBufferSec)
+            } else {
+                getString(R.string.action_save_loop)
+            },
         )
         btnToggleBrowserView.setTextIfChanged(
             if (snap.browserViewUrl != null) {
@@ -1071,6 +1128,18 @@ class MainActivity : AppCompatActivity() {
             } else {
                 getString(R.string.drive_trip_summary_idle)
             },
+        )
+
+        val readiness = orchestrator.readinessReport()
+        txtReadinessSummary.text = getString(R.string.drive_readiness_fmt, readiness.summaryLine)
+        txtReadinessSummary.setTextColor(
+            getColor(
+                when (readiness.overallStatus) {
+                    ReadinessStatus.READY -> R.color.comma_green
+                    ReadinessStatus.ATTENTION -> R.color.comma_amber
+                    ReadinessStatus.OFFLINE -> R.color.comma_text_secondary
+                },
+            ),
         )
 
         val hostCount = orchestrator.settingsRepo.getSavedHosts().size

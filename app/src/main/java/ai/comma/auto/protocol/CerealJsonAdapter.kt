@@ -5,6 +5,10 @@ import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.NavLaneData
 import ai.comma.auto.model.OpenpilotUiState
+import ai.comma.auto.model.SunnypilotBlendfulState
+import ai.comma.auto.model.SunnypilotIcbmState
+import ai.comma.auto.model.SunnypilotModelInfo
+import ai.comma.auto.model.SunnypilotSccState
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -183,9 +187,16 @@ class CerealJsonAdapter(
                     ?: data.optBoolean("madsEnabled", false)
                 val madsActive = madsObj?.optBoolean("active", false)
                     ?: data.optBoolean("madsActive", false)
+                val madsState = parseMadsState(madsObj?.opt("state"), madsEnabled, madsActive)
+                val madsAvailable = madsObj?.optBoolean("available", madsEnabled) ?: madsEnabled
+                val icbmObj = data.optJSONObject("intelligentCruiseButtonManagement")
+                val icbm = icbmObj?.let { parseIcbmState(it) }
                 state.applySelfdriveStateSP(
                     madsEnabled = madsEnabled,
                     madsActive = madsActive,
+                    madsState = madsState,
+                    madsAvailable = madsAvailable,
+                    icbm = icbm,
                 )
                 false
             }
@@ -233,6 +244,11 @@ class CerealJsonAdapter(
                     laneLinesArr?.optJSONObject(i)?.optJSONArray("z").toDoubleArray()
                 }
                 val laneProbs = data.optJSONArray("laneLineProbs").toDoubleArray(expectedSize = 4)
+                val laneStds = if (data.has("laneLineStds")) {
+                    data.optJSONArray("laneLineStds").toDoubleArray(expectedSize = 4)
+                } else {
+                    null
+                }
 
                 val roadEdgesArr = data.optJSONArray("roadEdges")
                 val edgeX = Array(2) { i ->
@@ -278,6 +294,7 @@ class CerealJsonAdapter(
                     accelerationX = accelX,
                     brakeDisengageProb = brakeDisengageProb,
                     steerOverrideProb = steerOverrideProb,
+                    laneLineStds = laneStds,
                 )
                 true
             }
@@ -358,7 +375,14 @@ class CerealJsonAdapter(
             "longitudinalPlanSP" -> {
                 val vTargetMs = if (data.has("vTarget")) data.optFiniteDouble("vTarget", -1.0) else -1.0
                 val vTargetKph = if (vTargetMs > 0.0) vTargetMs * 3.6 else null
-                val source = data.optString("longitudinalPlanSource", "")
+                val source = parseLongPlanSourceSp(data.opt("longitudinalPlanSource"))
+
+                val sccObj = data.optJSONObject("smartCruiseControl")
+                val sccState = sccObj?.let { parseSccState(it) }
+
+                val e2eObj = data.optJSONObject("e2eAlerts")
+                val greenLightAlert = e2eObj?.optBoolean("greenLightAlert", false)
+                val leadDepartAlert = e2eObj?.optBoolean("leadDepartAlert", false)
 
                 val slObj = data.optJSONObject("speedLimit")
                 if (slObj != null) {
@@ -373,11 +397,20 @@ class CerealJsonAdapter(
                         speedLimitValid = resolver?.optBoolean("speedLimitValid", false) ?: false,
                         speedLimitLastValid = resolver?.optBoolean("speedLimitLastValid", false) ?: false,
                         speedLimitFinalLastMs = resolver?.optFiniteDouble("speedLimitFinalLast", 0.0) ?: 0.0,
-                        speedLimitSource = resolver?.optString("source", "none") ?: "none",
-                        speedLimitAssistState = assist?.optString("state", "disabled") ?: "disabled",
+                        speedLimitSource = parseSpeedLimitSource(resolver?.opt("source")),
+                        speedLimitAssistState = parseSpeedLimitAssistState(assist?.opt("state")),
+                        scc = sccState,
+                        greenLightAlert = greenLightAlert,
+                        leadDepartAlert = leadDepartAlert,
                     )
                 } else {
-                    state.applyLongitudinalPlanSP(vTargetKph = vTargetKph, source = source)
+                    state.applyLongitudinalPlanSP(
+                        vTargetKph = vTargetKph,
+                        source = source,
+                        scc = sccState,
+                        greenLightAlert = greenLightAlert,
+                        leadDepartAlert = leadDepartAlert,
+                    )
                 }
                 false
             }
@@ -424,6 +457,26 @@ class CerealJsonAdapter(
                             rightGap = lg.optFiniteDouble("rightGap", 0.0),
                         ),
                     )
+                }
+                val madsObj = data.optJSONObject("mads")
+                val icbmObj = data.optJSONObject("intelligentCruiseButtonManagement")
+                if (madsObj != null || icbmObj != null) {
+                    val madsEnabled = madsObj?.optBoolean("enabled", false) ?: false
+                    val madsActive = madsObj?.optBoolean("active", false) ?: false
+                    val madsState = parseMadsState(madsObj?.opt("state"), madsEnabled, madsActive)
+                    val madsAvailable = madsObj?.optBoolean("available", madsEnabled) ?: madsEnabled
+                    val icbm = icbmObj?.let { parseIcbmState(it) }
+                    if (madsObj != null) {
+                        state.applySelfdriveStateSP(
+                            madsEnabled = madsEnabled,
+                            madsActive = madsActive,
+                            madsState = madsState,
+                            madsAvailable = madsAvailable,
+                            icbm = icbm,
+                        )
+                    } else {
+                        state.markSunnypilotDetected()
+                    }
                 }
                 false
             }
@@ -532,7 +585,10 @@ class CerealJsonAdapter(
                 false
             }
 
-            "gpsLocationExternal" -> {
+            "gpsLocationExternal", "gpsLocationSP" -> {
+                if (type == "gpsLocationSP") {
+                    state.markSunnypilotDetected()
+                }
                 val lat = data.optFiniteDouble("latitude", Double.NaN)
                 val lon = data.optFiniteDouble("longitude", Double.NaN)
                 val validCoords = lat.isFinite() && lon.isFinite()
@@ -549,6 +605,59 @@ class CerealJsonAdapter(
                     speedMs = data.optFiniteDouble("speed", 0.0),
                     bearingDeg = if (bearing.isFinite()) bearing else null,
                 )
+                false
+            }
+
+            "modelDataV2SP" -> {
+                state.applyModelDataV2SP(
+                    SunnypilotBlendfulState(
+                        seen = true,
+                        trust = data.optFiniteDouble("blendfulTrust", 0.0).coerceIn(0.0, 1.0),
+                        leftProb = data.optFiniteDouble("blendfulLeftProb", 0.0).coerceIn(0.0, 1.0),
+                        rightProb = data.optFiniteDouble("blendfulRightProb", 0.0).coerceIn(0.0, 1.0),
+                        laneWidth = data.optFiniteDouble("blendfulLaneWidth", 3.5).coerceIn(2.0, 6.0),
+                        goingAround = data.optBoolean("blendfulGoingAround", false),
+                        laneTurnDirection = parseTurnDirection(data.opt("laneTurnDirection")),
+                        leftEdgeBlock = data.optBoolean("leftLaneChangeEdgeBlock", false),
+                        rightEdgeBlock = data.optBoolean("rightLaneChangeEdgeBlock", false),
+                    ),
+                )
+                false
+            }
+
+            "modelManagerSP" -> {
+                val bundle = data.optJSONObject("activeBundle") ?: data.optJSONObject("selectedBundle")
+                if (bundle != null) {
+                    val activeName = bundle.optString("displayName", "")
+                        .ifEmpty { bundle.optString("internalName", "") }
+                    state.applyModelManagerSP(
+                        SunnypilotModelInfo(
+                            activeName = activeName,
+                            internalName = bundle.optString("internalName", ""),
+                            runner = parseModelRunner(bundle.opt("runner")),
+                            is20hz = bundle.optBoolean("is20hz", false),
+                        ),
+                    )
+                } else {
+                    state.markSunnypilotDetected()
+                }
+                false
+            }
+
+            "carParamsSP" -> {
+                val nnlcObj = data.optJSONObject("neuralNetworkLateralControl")
+                val modelObj = nnlcObj?.optJSONObject("model")
+                val nnlcName = modelObj?.optString("name", "")
+                    ?.ifEmpty { modelObj.optString("path", "").substringAfterLast('/') }
+                    .orEmpty()
+                val icbmAvail = data.optBoolean("intelligentCruiseButtonManagementAvailable", false)
+                state.applyCarParamsSP(nnlcModelName = nnlcName, icbmAvailable = icbmAvail)
+                false
+            }
+
+            "carStateSP" -> {
+                val speedLimitMs = data.optFiniteDouble("speedLimit", 0.0)
+                state.applyCarStateSP(speedLimitMs = speedLimitMs)
                 false
             }
 
@@ -728,6 +837,159 @@ class CerealJsonAdapter(
             1 -> "calibrated"
             0 -> "uncalibrated"
             else -> value.toString()
+        }
+        else -> ""
+    }
+
+    private fun parseMadsState(value: Any?, enabled: Boolean, active: Boolean): String = when (value) {
+        is String -> value.ifEmpty { if (active) "enabled" else if (enabled) "paused" else "disabled" }
+        is Number -> when (value.toInt()) {
+            0 -> "disabled"
+            1 -> "paused"
+            2 -> "enabled"
+            3 -> "softDisabling"
+            4 -> "overriding"
+            else -> if (active) "enabled" else "disabled"
+        }
+        else -> when {
+            active -> "enabled"
+            enabled -> "paused"
+            else -> "disabled"
+        }
+    }
+
+    private fun parseIcbmState(obj: JSONObject): SunnypilotIcbmState {
+        val state = when (val raw = obj.opt("state")) {
+            is String -> raw.ifEmpty { "inactive" }
+            is Number -> when (raw.toInt()) {
+                0 -> "inactive"
+                1 -> "preActive"
+                2 -> "increasing"
+                3 -> "decreasing"
+                4 -> "holding"
+                else -> "inactive"
+            }
+            else -> "inactive"
+        }
+        val sendBtn = when (val raw = obj.opt("sendButton")) {
+            is String -> raw.ifEmpty { "none" }
+            is Number -> when (raw.toInt()) {
+                0 -> "none"
+                1 -> "increase"
+                2 -> "decrease"
+                else -> "none"
+            }
+            else -> "none"
+        }
+        val vTargetMs = if (obj.has("vTarget")) obj.optFiniteDouble("vTarget", -1.0) else -1.0
+        return SunnypilotIcbmState(
+            available = true,
+            state = state,
+            sendButton = sendBtn,
+            vTargetKph = if (vTargetMs > 0.0) vTargetMs * 3.6 else null,
+        )
+    }
+
+    private fun parseSccState(obj: JSONObject): SunnypilotSccState {
+        val vObj = obj.optJSONObject("vision")
+        val mObj = obj.optJSONObject("map")
+
+        val vState = when (val raw = vObj?.opt("state")) {
+            is String -> raw.ifEmpty { "disabled" }
+            is Number -> when (raw.toInt()) {
+                0 -> "disabled"
+                1 -> "enabled"
+                2 -> "entering"
+                3 -> "turning"
+                4 -> "leaving"
+                5 -> "overriding"
+                else -> "disabled"
+            }
+            else -> "disabled"
+        }
+        val vTargetMs = if (vObj != null && vObj.has("vTarget")) vObj.optFiniteDouble("vTarget", -1.0) else -1.0
+
+        val mState = when (val raw = mObj?.opt("state")) {
+            is String -> raw.ifEmpty { "disabled" }
+            is Number -> when (raw.toInt()) {
+                0 -> "disabled"
+                1 -> "enabled"
+                2 -> "turning"
+                3 -> "overriding"
+                else -> "disabled"
+            }
+            else -> "disabled"
+        }
+        val mTargetMs = if (mObj != null && mObj.has("vTarget")) mObj.optFiniteDouble("vTarget", -1.0) else -1.0
+
+        return SunnypilotSccState(
+            visionEnabled = vObj?.optBoolean("enabled", false) ?: false,
+            visionActive = vObj?.optBoolean("active", false) ?: false,
+            visionState = vState,
+            visionTargetKph = if (vTargetMs > 0.0) vTargetMs * 3.6 else null,
+            visionCurrentLatAccel = vObj?.optFiniteDouble("currentLateralAccel", 0.0) ?: 0.0,
+            visionMaxPredLatAccel = vObj?.optFiniteDouble("maxPredictedLateralAccel", 0.0) ?: 0.0,
+            mapEnabled = mObj?.optBoolean("enabled", false) ?: false,
+            mapActive = mObj?.optBoolean("active", false) ?: false,
+            mapState = mState,
+            mapTargetKph = if (mTargetMs > 0.0) mTargetMs * 3.6 else null,
+        )
+    }
+
+    private fun parseLongPlanSourceSp(value: Any?): String = when (value) {
+        is String -> value
+        is Number -> when (value.toInt()) {
+            0 -> "cruise"
+            1 -> "sccVision"
+            2 -> "sccMap"
+            3 -> "speedLimitAssist"
+            else -> ""
+        }
+        else -> ""
+    }
+
+    private fun parseSpeedLimitSource(value: Any?): String = when (value) {
+        is String -> value.ifEmpty { "none" }
+        is Number -> when (value.toInt()) {
+            0 -> "none"
+            1 -> "car"
+            2 -> "map"
+            else -> "none"
+        }
+        else -> "none"
+    }
+
+    private fun parseSpeedLimitAssistState(value: Any?): String = when (value) {
+        is String -> value.ifEmpty { "disabled" }
+        is Number -> when (value.toInt()) {
+            0 -> "disabled"
+            1 -> "inactive"
+            2 -> "preActive"
+            3 -> "pending"
+            4 -> "adapting"
+            5 -> "active"
+            else -> "disabled"
+        }
+        else -> "disabled"
+    }
+
+    private fun parseTurnDirection(value: Any?): String = when (value) {
+        is String -> value.ifEmpty { "none" }
+        is Number -> when (value.toInt()) {
+            1 -> "turnLeft"
+            2 -> "turnRight"
+            else -> "none"
+        }
+        else -> "none"
+    }
+
+    private fun parseModelRunner(value: Any?): String = when (value) {
+        is String -> value
+        is Number -> when (value.toInt()) {
+            0 -> "snpe"
+            1 -> "tinygrad"
+            2 -> "stock"
+            else -> ""
         }
         else -> ""
     }

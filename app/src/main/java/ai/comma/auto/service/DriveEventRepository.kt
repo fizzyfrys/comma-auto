@@ -17,6 +17,8 @@ enum class DriveEventType(val label: String, val badgeColor: Int) {
     DISENGAGEMENT("Disengage", 0xFFFF9A3C.toInt()),
     CRITICAL_ALERT("Critical Alert", 0xFFFF5252.toInt()),
     BLINDSPOT_CONFLICT("Blind-Spot", 0xFFFF7043.toInt()),
+    ROAD_EDGE_BLOCK("Edge Block", 0xFFFF7043.toInt()),
+    CLOSING_FAST("Closing Fast", 0xFFFF5252.toInt()),
     HARD_BRAKE("Hard Brake", 0xFFE53935.toInt()),
     STEER_SATURATED("Steer Sat", 0xFFFFB74D.toInt()),
     THERMAL_WARNING("Thermal", 0xFFFF6E40.toInt()),

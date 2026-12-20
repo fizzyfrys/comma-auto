@@ -5,12 +5,17 @@ import ai.comma.auto.model.OpenpilotUiState
 import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
+import java.util.Locale
 
 enum class SafetyCue {
     ENGAGED,
     DISENGAGED,
     BLINDSPOT_DANGER,
+    ROAD_EDGE_BLOCK,
     LEAD_DEPARTED,
+    GREEN_LIGHT,
+    CLOSING_FAST,
+    MADS_PAUSED,
     CRITICAL_ALERT,
     OVERSPEED,
     THERMAL_WARN,
@@ -91,8 +96,8 @@ class LeadDepartureDetector {
 }
 
 /**
- * Pure state-transition detector for engagement chimes, blind-spot danger,
- * lead departure, critical alerts, overspeed warnings, and thermal alerts.
+ * Pure state-transition detector for engagement chimes, blind-spot danger, road-edge LC blocks,
+ * lead departure, green-light alerts, rapid closing TTC, MADS pause, critical alerts, overspeed warnings, and thermal alerts.
  */
 class SafetyCueDetector {
     private val leadDeparture = LeadDepartureDetector()
@@ -101,8 +106,16 @@ class SafetyCueDetector {
     private var prevEngaged: Boolean = false
     private var prevCritical: Boolean = false
     private var prevOverspeed: Boolean = false
+    private var prevGreenLight: Boolean = false
+    private var prevSpLeadDepart: Boolean = false
+    private var prevMadsActive: Boolean = false
 
     private var lastBlindspotMs: Long = Long.MIN_VALUE
+    private var lastEdgeBlockMs: Long = Long.MIN_VALUE
+    private var lastGreenLightMs: Long = Long.MIN_VALUE
+    private var lastSpLeadDepartMs: Long = Long.MIN_VALUE
+    private var lastClosingFastMs: Long = Long.MIN_VALUE
+    private var lastMadsPausedMs: Long = Long.MIN_VALUE
     private var lastCriticalMs: Long = Long.MIN_VALUE
     private var lastOverspeedMs: Long = Long.MIN_VALUE
     private var lastThermalMs: Long = Long.MIN_VALUE
@@ -118,6 +131,9 @@ class SafetyCueDetector {
             prevEngaged = snap.isEngaged
             prevCritical = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
             prevOverspeed = snap.isOverspeed
+            prevGreenLight = snap.greenLightAlert
+            prevSpLeadDepart = snap.spLeadDepartAlert
+            prevMadsActive = snap.madsActive
         } else {
             if (!prevEngaged && snap.isEngaged) {
                 cues.add(SafetyCue.ENGAGED)
@@ -125,6 +141,14 @@ class SafetyCueDetector {
                 cues.add(SafetyCue.DISENGAGED)
             }
             prevEngaged = snap.isEngaged
+
+            if (prevMadsActive && snap.isMadsPaused && snap.vEgo >= 1.5) {
+                if ((lastMadsPausedMs == Long.MIN_VALUE || nowMs - lastMadsPausedMs >= COOLDOWN_MADS_PAUSED_MS)) {
+                    lastMadsPausedMs = nowMs
+                    cues.add(SafetyCue.MADS_PAUSED)
+                }
+            }
+            prevMadsActive = snap.madsActive
         }
 
         if ((snap.isBlindspotDangerLeft || snap.isBlindspotDangerRight) && snap.vEgo >= 2.0) {
@@ -134,8 +158,37 @@ class SafetyCueDetector {
             }
         }
 
+        if ((snap.isRoadEdgeBlockedLeft || snap.isRoadEdgeBlockedRight) && snap.vEgo >= 2.0) {
+            if ((lastEdgeBlockMs == Long.MIN_VALUE || nowMs - lastEdgeBlockMs >= COOLDOWN_EDGE_BLOCK_MS)) {
+                lastEdgeBlockMs = nowMs
+                cues.add(SafetyCue.ROAD_EDGE_BLOCK)
+            }
+        }
+
+        var emittedLeadDepart = false
         if (leadDeparture.update(snap, nowMs)) {
             cues.add(SafetyCue.LEAD_DEPARTED)
+            emittedLeadDepart = true
+        }
+        val spLeadDepartNow = snap.spLeadDepartAlert && snap.vEgo < 0.8
+        if (spLeadDepartNow && !prevSpLeadDepart && !emittedLeadDepart) {
+            if ((lastSpLeadDepartMs == Long.MIN_VALUE || nowMs - lastSpLeadDepartMs >= COOLDOWN_GREEN_LIGHT_MS)) {
+                lastSpLeadDepartMs = nowMs
+                cues.add(SafetyCue.LEAD_DEPARTED)
+            }
+        }
+        prevSpLeadDepart = spLeadDepartNow
+
+        val greenNow = snap.greenLightAlert
+        if (greenNow && !prevGreenLight && (lastGreenLightMs == Long.MIN_VALUE || nowMs - lastGreenLightMs >= COOLDOWN_GREEN_LIGHT_MS)) {
+            lastGreenLightMs = nowMs
+            cues.add(SafetyCue.GREEN_LIGHT)
+        }
+        prevGreenLight = greenNow
+
+        if (snap.isClosingFast && (lastClosingFastMs == Long.MIN_VALUE || nowMs - lastClosingFastMs >= COOLDOWN_CLOSING_FAST_MS)) {
+            lastClosingFastMs = nowMs
+            cues.add(SafetyCue.CLOSING_FAST)
         }
 
         val criticalNow = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
@@ -171,7 +224,15 @@ class SafetyCueDetector {
         prevEngaged = false
         prevCritical = false
         prevOverspeed = false
+        prevGreenLight = false
+        prevSpLeadDepart = false
+        prevMadsActive = false
         lastBlindspotMs = Long.MIN_VALUE
+        lastEdgeBlockMs = Long.MIN_VALUE
+        lastGreenLightMs = Long.MIN_VALUE
+        lastSpLeadDepartMs = Long.MIN_VALUE
+        lastClosingFastMs = Long.MIN_VALUE
+        lastMadsPausedMs = Long.MIN_VALUE
         lastCriticalMs = Long.MIN_VALUE
         lastOverspeedMs = Long.MIN_VALUE
         lastThermalMs = Long.MIN_VALUE
@@ -179,9 +240,38 @@ class SafetyCueDetector {
 
     companion object {
         private const val COOLDOWN_BLINDSPOT_MS = 3_500L
+        private const val COOLDOWN_EDGE_BLOCK_MS = 4_000L
+        private const val COOLDOWN_GREEN_LIGHT_MS = 8_000L
+        private const val COOLDOWN_CLOSING_FAST_MS = 6_000L
+        private const val COOLDOWN_MADS_PAUSED_MS = 6_000L
         private const val COOLDOWN_CRITICAL_MS = 5_000L
         private const val COOLDOWN_OVERSPEED_MS = 20_000L
         private const val COOLDOWN_THERMAL_MS = 60_000L
+
+        fun spokenPhraseFor(cue: SafetyCue, snap: OpenpilotUiSnapshot): String? = when (cue) {
+            SafetyCue.ENGAGED -> "Engaged"
+            SafetyCue.DISENGAGED -> "Disengaged"
+            SafetyCue.BLINDSPOT_DANGER -> if (snap.isBlindspotDangerLeft) {
+                "Vehicle in left blind spot"
+            } else {
+                "Vehicle in right blind spot"
+            }
+            SafetyCue.ROAD_EDGE_BLOCK -> "Road edge blocking lane change"
+            SafetyCue.LEAD_DEPARTED -> "Lead vehicle moving"
+            SafetyCue.GREEN_LIGHT -> "Green light"
+            SafetyCue.CLOSING_FAST -> {
+                val ttc = snap.leadTtcSec
+                if (ttc != null) {
+                    String.format(Locale.US, "Closing fast, %.1f seconds", ttc)
+                } else {
+                    "Closing fast"
+                }
+            }
+            SafetyCue.MADS_PAUSED -> "Steering paused"
+            SafetyCue.CRITICAL_ALERT -> snap.effectiveAlertText1.ifBlank { "Take control" }
+            SafetyCue.OVERSPEED -> "Above speed limit"
+            SafetyCue.THERMAL_WARN -> "Device temperature high"
+        }
     }
 }
 
@@ -190,12 +280,16 @@ internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
     return cues.minByOrNull { cue ->
         when (cue) {
             SafetyCue.CRITICAL_ALERT -> 0
-            SafetyCue.BLINDSPOT_DANGER -> 1
-            SafetyCue.DISENGAGED -> 2
-            SafetyCue.LEAD_DEPARTED -> 3
-            SafetyCue.OVERSPEED -> 4
-            SafetyCue.THERMAL_WARN -> 5
-            SafetyCue.ENGAGED -> 6
+            SafetyCue.CLOSING_FAST -> 1
+            SafetyCue.BLINDSPOT_DANGER -> 2
+            SafetyCue.ROAD_EDGE_BLOCK -> 3
+            SafetyCue.DISENGAGED -> 4
+            SafetyCue.MADS_PAUSED -> 5
+            SafetyCue.GREEN_LIGHT -> 6
+            SafetyCue.LEAD_DEPARTED -> 7
+            SafetyCue.OVERSPEED -> 8
+            SafetyCue.THERMAL_WARN -> 9
+            SafetyCue.ENGAGED -> 10
         }
     }
 }
@@ -242,7 +336,11 @@ class SafetyAudioEngine(
                 SafetyCue.ENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 110)
                 SafetyCue.DISENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 140)
                 SafetyCue.BLINDSPOT_DANGER -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 180)
+                SafetyCue.ROAD_EDGE_BLOCK -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 160)
                 SafetyCue.LEAD_DEPARTED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
+                SafetyCue.GREEN_LIGHT -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+                SafetyCue.CLOSING_FAST -> tg.startTone(ToneGenerator.TONE_CDMA_ABBR_ALERT, 180)
+                SafetyCue.MADS_PAUSED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 100)
                 SafetyCue.CRITICAL_ALERT -> tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 240)
                 SafetyCue.OVERSPEED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
                 SafetyCue.THERMAL_WARN -> tg.startTone(ToneGenerator.TONE_SUP_PIP, 180)

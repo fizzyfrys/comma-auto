@@ -48,12 +48,16 @@
     <string name="action_bookmark">★ Mark</string>
     <string name="action_snapshot">Snapshot</string>
     <string name="action_snap_short">Snap</string>
+    <string name="action_save_loop">Save 20s</string>
+    <string name="action_save_loop_fmt">Save %1$ds</string>
     <string name="drive_link_stats_idle">WebRTC link: waiting for comma connection</string>
     <string name="drive_link_stats_fmt">Link: %1$s · %2$d fps / %3$d Hz · %4$s</string>
     <string name="link_rtt_kbps_fmt">%1$s · %2$dms RTT · %3$d kbps</string>
     <string name="link_rtt_pending">measuring RTT</string>
     <string name="drive_trip_summary_idle">Trip: waiting for drive telemetry</string>
     <string name="drive_trip_summary_fmt">Trip: %1$.1f %2$s · %3$d%% engaged · %4$.2fG peak · %5$d marks</string>
+    <string name="drive_readiness_idle">Readiness: waiting for comma connection</string>
+    <string name="drive_readiness_fmt">Readiness: %1$s</string>
 
     <!-- Connect tab -->
     <string name="section_connection">comma Connection (webrtcd)</string>
@@ -62,6 +66,7 @@
     <string name="default_port_text">5001</string>
     <string name="switch_auto_discover">Auto-discover comma on hotspot / LAN</string>
     <string name="switch_demo_mode">Demo Simulation Mode (no comma required)</string>
+    <string name="action_demo_scenario_fmt">Demo Scenario: %1$s</string>
     <string name="switch_fallback_saved">Auto-failover to Saved Hosts (e.g. Tailscale)</string>
     <string name="action_save_connect">Save &amp; Connect</string>
     <string name="action_auto_scan">Auto-Scan LAN</string>
@@ -75,6 +80,7 @@
     <string name="label_presets_row">One-Tap HUD Presets</string>
     <string name="preset_highway">Highway</string>
     <string name="preset_pro">Pro</string>
+    <string name="preset_sunny">Sunny</string>
     <string name="preset_stealth">Stealth</string>
     <string name="preset_city">City</string>
     <string name="label_cam_fmt">Cam: %1$s</string>
@@ -87,14 +93,15 @@
     <string name="label_lead_fmt">Lead: %1$s</string>
     <string name="label_clock_fmt">Clock: %1$s</string>
     <string name="label_overspeed_fmt">Overspeed: +%1$d %2$s</string>
-    <string name="action_hud_sections">HUD Sections (Road, Limit, Torque, G-Force, Compass)</string>
+    <string name="label_audio_copilot_fmt">Co-Pilot Audio: %1$s</string>
+    <string name="action_hud_sections">HUD Sections (Road, Limit, sunnypilot, Blendful, TTC…)</string>
     <string name="action_settings_backup">Backup / Restore Settings JSON</string>
     <string name="switch_metric">Use Metric Units (km/h)</string>
     <string name="switch_badges">Show Telemetry Pills (FPS, Temp, Host)</string>
     <string name="switch_auto_open_live">Auto-open Live View when comma connects</string>
     <string name="switch_auto_record_drive">Auto-record Live Copy MP4 while engaged</string>
+    <string name="switch_dashcam_loop">Dashcam Loop Buffer (keep last 20s in RAM)</string>
     <string name="switch_spoken_nav">Spoken Turn-by-Turn &amp; Critical Alerts (TTS)</string>
-    <string name="switch_audio_chimes">Safety Audio Chimes (Engage, Blind-Spot, Lead Move)</string>
     <string name="switch_auto_star_event">Auto-star MP4 clips on logged safety events</string>
 
     <!-- Drives & Diagnostics tab -->
@@ -104,7 +111,7 @@
     <string name="events_summary_fmt">Saved logs: %1$d drive event(s) · %2$d trip session(s)</string>
     <string name="unit_km">km</string>
     <string name="unit_mi">mi</string>
-    <string name="switch_vehicle_location">Track last parked location (GPS opt-in)</string>
+    <string name="switch_vehicle_location">Track last parked location &amp; GPX route (GPS opt-in)</string>
     <string name="parked_spot_disabled">Parked spot: disabled (enable GPS opt-in above)</string>
     <string name="parked_spot_waiting">Parked spot: waiting for comma GPS fix</string>
     <string name="parked_spot_coords_fmt">%1$.5f, %2$.5f (%3$s)</string>
@@ -152,9 +159,12 @@
     <!-- Trip Analytics & Event Timeline -->
     <string name="trip_analytics_title">Trip Analytics &amp; Events</string>
     <string name="action_export_csv">Export CSV</string>
+    <string name="action_export_gpx">GPX</string>
     <string name="filter_bookmarks">Bookmarks</string>
     <string name="filter_disengages">Disengages</string>
     <string name="filter_safety">Safety</string>
+    <string name="section_model_showdown">Driving Model Showdown</string>
+    <string name="models_empty">No model stats yet. Drive with sunnypilot or openpilot to compare models.</string>
     <string name="section_event_timeline">Event Timeline</string>
     <string name="section_recent_trips">Recent Trips</string>
     <string name="events_empty">No matching events yet. Bookmarks and safety events will appear here.</string>

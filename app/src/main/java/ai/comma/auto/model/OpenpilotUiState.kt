@@ -148,14 +148,40 @@ enum class PathColorTheme(val displayName: String) {
 enum class HudPreset(val displayName: String, val shortName: String) {
     HIGHWAY("Highway Cruise", "Highway"),
     TELEMETRY_PRO("Telemetry Pro", "Pro"),
+    SUNNYPILOT("SunnyPilot Pro", "Sunny"),
     NIGHT_STEALTH("Night Stealth", "Stealth"),
     CITY_WIDE("City Wide", "City");
 
     fun next(): HudPreset = when (this) {
         HIGHWAY -> TELEMETRY_PRO
-        TELEMETRY_PRO -> NIGHT_STEALTH
+        TELEMETRY_PRO -> SUNNYPILOT
+        SUNNYPILOT -> NIGHT_STEALTH
         NIGHT_STEALTH -> CITY_WIDE
         CITY_WIDE -> HIGHWAY
+    }
+}
+
+enum class AudioCopilotMode(val displayName: String) {
+    OFF("Off"),
+    CHIMES("Chimes"),
+    VOICE_COPILOT("Voice Co-Pilot");
+
+    fun next(): AudioCopilotMode = when (this) {
+        OFF -> CHIMES
+        CHIMES -> VOICE_COPILOT
+        VOICE_COPILOT -> OFF
+    }
+}
+
+enum class DemoScenario(val displayName: String) {
+    HIGHWAY_AUTO("Highway 1.0"),
+    SUNNYPILOT_MADS_SCC("sunnypilot MADS + SCC-V"),
+    CITY_GREEN_LIGHT("City Green Light");
+
+    fun next(): DemoScenario = when (this) {
+        HIGHWAY_AUTO -> SUNNYPILOT_MADS_SCC
+        SUNNYPILOT_MADS_SCC -> CITY_GREEN_LIGHT
+        CITY_GREEN_LIGHT -> HIGHWAY_AUTO
     }
 }
 
@@ -203,6 +229,46 @@ data class LaneGuardData(
     val rightGap: Double = 0.0,
 )
 
+data class SunnypilotSccState(
+    val visionEnabled: Boolean = false,
+    val visionActive: Boolean = false,
+    val visionState: String = "disabled",
+    val visionTargetKph: Double? = null,
+    val visionCurrentLatAccel: Double = 0.0,
+    val visionMaxPredLatAccel: Double = 0.0,
+    val mapEnabled: Boolean = false,
+    val mapActive: Boolean = false,
+    val mapState: String = "disabled",
+    val mapTargetKph: Double? = null,
+)
+
+data class SunnypilotIcbmState(
+    val available: Boolean = false,
+    val state: String = "inactive",
+    val sendButton: String = "none",
+    val vTargetKph: Double? = null,
+)
+
+data class SunnypilotBlendfulState(
+    val seen: Boolean = false,
+    val trust: Double = 0.0,
+    val leftProb: Double = 0.0,
+    val rightProb: Double = 0.0,
+    val laneWidth: Double = 3.5,
+    val goingAround: Boolean = false,
+    val laneTurnDirection: String = "none",
+    val leftEdgeBlock: Boolean = false,
+    val rightEdgeBlock: Boolean = false,
+)
+
+data class SunnypilotModelInfo(
+    val activeName: String = "",
+    val internalName: String = "",
+    val runner: String = "",
+    val is20hz: Boolean = false,
+    val nnlcModelName: String = "",
+)
+
 data class HudSectionVisibility(
     val showRoadName: Boolean = true,
     val showSpeedLimit: Boolean = true,
@@ -213,6 +279,9 @@ data class HudSectionVisibility(
     val showGForceMeter: Boolean = true,
     val showCompass: Boolean = true,
     val showTripStrip: Boolean = true,
+    val showSunnypilotHud: Boolean = true,
+    val showBlendfulRibbon: Boolean = true,
+    val showClosingTtc: Boolean = true,
 )
 
 data class LiveTripMetrics(
@@ -225,12 +294,23 @@ data class LiveTripMetrics(
     val peakLongG: Double = 0.0,
     val disengagements: Int = 0,
     val bookmarks: Int = 0,
+    val madsLatSec: Long = 0L,
+    val comfortScore: Int = 100,
+    val drivingModel: String = "",
 ) {
     val distanceKm: Double get() = distanceMeters / 1000.0
     val distanceMiles: Double get() = distanceKm * KM_TO_MILE
     val engagementPercent: Int
         get() = if (durationSec > 0L) {
             ((engagedSec.toDouble() / durationSec.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+    val assistedPercent: Int
+        get() = if (durationSec > 0L) {
+            (((engagedSec + madsLatSec).toDouble() / durationSec.toDouble()) * 100.0)
+                .roundToInt()
+                .coerceIn(0, 100)
         } else {
             0
         }
@@ -438,6 +518,21 @@ data class OpenpilotUiSnapshot(
     val gForceLatHistory: FloatArray = FloatArray(0),
     val gForceLongHistory: FloatArray = FloatArray(0),
     val rttHistory: IntArray = IntArray(0),
+    // sunnypilot & unique feature state
+    val sunnypilotDetected: Boolean = false,
+    val madsState: String = "disabled",
+    val madsAvailable: Boolean = false,
+    val scc: SunnypilotSccState = SunnypilotSccState(),
+    val icbm: SunnypilotIcbmState = SunnypilotIcbmState(),
+    val blendful: SunnypilotBlendfulState = SunnypilotBlendfulState(),
+    val spModel: SunnypilotModelInfo = SunnypilotModelInfo(),
+    val greenLightAlert: Boolean = false,
+    val spLeadDepartAlert: Boolean = false,
+    val standstillDurationSec: Int = 0,
+    val comfortScore: Int = 100,
+    val comfortLabel: String = "SMOOTH",
+    val dashcamBufferSec: Int = 0,
+    val laneLineStds: DoubleArray = DoubleArray(4) { 0.2 },
 ) {
     val friendlyDeviceName: String
         get() = when (deviceType.lowercase()) {
@@ -456,6 +551,19 @@ data class OpenpilotUiSnapshot(
 
     val isLongOnly: Boolean
         get() = status == EngagementStatus.LONG_ONLY
+
+    val isAnyAssisted: Boolean
+        get() = isEngaged || isMadsLatOnly
+
+    val isMadsPaused: Boolean
+        get() = madsEnabled && !madsActive && (
+            madsState.equals("paused", ignoreCase = true) ||
+                madsState.equals("overriding", ignoreCase = true) ||
+                madsState.equals("softDisabling", ignoreCase = true)
+            )
+
+    val activeDrivingModelLabel: String
+        get() = spModel.activeName.ifBlank { if (sunnypilotDetected) "sunnypilot" else "openpilot" }
 
     val hasOpenpilotLong: Boolean
         get() = !isStockAccLong &&
@@ -527,6 +635,31 @@ data class OpenpilotUiSnapshot(
 
     val isBlindspotDangerRight: Boolean
         get() = rightBlinker && rightBlindspot
+
+    val isRoadEdgeBlockedLeft: Boolean
+        get() = leftBlinker && blendful.leftEdgeBlock
+
+    val isRoadEdgeBlockedRight: Boolean
+        get() = rightBlinker && blendful.rightEdgeBlock
+
+    val leadTtcSec: Double?
+        get() {
+            val lead = leadOne ?: return null
+            if (!lead.status || lead.vRel >= -1.5 || lead.dRel <= 1.0 || vEgo <= 4.0) return null
+            return (lead.dRel / -lead.vRel).takeIf { it in 0.2..6.0 }
+        }
+
+    val isClosingFast: Boolean
+        get() = leadTtcSec != null && leadTtcSec!! <= 3.5
+
+    val activeSlowdownReason: String?
+        get() = when {
+            scc.visionActive || longitudinalPlanSource == "sccVision" -> "SCC-V CURVE"
+            scc.mapActive || longitudinalPlanSource == "sccMap" -> "SCC-M MAP"
+            longitudinalPlanSource == "speedLimitAssist" || speedLimitAssistState == "adapting" -> "SLA LIMIT"
+            autospeedTargetDisplay != null && !allowThrottle -> "AUTO SLOW"
+            else -> null
+        }
 
     val linkQuality: LinkQualityGrade
         get() = linkStats.qualityGrade(videoFps)
@@ -984,6 +1117,22 @@ class OpenpilotUiState {
     private val gForceLongHistory = FloatRingBuffer(GFORCE_HISTORY_LENGTH)
     private val rttHistory = IntRingBuffer(RTT_HISTORY_LENGTH)
 
+    // sunnypilot & unique feature state
+    private var sunnypilotDetected: Boolean = false
+    private var madsState: String = "disabled"
+    private var madsAvailable: Boolean = false
+    private var scc: SunnypilotSccState = SunnypilotSccState()
+    private var icbm: SunnypilotIcbmState = SunnypilotIcbmState()
+    private var blendful: SunnypilotBlendfulState = SunnypilotBlendfulState()
+    private var spModel: SunnypilotModelInfo = SunnypilotModelInfo()
+    private var greenLightAlert: Boolean = false
+    private var spLeadDepartAlert: Boolean = false
+    private var standstillDurationSec: Int = 0
+    private var comfortScore: Int = 100
+    private var comfortLabel: String = "SMOOTH"
+    private var dashcamBufferSec: Int = 0
+    private var laneLineStds: DoubleArray = DoubleArray(4) { 0.2 }
+
     fun addListener(listener: () -> Unit) {
         synchronized(lock) {
             listeners.add(listener)
@@ -1212,6 +1361,18 @@ class OpenpilotUiState {
         gForceLatHistory = gForceLatHistory.toFloatArray(),
         gForceLongHistory = gForceLongHistory.toFloatArray(),
         rttHistory = rttHistory.toIntArray(),
+        sunnypilotDetected = sunnypilotDetected,
+        scc = scc,
+        icbm = icbm,
+        blendful = blendful,
+        spModel = spModel,
+        greenLightAlert = greenLightAlert,
+        spLeadDepartAlert = spLeadDepartAlert,
+        standstillDurationSec = standstillDurationSec,
+        comfortScore = comfortScore,
+        comfortLabel = comfortLabel,
+        dashcamBufferSec = dashcamBufferSec,
+        laneLineStds = laneLineStds.copyOf(),
     )
 
     fun addConnectionStatus(line: String) {
@@ -1491,6 +1652,20 @@ class OpenpilotUiState {
             hudToast = HudToast()
             liveTrip = LiveTripMetrics()
             linkStats = WebRtcLinkStats()
+            sunnypilotDetected = false
+            madsState = "disabled"
+            madsAvailable = false
+            scc = SunnypilotSccState()
+            icbm = SunnypilotIcbmState()
+            blendful = SunnypilotBlendfulState()
+            spModel = SunnypilotModelInfo()
+            greenLightAlert = false
+            spLeadDepartAlert = false
+            standstillDurationSec = 0
+            comfortScore = 100
+            comfortLabel = "SMOOTH"
+            dashcamBufferSec = 0
+            laneLineStds = DoubleArray(4) { 0.2 }
             cachedSnapshot = null
         }
         dispatchListeners()
@@ -1573,10 +1748,22 @@ class OpenpilotUiState {
         }
     }
 
-    fun applySelfdriveStateSP(madsEnabled: Boolean, madsActive: Boolean) {
+    fun applySelfdriveStateSP(
+        madsEnabled: Boolean,
+        madsActive: Boolean,
+        madsState: String = this.madsState,
+        madsAvailable: Boolean = this.madsAvailable,
+        icbm: SunnypilotIcbmState? = null,
+    ) {
         synchronized(lock) {
+            this.sunnypilotDetected = true
             this.madsEnabled = madsEnabled
             this.madsActive = madsActive
+            if (madsState.isNotEmpty()) this.madsState = madsState
+            this.madsAvailable = madsAvailable
+            if (icbm != null) {
+                this.icbm = icbm.copy(available = this.icbm.available || icbm.available)
+            }
             updateEngagementStatusLocked()
             cachedSnapshot = null
         }
@@ -1622,6 +1809,7 @@ class OpenpilotUiState {
         accelerationX: DoubleArray,
         brakeDisengageProb: Double? = null,
         steerOverrideProb: Double? = null,
+        laneLineStds: DoubleArray? = null,
     ) {
         synchronized(lock) {
             this.pathX = pathX
@@ -1631,6 +1819,9 @@ class OpenpilotUiState {
             this.laneLineY = laneLineY
             this.laneLineZ = laneLineZ
             this.laneLineProbs = laneLineProbs.copyOf()
+            if (laneLineStds != null && laneLineStds.isNotEmpty()) {
+                this.laneLineStds = laneLineStds.copyOf()
+            }
             this.roadEdgeX = roadEdgeX
             this.roadEdgeY = roadEdgeY
             this.roadEdgeZ = roadEdgeZ
@@ -1773,8 +1964,12 @@ class OpenpilotUiState {
         speedLimitFinalLastMs: Double? = null,
         speedLimitSource: String? = null,
         speedLimitAssistState: String? = null,
+        scc: SunnypilotSccState? = null,
+        greenLightAlert: Boolean? = null,
+        leadDepartAlert: Boolean? = null,
     ) {
         synchronized(lock) {
+            this.sunnypilotDetected = true
             this.vTargetKph = vTargetKph
             this.longitudinalPlanSource = source
             if (speedLimitMs != null) this.speedLimitMs = speedLimitMs
@@ -1785,6 +1980,9 @@ class OpenpilotUiState {
             if (speedLimitFinalLastMs != null) this.speedLimitFinalLastMs = speedLimitFinalLastMs
             if (speedLimitSource != null) this.speedLimitSource = speedLimitSource
             if (speedLimitAssistState != null) this.speedLimitAssistState = speedLimitAssistState
+            if (scc != null) this.scc = scc
+            if (greenLightAlert != null) this.greenLightAlert = greenLightAlert
+            if (leadDepartAlert != null) this.spLeadDepartAlert = leadDepartAlert
             cachedSnapshot = null
         }
     }
@@ -1796,6 +1994,7 @@ class OpenpilotUiState {
         roadName: String,
     ) {
         synchronized(lock) {
+            this.sunnypilotDetected = true
             this.speedLimitAheadValid = speedLimitAheadValid
             this.speedLimitAheadMs = speedLimitAheadMs
             this.speedLimitAheadDistanceM = speedLimitAheadDistanceM
@@ -1826,6 +2025,81 @@ class OpenpilotUiState {
             this.laneGuard = laneGuard
             cachedSnapshot = null
         }
+    }
+
+    fun applyModelDataV2SP(blendful: SunnypilotBlendfulState) {
+        synchronized(lock) {
+            this.sunnypilotDetected = true
+            this.blendful = blendful
+            cachedSnapshot = null
+        }
+    }
+
+    fun applyModelManagerSP(modelInfo: SunnypilotModelInfo) {
+        synchronized(lock) {
+            this.sunnypilotDetected = true
+            this.spModel = modelInfo.copy(
+                nnlcModelName = modelInfo.nnlcModelName.ifEmpty { this.spModel.nnlcModelName },
+            )
+            cachedSnapshot = null
+        }
+    }
+
+    fun applyCarParamsSP(nnlcModelName: String, icbmAvailable: Boolean) {
+        synchronized(lock) {
+            this.sunnypilotDetected = true
+            if (nnlcModelName.isNotEmpty()) {
+                this.spModel = this.spModel.copy(nnlcModelName = nnlcModelName)
+            }
+            if (icbmAvailable) {
+                this.icbm = this.icbm.copy(available = true)
+            }
+            cachedSnapshot = null
+        }
+    }
+
+    fun applyCarStateSP(speedLimitMs: Double) {
+        synchronized(lock) {
+            this.sunnypilotDetected = true
+            if (speedLimitMs > 0.0 && (!this.speedLimitValid || this.speedLimitSource == "car" || this.speedLimitSource == "none")) {
+                this.speedLimitMs = speedLimitMs
+                this.speedLimitValid = true
+                this.speedLimitSource = "car"
+            }
+            cachedSnapshot = null
+        }
+    }
+
+    fun markSunnypilotDetected() {
+        synchronized(lock) {
+            this.sunnypilotDetected = true
+            cachedSnapshot = null
+        }
+    }
+
+    fun updateStandstillDuration(sec: Int) {
+        synchronized(lock) {
+            this.standstillDurationSec = sec.coerceAtLeast(0)
+            cachedSnapshot = null
+        }
+    }
+
+    fun updateComfortMetrics(score: Int, label: String) {
+        synchronized(lock) {
+            this.comfortScore = score.coerceIn(0, 100)
+            if (label.isNotEmpty()) this.comfortLabel = label
+            cachedSnapshot = null
+        }
+    }
+
+    fun updateDashcamBufferSec(sec: Int) {
+        synchronized(lock) {
+            val clamped = sec.coerceAtLeast(0)
+            if (this.dashcamBufferSec == clamped) return
+            this.dashcamBufferSec = clamped
+            cachedSnapshot = null
+        }
+        dispatchListeners()
     }
 
     fun applyCarOutput(torque: Double, torqueOutputCan: Double) {

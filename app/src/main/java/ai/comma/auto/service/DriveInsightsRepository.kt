@@ -56,6 +56,10 @@ data class TripSessionRecord(
     val roadName: String,
     val deviceName: String,
     val carBrand: String,
+    val madsLatSec: Long = 0L,
+    val comfortScore: Int = 100,
+    val drivingModel: String = "",
+    val forkName: String = "",
 ) {
     val distanceKm: Double get() = distanceMeters / 1000.0
     val distanceMiles: Double get() = distanceKm * KM_TO_MILE
@@ -65,8 +69,37 @@ data class TripSessionRecord(
         } else {
             0
         }
+    val madsPercent: Int
+        get() = if (durationSec > 0L) {
+            ((madsLatSec.toDouble() / durationSec.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+    val assistedPercent: Int
+        get() = if (durationSec > 0L) {
+            (((engagedSec + madsLatSec).toDouble() / durationSec.toDouble()) * 100.0)
+                .roundToInt()
+                .coerceIn(0, 100)
+        } else {
+            0
+        }
     val avgSpeedMs: Double
         get() = if (durationSec > 0L) distanceMeters / durationSec.toDouble() else 0.0
+}
+
+data class ModelShowdownEntry(
+    val modelName: String,
+    val forkName: String,
+    val tripCount: Int,
+    val totalDistanceMeters: Double,
+    val avgEngagementPct: Int,
+    val avgMadsPct: Int,
+    val avgComfortScore: Int,
+    val disengagementsPer100Mi: Double,
+    val peakG: Double,
+) {
+    val totalDistanceKm: Double get() = totalDistanceMeters / 1000.0
+    val totalDistanceMiles: Double get() = totalDistanceKm * KM_TO_MILE
 }
 
 /**
@@ -100,6 +133,9 @@ class DriveInsightsRepository(context: Context) {
     private var tripDistanceMeters = 0.0
     private var tripDurationSec = 0.0
     private var tripEngagedSec = 0.0
+    private var tripMadsLatSec = 0.0
+    private var tripComfortSum = 0.0
+    private var tripComfortCount = 0
     private var tripMaxSpeedMs = 0.0
     private var tripPeakLatG = 0.0
     private var tripPeakLongG = 0.0
@@ -108,7 +144,9 @@ class DriveInsightsRepository(context: Context) {
     private var tripMaxTempC = 0.0
     private var tripDeviceName = ""
     private var tripCarBrand = ""
+    private var tripForkName = ""
     private val tripRoadCounts = LinkedHashMap<String, Int>()
+    private val tripModelCounts = LinkedHashMap<String, Int>()
 
     fun summary(nowMs: Long = System.currentTimeMillis()): DriveInsightsSummary {
         synchronized(lock) {
@@ -128,6 +166,10 @@ class DriveInsightsRepository(context: Context) {
         latG: Double = 0.0,
         longG: Double = 0.0,
         maxTempC: Double = 0.0,
+        madsLatOnly: Boolean = false,
+        comfortScore: Int = 100,
+        drivingModel: String = "",
+        forkName: String = "",
     ) {
         if (!vEgoMs.isFinite() || !dtSec.isFinite() || dtSec <= 0.0 || dtSec > MAX_SAMPLE_DT_SEC) {
             return
@@ -157,20 +199,36 @@ class DriveInsightsRepository(context: Context) {
             }
             tripDistanceMeters += distanceDelta
             tripDurationSec += dtSec
-            if (engaged) tripEngagedSec += dtSec
+            if (engaged) {
+                tripEngagedSec += dtSec
+            } else if (madsLatOnly) {
+                tripMadsLatSec += dtSec
+            }
+            tripComfortSum += comfortScore.coerceIn(0, 100)
+            tripComfortCount++
             if (vEgoMs > tripMaxSpeedMs) tripMaxSpeedMs = vEgoMs
             if (latG.isFinite()) tripPeakLatG = max(tripPeakLatG, abs(latG))
             if (longG.isFinite()) tripPeakLongG = max(tripPeakLongG, abs(longG))
             if (maxTempC.isFinite() && maxTempC > tripMaxTempC) tripMaxTempC = maxTempC
             if (deviceName.isNotBlank()) tripDeviceName = deviceName
             if (carBrand.isNotBlank()) tripCarBrand = carBrand
+            if (forkName.isNotBlank()) tripForkName = forkName
             if (roadName.isNotBlank()) {
                 tripRoadCounts[roadName] = (tripRoadCounts[roadName] ?: 0) + 1
+            }
+            if (drivingModel.isNotBlank()) {
+                tripModelCounts[drivingModel] = (tripModelCounts[drivingModel] ?: 0) + 1
             }
         }
     }
 
     fun currentTripMetrics(): LiveTripMetrics = synchronized(lock) {
+        val avgComfort = if (tripComfortCount > 0) {
+            (tripComfortSum / tripComfortCount.toDouble()).roundToInt().coerceIn(0, 100)
+        } else {
+            100
+        }
+        val primaryModel = tripModelCounts.maxByOrNull { it.value }?.key.orEmpty()
         LiveTripMetrics(
             active = tripActive,
             distanceMeters = tripDistanceMeters,
@@ -181,6 +239,9 @@ class DriveInsightsRepository(context: Context) {
             peakLongG = tripPeakLongG,
             disengagements = tripDisengagements,
             bookmarks = tripBookmarks,
+            madsLatSec = tripMadsLatSec.roundToInt().toLong(),
+            comfortScore = avgComfort,
+            drivingModel = primaryModel,
         )
     }
 
@@ -204,13 +265,22 @@ class DriveInsightsRepository(context: Context) {
             val durLong = tripDurationSec.roundToInt().toLong()
             val record = if (tripActive && (tripDistanceMeters >= MIN_TRIP_SAVE_DISTANCE_M || durLong >= MIN_TRIP_SAVE_DURATION_SEC)) {
                 val primaryRoad = tripRoadCounts.maxByOrNull { it.value }?.key.orEmpty()
+                val primaryModel = tripModelCounts.maxByOrNull { it.value }?.key.orEmpty()
+                val avgComfort = if (tripComfortCount > 0) {
+                    (tripComfortSum / tripComfortCount.toDouble()).roundToInt().coerceIn(0, 100)
+                } else {
+                    100
+                }
+                val safeDur = durLong.coerceAtLeast(1L)
+                val engagedClamped = tripEngagedSec.roundToInt().toLong().coerceIn(0L, safeDur)
+                val madsClamped = tripMadsLatSec.roundToInt().toLong().coerceIn(0L, (safeDur - engagedClamped).coerceAtLeast(0L))
                 val created = TripSessionRecord(
                     id = "trip_${tripStartedAtMs}_$nowMs",
                     startedAtMs = tripStartedAtMs,
                     endedAtMs = nowMs.coerceAtLeast(tripStartedAtMs),
                     distanceMeters = tripDistanceMeters,
-                    durationSec = durLong.coerceAtLeast(1L),
-                    engagedSec = tripEngagedSec.roundToInt().toLong().coerceIn(0L, durLong.coerceAtLeast(1L)),
+                    durationSec = safeDur,
+                    engagedSec = engagedClamped,
                     maxSpeedMs = tripMaxSpeedMs,
                     peakLatG = tripPeakLatG,
                     peakLongG = tripPeakLongG,
@@ -220,6 +290,10 @@ class DriveInsightsRepository(context: Context) {
                     roadName = primaryRoad,
                     deviceName = tripDeviceName,
                     carBrand = tripCarBrand,
+                    madsLatSec = madsClamped,
+                    comfortScore = avgComfort,
+                    drivingModel = primaryModel,
+                    forkName = tripForkName,
                 )
                 val existing = cachedTrips ?: loadTripsLocked()
                 val updated = (listOf(created) + existing).take(MAX_TRIPS)
@@ -239,13 +313,49 @@ class DriveInsightsRepository(context: Context) {
         list.take(limit.coerceAtLeast(0))
     }
 
+    fun computeModelLeaderboard(trips: List<TripSessionRecord> = listRecentTrips()): List<ModelShowdownEntry> {
+        if (trips.isEmpty()) return emptyList()
+        val grouped = trips.groupBy { t ->
+            t.drivingModel.ifBlank { t.forkName.ifBlank { "openpilot" } }
+        }
+        return grouped.map { (modelName, items) ->
+            val fork = items.firstOrNull { it.forkName.isNotBlank() }?.forkName ?: "openpilot"
+            val totalDist = items.sumOf { it.distanceMeters }
+            val totalDur = items.sumOf { it.durationSec }.coerceAtLeast(1L)
+            val totalEng = items.sumOf { it.engagedSec }
+            val totalMads = items.sumOf { it.madsLatSec }
+            val avgEng = ((totalEng.toDouble() / totalDur.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+            val avgMads = ((totalMads.toDouble() / totalDur.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+            val weightedComfort = items.sumOf { it.comfortScore * it.durationSec.coerceAtLeast(1L) }.toDouble() / totalDur.toDouble()
+            val totalDisengage = items.sumOf { it.disengagements }
+            val totalMiles = (totalDist / 1000.0) * KM_TO_MILE
+            val disPer100Mi = if (totalMiles >= 0.05) (totalDisengage.toDouble() / totalMiles) * 100.0 else 0.0
+            val peakG = items.maxOfOrNull { max(it.peakLatG, it.peakLongG) } ?: 0.0
+            ModelShowdownEntry(
+                modelName = modelName,
+                forkName = fork,
+                tripCount = items.size,
+                totalDistanceMeters = totalDist,
+                avgEngagementPct = avgEng,
+                avgMadsPct = avgMads,
+                avgComfortScore = weightedComfort.roundToInt().coerceIn(0, 100),
+                disengagementsPer100Mi = disPer100Mi,
+                peakG = peakG,
+            )
+        }.sortedWith(
+            compareByDescending<ModelShowdownEntry> { it.totalDistanceMeters }
+                .thenByDescending { it.tripCount }
+                .thenByDescending { it.avgComfortScore },
+        )
+    }
+
     fun exportTripsCsv(isMetric: Boolean): String {
         val trips = listRecentTrips()
         val distUnit = if (isMetric) "km" else "mi"
         val speedUnit = if (isMetric) "km/h" else "mph"
         val speedConv = if (isMetric) MS_TO_KPH else MS_TO_MPH
         val sb = StringBuilder()
-        sb.appendLine("id,started,ended,distance_$distUnit,duration_sec,engaged_pct,max_speed_$speedUnit,peak_lat_g,peak_long_g,disengagements,bookmarks,max_temp_c,road,device,car")
+        sb.appendLine("id,started,ended,distance_$distUnit,duration_sec,engaged_pct,max_speed_$speedUnit,peak_lat_g,peak_long_g,disengagements,bookmarks,max_temp_c,road,device,car,mads_sec,comfort_score,model,fork")
         for (t in trips) {
             val dist = if (isMetric) t.distanceKm else t.distanceMiles
             val maxSpd = (t.maxSpeedMs * speedConv).roundToInt()
@@ -263,7 +373,11 @@ class DriveInsightsRepository(context: Context) {
                 .append(String.format(Locale.US, "%.1f", t.maxTempC)).append(',')
                 .append(csvEscape(t.roadName)).append(',')
                 .append(csvEscape(t.deviceName)).append(',')
-                .append(csvEscape(t.carBrand))
+                .append(csvEscape(t.carBrand)).append(',')
+                .append(t.madsLatSec).append(',')
+                .append(t.comfortScore).append(',')
+                .append(csvEscape(t.drivingModel)).append(',')
+                .append(csvEscape(t.forkName))
                 .append('\n')
         }
         return sb.toString()
@@ -338,6 +452,9 @@ class DriveInsightsRepository(context: Context) {
         tripDistanceMeters = 0.0
         tripDurationSec = 0.0
         tripEngagedSec = 0.0
+        tripMadsLatSec = 0.0
+        tripComfortSum = 0.0
+        tripComfortCount = 0
         tripMaxSpeedMs = 0.0
         tripPeakLatG = 0.0
         tripPeakLongG = 0.0
@@ -346,7 +463,9 @@ class DriveInsightsRepository(context: Context) {
         tripMaxTempC = 0.0
         tripDeviceName = ""
         tripCarBrand = ""
+        tripForkName = ""
         tripRoadCounts.clear()
+        tripModelCounts.clear()
     }
 
     private fun loadTripsLocked(): List<TripSessionRecord> {
@@ -373,6 +492,10 @@ class DriveInsightsRepository(context: Context) {
                     roadName = obj.optString("roadName", ""),
                     deviceName = obj.optString("deviceName", ""),
                     carBrand = obj.optString("carBrand", ""),
+                    madsLatSec = obj.optLong("madsLatSec", 0L),
+                    comfortScore = obj.optInt("comfortScore", 100).coerceIn(0, 100),
+                    drivingModel = obj.optString("drivingModel", ""),
+                    forkName = obj.optString("forkName", ""),
                 )
             }
         }.getOrDefault(emptyList())
@@ -398,6 +521,10 @@ class DriveInsightsRepository(context: Context) {
                     put("roadName", t.roadName)
                     put("deviceName", t.deviceName)
                     put("carBrand", t.carBrand)
+                    put("madsLatSec", t.madsLatSec)
+                    put("comfortScore", t.comfortScore)
+                    put("drivingModel", t.drivingModel)
+                    put("forkName", t.forkName)
                 },
             )
         }

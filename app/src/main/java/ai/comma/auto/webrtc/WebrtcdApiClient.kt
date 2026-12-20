@@ -188,7 +188,7 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
-        private const val MAX_SERVICE_RETRIES = 16
+        private const val MAX_SERVICE_RETRIES = 24
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val KEY_ERROR_REGEX = Regex("""KeyError:\s*'([^']+)'""")
 
@@ -232,6 +232,11 @@ class WebrtcdApiClient(
             "longitudinalPlanSP",
             "liveMapDataSP",
             "carControlSP",
+            "modelDataV2SP",
+            "modelManagerSP",
+            "carParamsSP",
+            "carStateSP",
+            "gpsLocationSP",
             "onroadEvents",
             "gpsLocationExternal",
             "navInstruction",

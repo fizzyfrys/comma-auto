@@ -1,7 +1,9 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
@@ -68,9 +70,12 @@ data class CommaSettings(
     val recordingStorageLimitGb: Int = 4,
     val activePreset: HudPreset = HudPreset.HIGHWAY,
     val audioSafetyChimes: Boolean = false,
+    val audioCopilotMode: AudioCopilotMode = AudioCopilotMode.OFF,
     val overspeedTolerance: Int = 0,
     val autoStarOnEvent: Boolean = true,
     val fallbackToSavedHosts: Boolean = true,
+    val dashcamLoopBuffer: Boolean = false,
+    val demoScenario: DemoScenario = DemoScenario.HIGHWAY_AUTO,
 ) {
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
@@ -88,6 +93,17 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.DETAILED,
             nightMode = NightMode.OFF,
+            cameraMode = CameraMode.AUTO,
+            pathTheme = PathColorTheme.SUNNY_CYAN,
+            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            leadIndicatorStyle = LeadIndicatorStyle.BOX,
+            showTelemetryBadges = true,
+            hudSections = HudSectionVisibility(),
+        )
+        HudPreset.SUNNYPILOT -> copy(
+            activePreset = preset,
+            hudLayout = HudLayout.DETAILED,
+            nightMode = NightMode.AUTO,
             cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
             videoScaleMode = VideoScaleMode.FILL_SCREEN,
@@ -114,6 +130,9 @@ data class CommaSettings(
                 showGForceMeter = false,
                 showCompass = false,
                 showTripStrip = false,
+                showSunnypilotHud = false,
+                showBlendfulRibbon = false,
+                showClosingTtc = true,
             ),
         )
         HudPreset.CITY_WIDE -> copy(
@@ -154,6 +173,9 @@ class CommaSettingsRepository(context: Context) {
             showGForceMeter = prefs.getBoolean(KEY_SEC_GFORCE_METER, true),
             showCompass = prefs.getBoolean(KEY_SEC_COMPASS, true),
             showTripStrip = prefs.getBoolean(KEY_SEC_TRIP_STRIP, true),
+            showSunnypilotHud = prefs.getBoolean(KEY_SEC_SUNNYPILOT_HUD, true),
+            showBlendfulRibbon = prefs.getBoolean(KEY_SEC_BLENDFUL_RIBBON, true),
+            showClosingTtc = prefs.getBoolean(KEY_SEC_CLOSING_TTC, true),
         )
         return CommaSettings(
             manualHost = prefs.getString(KEY_MANUAL_HOST, "").orEmpty(),
@@ -189,22 +211,51 @@ class CommaSettingsRepository(context: Context) {
             recordingStorageLimitGb = prefs.getInt(KEY_RECORD_STORAGE_GB, 4).coerceIn(1, 64),
             activePreset = runCatching { HudPreset.valueOf(prefs.getString(KEY_ACTIVE_PRESET, "")!!) }
                 .getOrDefault(HudPreset.HIGHWAY),
-            audioSafetyChimes = prefs.getBoolean(KEY_AUDIO_CHIMES, false),
+            audioSafetyChimes = prefs.getBoolean(KEY_AUDIO_CHIMES, false) ||
+                runCatching { AudioCopilotMode.valueOf(prefs.getString(KEY_AUDIO_COPILOT_MODE, "")!!) }
+                    .getOrDefault(AudioCopilotMode.OFF) != AudioCopilotMode.OFF,
+            audioCopilotMode = if (prefs.contains(KEY_AUDIO_COPILOT_MODE)) {
+                runCatching { AudioCopilotMode.valueOf(prefs.getString(KEY_AUDIO_COPILOT_MODE, "")!!) }
+                    .getOrDefault(AudioCopilotMode.OFF)
+            } else {
+                if (prefs.getBoolean(KEY_AUDIO_CHIMES, false)) AudioCopilotMode.CHIMES else AudioCopilotMode.OFF
+            },
             overspeedTolerance = prefs.getInt(KEY_OVERSPEED_TOLERANCE, 0).coerceIn(0, 30),
             autoStarOnEvent = prefs.getBoolean(KEY_AUTO_STAR_EVENT, true),
             fallbackToSavedHosts = prefs.getBoolean(KEY_FALLBACK_SAVED_HOSTS, true),
+            dashcamLoopBuffer = prefs.getBoolean(KEY_DASHCAM_LOOP_BUFFER, false),
+            demoScenario = runCatching { DemoScenario.valueOf(prefs.getString(KEY_DEMO_SCENARIO, "")!!) }
+                .getOrDefault(DemoScenario.HIGHWAY_AUTO),
         )
     }
 
     fun update(transform: (CommaSettings) -> CommaSettings): CommaSettings = synchronized(lock) {
         val prev = load()
         val rawNext = transform(prev)
+        val normalizedAudioMode: AudioCopilotMode
+        val normalizedChimes: Boolean
+        when {
+            rawNext.audioCopilotMode != prev.audioCopilotMode -> {
+                normalizedAudioMode = rawNext.audioCopilotMode
+                normalizedChimes = rawNext.audioCopilotMode != AudioCopilotMode.OFF
+            }
+            rawNext.audioSafetyChimes != prev.audioSafetyChimes -> {
+                normalizedChimes = rawNext.audioSafetyChimes
+                normalizedAudioMode = if (rawNext.audioSafetyChimes) AudioCopilotMode.CHIMES else AudioCopilotMode.OFF
+            }
+            else -> {
+                normalizedAudioMode = rawNext.audioCopilotMode
+                normalizedChimes = rawNext.audioSafetyChimes || rawNext.audioCopilotMode != AudioCopilotMode.OFF
+            }
+        }
         val next = rawNext.copy(
             manualHost = rawNext.manualHost.trim(),
             lastKnownHost = rawNext.lastKnownHost.trim(),
             port = rawNext.port.coerceIn(1, 65535),
             recordingStorageLimitGb = rawNext.recordingStorageLimitGb.coerceIn(1, 64),
             overspeedTolerance = rawNext.overspeedTolerance.coerceIn(0, 30),
+            audioSafetyChimes = normalizedChimes,
+            audioCopilotMode = normalizedAudioMode,
         )
         val editor = prefs.edit()
             .putString(KEY_MANUAL_HOST, next.manualHost)
@@ -233,6 +284,9 @@ class CommaSettingsRepository(context: Context) {
             .putBoolean(KEY_SEC_GFORCE_METER, next.hudSections.showGForceMeter)
             .putBoolean(KEY_SEC_COMPASS, next.hudSections.showCompass)
             .putBoolean(KEY_SEC_TRIP_STRIP, next.hudSections.showTripStrip)
+            .putBoolean(KEY_SEC_SUNNYPILOT_HUD, next.hudSections.showSunnypilotHud)
+            .putBoolean(KEY_SEC_BLENDFUL_RIBBON, next.hudSections.showBlendfulRibbon)
+            .putBoolean(KEY_SEC_CLOSING_TTC, next.hudSections.showClosingTtc)
             .putBoolean(KEY_AUTO_OPEN_LIVE, next.autoOpenLiveView)
             .putBoolean(KEY_AUTO_RECORD_DRIVE, next.autoRecordOnDrive)
             .putBoolean(KEY_VEHICLE_LOCATION, next.vehicleLocationEnabled)
@@ -240,9 +294,12 @@ class CommaSettingsRepository(context: Context) {
             .putInt(KEY_RECORD_STORAGE_GB, next.recordingStorageLimitGb)
             .putString(KEY_ACTIVE_PRESET, next.activePreset.name)
             .putBoolean(KEY_AUDIO_CHIMES, next.audioSafetyChimes)
+            .putString(KEY_AUDIO_COPILOT_MODE, next.audioCopilotMode.name)
             .putInt(KEY_OVERSPEED_TOLERANCE, next.overspeedTolerance)
             .putBoolean(KEY_AUTO_STAR_EVENT, next.autoStarOnEvent)
             .putBoolean(KEY_FALLBACK_SAVED_HOSTS, next.fallbackToSavedHosts)
+            .putBoolean(KEY_DASHCAM_LOOP_BUFFER, next.dashcamLoopBuffer)
+            .putString(KEY_DEMO_SCENARIO, next.demoScenario.name)
 
         if (!next.vehicleLocationEnabled) {
             editor.remove(KEY_PARKED_LOCATION)
@@ -465,6 +522,9 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_SEC_GFORCE_METER = "sec_gforce_meter"
         private const val KEY_SEC_COMPASS = "sec_compass"
         private const val KEY_SEC_TRIP_STRIP = "sec_trip_strip"
+        private const val KEY_SEC_SUNNYPILOT_HUD = "sec_sunnypilot_hud"
+        private const val KEY_SEC_BLENDFUL_RIBBON = "sec_blendful_ribbon"
+        private const val KEY_SEC_CLOSING_TTC = "sec_closing_ttc"
         private const val KEY_AUTO_OPEN_LIVE = "auto_open_live_view"
         private const val KEY_AUTO_RECORD_DRIVE = "auto_record_on_drive"
         private const val KEY_VEHICLE_LOCATION = "vehicle_location_enabled"
@@ -472,9 +532,12 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"
         private const val KEY_ACTIVE_PRESET = "active_hud_preset"
         private const val KEY_AUDIO_CHIMES = "audio_safety_chimes"
+        private const val KEY_AUDIO_COPILOT_MODE = "audio_copilot_mode"
         private const val KEY_OVERSPEED_TOLERANCE = "overspeed_tolerance"
         private const val KEY_AUTO_STAR_EVENT = "auto_star_on_event"
         private const val KEY_FALLBACK_SAVED_HOSTS = "fallback_saved_hosts"
+        private const val KEY_DASHCAM_LOOP_BUFFER = "dashcam_loop_buffer"
+        private const val KEY_DEMO_SCENARIO = "demo_scenario"
         private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"

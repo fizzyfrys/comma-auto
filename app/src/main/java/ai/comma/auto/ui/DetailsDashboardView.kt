@@ -366,6 +366,8 @@ class DetailsDashboardView @JvmOverloads constructor(
         drawCardShell(canvas, rect, 16f * u)
 
         val (badge, color) = when {
+            snap.scc.visionActive -> "SCC-V" to COLOR_CYAN
+            snap.scc.mapActive -> "SCC-M" to COLOR_CYAN
             snap.isMadsLatOnly -> "MADS" to COLOR_CYAN
             snap.isStockAccLong -> "STOCK" to COLOR_CYAN
             snap.autospeedActive && snap.isEngaged -> "AUTO 1.0" to COLOR_GREEN
@@ -390,8 +392,14 @@ class DetailsDashboardView @JvmOverloads constructor(
             else -> "NONE"
         }
         val pedalColor = if (snap.brakePressed) COLOR_RED else if (snap.gasPressed) COLOR_ORANGE else Color.WHITE
+        val profileText = buildString {
+            append(snap.personality?.label ?: "–")
+            if (snap.icbm.available && snap.icbm.state != "inactive") {
+                append(" • ICBM")
+            }
+        }
         drawKvRow(canvas, innerL, kvY, innerW * 0.48f, u, "Pedal", pedalStr, pedalColor)
-        drawKvRow(canvas, innerL + innerW * 0.52f, kvY, innerW * 0.48f, u, "Profile", snap.personality?.label ?: "–", Color.WHITE)
+        drawKvRow(canvas, innerL + innerW * 0.52f, kvY, innerW * 0.48f, u, "Profile", profileText, Color.WHITE)
 
         val graphTop = kvY + 26f * u
         val graphRect = RectF(innerL, graphTop, innerR, (rect.bottom - pad).coerceAtLeast(graphTop + 44f * u))
@@ -470,12 +478,21 @@ class DetailsDashboardView @JvmOverloads constructor(
             "–"
         }
         val lead2Str = snap.leadTwo?.takeIf { it.status }?.let { "${it.dRel.roundToInt()} m" } ?: "–"
+        val ttc = snap.leadTtcSec
+        val ttcStr = ttc?.let { "${String.format(Locale.US, "%.1f", it)} s" } ?: "–"
+        val ttcColor = when {
+            ttc == null -> COLOR_LABEL
+            ttc <= 2.5 -> COLOR_RED
+            ttc <= 4.5 -> COLOR_ORANGE
+            else -> COLOR_GREEN
+        }
 
-        val kvY1 = barTop + barH + 34f * u
-        val kvY2 = kvY1 + 24f * u
+        val kvY1 = barTop + barH + 30f * u
+        val kvY2 = kvY1 + 21f * u
         drawKvRow(canvas, innerL, kvY1, innerW, u, "Relative speed", relStr, Color.WHITE)
         drawKvRow(canvas, innerL, kvY2, innerW, u, "Lead speed", leadSpeedStr, Color.WHITE)
-        drawKvRow(canvas, innerL, kvY2 + 24f * u, innerW, u, "Secondary lead", lead2Str, COLOR_LABEL)
+        drawKvRow(canvas, innerL, kvY2 + 21f * u, innerW, u, "Closing TTC", ttcStr, ttcColor)
+        drawKvRow(canvas, innerL, kvY2 + 42f * u, innerW, u, "Secondary lead", lead2Str, COLOR_LABEL)
     }
 
     private fun drawDriverAndRoadCard(canvas: Canvas, rect: RectF, snap: OpenpilotUiSnapshot) {
@@ -548,15 +565,14 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas.drawText("${LANE_LABELS[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 22f * u, textPaint)
         }
 
-        // Bottom device health, link quality & live trip strip
-        val healthY = laneBarTop + 38f * u
+        val healthY = laneBarTop + 34f * u
         val cpu = if (snap.cpuTempC > 0) "${snap.cpuTempC.roundToInt()}°C" else "–"
         val mem = if (snap.memoryUsagePercent > 0) "${snap.memoryUsagePercent}%" else "–"
         val disk = if (snap.deviceSeen) "${(100 - snap.freeSpacePercent).roundToInt()}%" else "–"
         val pwr = if (snap.powerDrawW > 0) "${String.format(Locale.US, "%.1f", snap.powerDrawW)}W" else "–"
         val gear = snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { "–" }
         drawKvRow(canvas, innerL, healthY, innerW, u, "CPU / MEM / DISK", "$cpu • $mem • $disk", Color.WHITE)
-        drawKvRow(canvas, innerL, healthY + 19f * u, innerW, u, "PWR / CAL / GEAR", "$pwr • ${snap.calPerc}% • $gear", Color.WHITE)
+        drawKvRow(canvas, innerL, healthY + 17f * u, innerW, u, "PWR / CAL / GEAR", "$pwr • ${snap.calPerc}% • $gear", Color.WHITE)
 
         val linkColor = when (snap.linkQuality) {
             LinkQualityGrade.EXCELLENT -> COLOR_GREEN
@@ -570,13 +586,27 @@ class DetailsDashboardView @JvmOverloads constructor(
         } else {
             snap.linkQuality.label
         }
-        drawKvRow(canvas, innerL, healthY + 38f * u, innerW, u, "LINK", linkText, linkColor)
+        drawKvRow(canvas, innerL, healthY + 34f * u, innerW, u, "LINK", linkText, linkColor)
+
+        val modelLabel = snap.activeDrivingModelLabel +
+            (snap.spModel.nnlcModelName.takeIf { it.isNotEmpty() }?.let { " • NNLC" } ?: "")
+        drawKvRow(canvas, innerL, healthY + 51f * u, innerW, u, "MODEL", modelLabel, if (snap.sunnypilotDetected) COLOR_CYAN else Color.WHITE)
+
+        val comfortColor = when {
+            snap.comfortScore >= 85 -> COLOR_GREEN
+            snap.comfortScore >= 70 -> COLOR_CYAN
+            snap.comfortScore >= 50 -> COLOR_ORANGE
+            else -> COLOR_RED
+        }
+        val blendPart = if (snap.blendful.seen) " • BF ${(snap.blendful.trust * 100).roundToInt()}%" else ""
+        drawKvRow(canvas, innerL, healthY + 68f * u, innerW, u, "COMFORT", "${snap.comfortScore}/100 ${snap.comfortLabel}$blendPart", comfortColor)
 
         if (snap.liveTrip.active) {
             val tripDist = if (snap.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
             val unit = if (snap.isMetric) "km" else "mi"
-            val tripStr = String.format(Locale.US, "%.1f %s • %d%% ENG", tripDist, unit, snap.liveTrip.engagementPercent)
-            drawKvRow(canvas, innerL, healthY + 57f * u, innerW, u, "TRIP", tripStr, COLOR_CYAN)
+            val madsPart = if (snap.liveTrip.madsLatSec > 0L) " • ${snap.liveTrip.assistedPercent}% AST" else ""
+            val tripStr = String.format(Locale.US, "%.1f %s • %d%% ENG%s", tripDist, unit, snap.liveTrip.engagementPercent, madsPart)
+            drawKvRow(canvas, innerL, healthY + 85f * u, innerW, u, "TRIP", tripStr, COLOR_CYAN)
         }
     }
 

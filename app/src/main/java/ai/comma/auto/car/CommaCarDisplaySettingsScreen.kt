@@ -17,6 +17,15 @@ class CommaCarDisplaySettingsScreen(
     override fun onGetTemplate(): Template {
         val settings = orchestrator.currentSettings()
 
+        val presetRow = Row.Builder()
+            .setTitle("HUD Preset: ${settings.activePreset.displayName}")
+            .addText("Highway / Pro / SunnyPilot / Stealth / City Wide")
+            .setOnClickListener {
+                orchestrator.cyclePreset()
+                invalidate()
+            }
+            .build()
+
         val themeRow = Row.Builder()
             .setTitle("Path Theme: ${settings.pathTheme.displayName}")
             .addText("1.0 Autospeed accel / Stock Green / Sunny Cyan / Rainbow")
@@ -44,27 +53,18 @@ class CommaCarDisplaySettingsScreen(
             }
             .build()
 
-        val framingRow = Row.Builder()
-            .setTitle("Video Framing: ${settings.videoScaleMode.displayName}")
-            .addText("Fill Screen crops edges; Full Camera keeps original FOV")
+        val sunnypilotRow = Row.Builder()
+            .setTitle("sunnypilot & Dashcam…")
+            .addText("Save 20s clip, Loop Buffer, Audio Co-Pilot, Blendful, Demo")
+            .setBrowsable(true)
             .setOnClickListener {
-                orchestrator.cycleVideoScaleMode()
-                invalidate()
-            }
-            .build()
-
-        val nightRow = Row.Builder()
-            .setTitle("Night Dimming: ${settings.nightMode.displayName}")
-            .addText("Auto follows head unit dark mode (with 7pm–6am fallback)")
-            .setOnClickListener {
-                orchestrator.cycleNightMode()
-                invalidate()
+                screenManager.push(CommaCarSunnypilotScreen(carContext, orchestrator))
             }
             .build()
 
         val moreRow = Row.Builder()
             .setTitle("More HUD & Capture…")
-            .addText("openpilot Mode, Lead Style, Pills, Live Copy REC, Browser View")
+            .addText("Framing, Night Dim, openpilot Mode, Lead Style, REC, Browser")
             .setBrowsable(true)
             .setOnClickListener {
                 screenManager.push(CommaCarMoreSettingsScreen(carContext, orchestrator))
@@ -72,11 +72,11 @@ class CommaCarDisplaySettingsScreen(
             .build()
 
         val list = ItemList.Builder()
+            .addItem(presetRow)
             .addItem(themeRow)
             .addItem(layoutRow)
             .addItem(speedLimitRow)
-            .addItem(framingRow)
-            .addItem(nightRow)
+            .addItem(sunnypilotRow)
             .addItem(moreRow)
             .build()
 

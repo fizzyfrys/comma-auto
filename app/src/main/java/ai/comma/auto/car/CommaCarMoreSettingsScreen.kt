@@ -24,6 +24,24 @@ class CommaCarMoreSettingsScreen(
         val settings = orchestrator.currentSettings()
         val snap = orchestrator.uiState.snapshot()
 
+        val framingRow = Row.Builder()
+            .setTitle("Video Framing: ${settings.videoScaleMode.displayName}")
+            .addText("Fill Screen crops edges; Full Camera keeps original FOV")
+            .setOnClickListener {
+                orchestrator.cycleVideoScaleMode()
+                invalidate()
+            }
+            .build()
+
+        val nightRow = Row.Builder()
+            .setTitle("Night Dimming: ${settings.nightMode.displayName}")
+            .addText("Auto follows head unit dark mode (with 7pm–6am fallback)")
+            .setOnClickListener {
+                orchestrator.cycleNightMode()
+                invalidate()
+            }
+            .build()
+
         val generationRow = Row.Builder()
             .setTitle("openpilot Mode: ${settings.generation.displayName}")
             .addText("1.0+ = autospeed standard | Legacy = optional Experimental Mode")
@@ -42,32 +60,6 @@ class CommaCarMoreSettingsScreen(
                 CarToast.makeText(carContext, "Lead indicator: ${next.displayName}", CarToast.LENGTH_SHORT).show()
                 invalidate()
             }
-            .build()
-
-        val badgesToggleRow = Row.Builder()
-            .setTitle("Telemetry Pills")
-            .addText("Show camera source, FPS/Hz, temp & latency badges")
-            .setToggle(
-                Toggle.Builder { checked ->
-                    orchestrator.updateSettings { it.copy(showTelemetryBadges = checked) }
-                    invalidate()
-                }
-                    .setChecked(settings.showTelemetryBadges)
-                    .build(),
-            )
-            .build()
-
-        val chimesToggleRow = Row.Builder()
-            .setTitle("Safety Chimes")
-            .addText("Audio cues for engage, blind-spot & lead move")
-            .setToggle(
-                Toggle.Builder { checked ->
-                    orchestrator.updateSettings { it.copy(audioSafetyChimes = checked) }
-                    invalidate()
-                }
-                    .setChecked(settings.audioSafetyChimes)
-                    .build(),
-            )
             .build()
 
         val recordToggleRow = Row.Builder()
@@ -107,10 +99,10 @@ class CommaCarMoreSettingsScreen(
             .build()
 
         val list = ItemList.Builder()
+            .addItem(framingRow)
+            .addItem(nightRow)
             .addItem(generationRow)
             .addItem(leadRow)
-            .addItem(badgesToggleRow)
-            .addItem(chimesToggleRow)
             .addItem(recordToggleRow)
             .addItem(browserToggleRow)
             .build()

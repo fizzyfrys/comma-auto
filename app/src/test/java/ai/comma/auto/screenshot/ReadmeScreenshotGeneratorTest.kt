@@ -18,6 +18,10 @@ import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
 import ai.comma.auto.model.SpeedLimitStyle
+import ai.comma.auto.model.SunnypilotBlendfulState
+import ai.comma.auto.model.SunnypilotIcbmState
+import ai.comma.auto.model.SunnypilotModelInfo
+import ai.comma.auto.model.SunnypilotSccState
 import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.model.WebRtcLinkStats
 import ai.comma.auto.render.OpenpilotCanvasRenderer
@@ -290,19 +294,85 @@ class ReadmeScreenshotGeneratorTest {
         val analyticsBmp = renderPhoneTripAnalyticsScreenshot()
         savePng(analyticsBmp, analyticsFile)
 
+        val sunnypilotSnap = detailedSnap.copy(
+            sunnypilotDetected = true,
+            madsEnabled = true,
+            madsActive = true,
+            madsState = "enabled",
+            madsAvailable = true,
+            enabled = true,
+            longActive = true,
+            latActive = true,
+            roadName = "I-280 / CA-84 Woodside",
+            pathTheme = PathColorTheme.SUNNY_CYAN,
+            hudLayout = HudLayout.DETAILED,
+            leadIndicatorStyle = LeadIndicatorStyle.BOX,
+            leadOne = LeadVehicleData(status = true, dRel = 20.5, vRel = -4.9, yRel = 0.0, radar = true),
+            vEgo = 26.8,
+            longitudinalPlanSource = "sccVision",
+            vTargetKph = 90.12,
+            scc = SunnypilotSccState(
+                visionEnabled = true,
+                visionActive = true,
+                visionState = "active",
+                visionTargetKph = 90.12,
+                visionCurrentLatAccel = 1.1,
+                visionMaxPredLatAccel = 1.9,
+                mapEnabled = true,
+            ),
+            icbm = SunnypilotIcbmState(
+                available = true,
+                state = "holding",
+                sendButton = "decrease",
+                vTargetKph = 90.12,
+            ),
+            blendful = SunnypilotBlendfulState(
+                seen = true,
+                trust = 0.89,
+                leftProb = 0.94,
+                rightProb = 0.91,
+                laneWidth = 3.6,
+                goingAround = false,
+                leftEdgeBlock = false,
+                rightEdgeBlock = false,
+            ),
+            spModel = SunnypilotModelInfo(
+                activeName = "Duck Amigo",
+                internalName = "duck_amigo_20hz",
+                runner = "tinygrad",
+                is20hz = true,
+                nnlcModelName = "toyota_rav4_nnlc",
+            ),
+            comfortScore = 94,
+            comfortLabel = "SMOOTH",
+            laneLineStds = doubleArrayOf(0.42, 0.12, 0.14, 0.45),
+            liveTrip = detailedSnap.liveTrip.copy(
+                madsLatSec = 310L,
+                comfortScore = 94,
+                drivingModel = "Duck Amigo",
+            ),
+        )
+
+        val sunnypilotFile = File(outDir, "head-unit-sunnypilot-hud.png")
+        val sunnypilotRoadFrame = createSyntheticRoadCameraBitmap(1280, 720, sunnypilotSnap)
+        val sunnypilotHeadUnit = renderHeadUnitScreenshot(renderer, sunnypilotSnap, sunnypilotRoadFrame, "Cam: Auto")
+        savePng(sunnypilotHeadUnit, sunnypilotFile)
+
         val browserFile = File(outDir, "browser-view-cockpit.png")
-        val browserBmp = renderBrowserViewCockpitScreenshot(renderer, detailedSnap, detailedRoadFrame)
+        val browserBmp = renderBrowserViewCockpitScreenshot(renderer, sunnypilotSnap, sunnypilotRoadFrame)
         savePng(browserBmp, browserFile)
 
         liveRoadFrame.recycle()
         autospeedRoadFrame.recycle()
         detailedRoadFrame.recycle()
         nightRoadFrame.recycle()
+        sunnypilotRoadFrame.recycle()
         liveHeadUnit.recycle()
         autospeedHeadUnit.recycle()
         detailedHeadUnit.recycle()
         coolwalkHeadUnit.recycle()
         nightHeadUnit.recycle()
+        sunnypilotHeadUnit.recycle()
         detailsBmp.recycle()
         phoneBmp.recycle()
         analyticsBmp.recycle()
@@ -1324,6 +1394,16 @@ class ReadmeScreenshotGeneratorTest {
         canvas.drawText("Trip Analytics & Events", 128f, 94f, text)
 
         fill.color = 0xFF1A2332.toInt()
+        val gpxBtn = RectF(w - 252f, 64f, w - 166f, 104f)
+        canvas.drawRoundRect(gpxBtn, 20f, 20f, fill)
+        stroke.color = 0xFF00C8FF.toInt()
+        canvas.drawRoundRect(gpxBtn, 20f, 20f, stroke)
+        text.textAlign = Paint.Align.CENTER
+        text.textSize = 15f
+        text.color = 0xFF00E5FF.toInt()
+        canvas.drawText("GPX", gpxBtn.centerX(), gpxBtn.centerY() + 5f, text)
+
+        fill.color = 0xFF1A2332.toInt()
         val exportBtn = RectF(w - 156f, 64f, w - 28f, 104f)
         canvas.drawRoundRect(exportBtn, 20f, 20f, fill)
         stroke.color = 0xFF2B3548.toInt()
@@ -1337,27 +1417,24 @@ class ReadmeScreenshotGeneratorTest {
         // Build realistic sample trips & events using production DriveSummaryChartView
         val baseTime = 1_765_400_000_000L
         val sampleTrips = listOf(
-            TripSessionRecord("t7", baseTime, baseTime + 1320_000, 45_705.0, 1320, 1214, 32.0, 0.28, 0.21, 0, 2, 58.0, "US-101 Express", "comma 4", "RIVIAN"),
-            TripSessionRecord("t6", baseTime - 86_400_000, baseTime - 85_100_000, 31_540.0, 1140, 1003, 30.5, 0.24, 0.19, 1, 2, 56.0, "I-280 North", "comma 4", "RIVIAN"),
-            TripSessionRecord("t5", baseTime - 172_800_000, baseTime - 171_900_000, 19_600.0, 960, 710, 26.0, 0.34, 0.25, 1, 1, 59.0, "Page Mill Rd", "comma 4", "RIVIAN"),
-            TripSessionRecord("t4", baseTime - 259_200_000, baseTime - 257_800_000, 38_900.0, 1480, 1346, 31.2, 0.21, 0.16, 0, 2, 55.0, "CA-85 South", "comma 4", "RIVIAN"),
-            TripSessionRecord("t3", baseTime - 345_600_000, baseTime - 344_800_000, 14_200.0, 780, 412, 22.0, 0.31, 0.29, 2, 1, 53.0, "University Ave", "comma 4", "RIVIAN"),
-            TripSessionRecord("t2", baseTime - 432_000_000, baseTime - 430_600_000, 42_100.0, 1390, 1251, 31.5, 0.22, 0.17, 0, 1, 57.0, "I-280 South", "comma 4", "RIVIAN"),
-            TripSessionRecord("t1", baseTime - 518_400_000, baseTime - 517_200_000, 27_400.0, 1080, 896, 29.0, 0.25, 0.18, 1, 0, 54.0, "Foothill Expy", "comma 4", "RIVIAN"),
+            TripSessionRecord("t7", baseTime, baseTime + 1320_000, 45_705.0, 1320, 810, 32.0, 0.28, 0.21, 0, 2, 58.0, "US-101 Express", "comma 3X", "TOYOTA", 420, 94, "Duck Amigo", "sunnypilot"),
+            TripSessionRecord("t6", baseTime - 86_400_000, baseTime - 85_100_000, 31_540.0, 1140, 740, 30.5, 0.24, 0.19, 1, 2, 56.0, "I-280 North", "comma 3X", "TOYOTA", 280, 91, "Duck Amigo", "sunnypilot"),
+            TripSessionRecord("t5", baseTime - 172_800_000, baseTime - 171_900_000, 19_600.0, 960, 710, 26.0, 0.34, 0.25, 1, 1, 59.0, "Page Mill Rd", "comma 4", "RIVIAN", 0, 86, "Blue Diamond v2", "sunnypilot"),
+            TripSessionRecord("t4", baseTime - 259_200_000, baseTime - 257_800_000, 38_900.0, 1480, 1346, 31.2, 0.21, 0.16, 0, 2, 55.0, "CA-85 South", "comma 4", "RIVIAN", 0, 89, "Blue Diamond v2", "sunnypilot"),
+            TripSessionRecord("t3", baseTime - 345_600_000, baseTime - 344_800_000, 14_200.0, 780, 412, 22.0, 0.31, 0.29, 2, 1, 53.0, "University Ave", "comma 4", "RIVIAN", 0, 84, "openpilot", "openpilot"),
+            TripSessionRecord("t2", baseTime - 432_000_000, baseTime - 430_600_000, 42_100.0, 1390, 1251, 31.5, 0.22, 0.17, 0, 1, 57.0, "I-280 South", "comma 4", "RIVIAN", 0, 92, "Duck Amigo", "sunnypilot"),
+            TripSessionRecord("t1", baseTime - 518_400_000, baseTime - 517_200_000, 27_400.0, 1080, 896, 29.0, 0.25, 0.18, 1, 0, 54.0, "Foothill Expy", "comma 4", "RIVIAN", 0, 88, "openpilot", "openpilot"),
         )
         val sampleEvents = listOf(
             DriveEvent("e1", baseTime, DriveEventType.MANUAL_BOOKMARK, "Drive Bookmark", "68 mph · US-101 Express · ENABLED", 30.4, "US-101 Express", clipId = "c1", clipOffsetSec = 42),
-            DriveEvent("e2", baseTime - 3600_000, DriveEventType.BLINDSPOT_CONFLICT, "Left Blind-Spot Conflict", "Blinker active at 61 mph · I-280 North", 27.3, "I-280 North", clipId = "c2", clipOffsetSec = 18),
-            DriveEvent("e3", baseTime - 7200_000, DriveEventType.HARD_BRAKE, "Hard Braking", "-3.9 m/s² at 48 mph · Page Mill Rd", 21.5, "Page Mill Rd"),
-            DriveEvent("e4", baseTime - 10800_000, DriveEventType.DISENGAGEMENT, "openpilot Disengaged", "41 mph · Brake · University Ave", 18.3, "University Ave"),
-        ) + (0 until 8).map {
-            DriveEvent("bm_$it", baseTime - 86_400_000L * it, DriveEventType.MANUAL_BOOKMARK, "Bookmark", "Saved", 25.0, "Highway")
-        }
+            DriveEvent("e2", baseTime - 3600_000, DriveEventType.ROAD_EDGE_BLOCK, "Road Edge Block", "Blendful left shoulder guard · I-280 North", 27.3, "I-280 North", clipId = "c2", clipOffsetSec = 18),
+            DriveEvent("e3", baseTime - 7200_000, DriveEventType.CLOSING_FAST, "Closing Fast", "TTC 2.4s at 48 mph · Page Mill Rd", 21.5, "Page Mill Rd"),
+        )
         val insights = DriveInsightsSummary(
             weekDrives = 7,
-            weekDistanceMeters = 229_814.0, // ~142.8 mi
+            weekDistanceMeters = 229_814.0,
             weekDurationSec = 8150L,
-            weekEngagedSec = 7009L, // 86%
+            weekEngagedSec = 7009L,
             lifetimeDrives = 48,
             lifetimeDistanceMeters = 1_450_000.0,
         )
@@ -1388,69 +1465,96 @@ class ReadmeScreenshotGeneratorTest {
             textColors = listOf(0xFF00E5FF.toInt(), 0xFF9BA6B8.toInt(), 0xFF9BA6B8.toInt(), 0xFF9BA6B8.toInt()),
         )
 
+        // Driving Model Showdown section
+        text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        text.color = 0xFF00E5FF.toInt()
+        text.textSize = 20f
+        canvas.drawText("Driving Model Showdown", 32f, 602f, text)
+
+        var my = 618f
+        val showdownRows = listOf(
+            Triple("Duck Amigo · sunnypilot · 3 trips", "74.2 mi · 94% assisted (63% ENG / 31% MADS) · C92 · 0.8 dis/100mi", 0xFF00E5FF.toInt()),
+            Triple("Blue Diamond v2 · sunnypilot · 2 trips", "36.3 mi · 83% assisted (83% ENG / 0% MADS) · C88 · 2.8 dis/100mi", 0xFF80D8A6.toInt()),
+        )
+        for ((head, sub, col) in showdownRows) {
+            drawCard(canvas, fill, stroke, 28f, my, w - 28f, my + 82f)
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            text.textSize = 15.5f
+            text.color = col
+            canvas.drawText(head, 48f, my + 31f, text)
+            text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            text.textSize = 13f
+            text.color = 0xFF9BA6B8.toInt()
+            canvas.drawText(sub, 48f, my + 60f, text)
+            my += 92f
+        }
+
         // Event Timeline section
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 20f
-        canvas.drawText("Event Timeline", 32f, 602f, text)
+        canvas.drawText("Event Timeline", 32f, my + 24f, text)
 
-        var ey = 618f
-        for (ev in sampleEvents.take(4)) {
-            drawCard(canvas, fill, stroke, 28f, ey, w - 28f, ey + 96f)
+        var ey = my + 40f
+        for (ev in sampleEvents) {
+            drawCard(canvas, fill, stroke, 28f, ey, w - 28f, ey + 82f)
             text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             text.textSize = 15f
             text.color = ev.type.badgeColor
-            canvas.drawText("${ev.type.label.uppercase(java.util.Locale.US)}  ·  ${ev.title}", 48f, ey + 34f, text)
+            canvas.drawText("${ev.type.label.uppercase(java.util.Locale.US)}  ·  ${ev.title}", 48f, ey + 30f, text)
 
             text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            text.textSize = 14f
+            text.textSize = 13.5f
             text.color = 0xFF9BA6B8.toInt()
             val clipTag = if (!ev.clipId.isNullOrEmpty()) " · Clip @${ev.clipOffsetSec}s" else ""
-            canvas.drawText("${ev.detail}$clipTag", 48f, ey + 68f, text)
-            ey += 108f
+            canvas.drawText("${ev.detail}$clipTag", 48f, ey + 60f, text)
+            ey += 92f
         }
 
         // Recent Trips section
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 20f
-        canvas.drawText("Recent Trips", 32f, ey + 34f, text)
-        var ty = ey + 52f
+        canvas.drawText("Recent Trips", 32f, ey + 28f, text)
+        var ty = ey + 44f
         for (trip in sampleTrips.take(3)) {
-            drawCard(canvas, fill, stroke, 28f, ty, w - 28f, ty + 96f)
+            drawCard(canvas, fill, stroke, 28f, ty, w - 28f, ty + 88f)
             text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            text.textSize = 16f
+            text.textSize = 15.5f
             text.color = 0xFFF4F7FB.toInt()
+            val madsStr = if (trip.madsPercent > 0) " · ${trip.madsPercent}% MADS" else ""
             canvas.drawText(
                 String.format(
                     java.util.Locale.US,
-                    "%s · %.1f mi · %d%% engaged",
+                    "%s · %.1f mi · %d%% eng%s",
                     trip.roadName,
                     trip.distanceMiles,
                     trip.engagementPercent,
+                    madsStr,
                 ),
                 48f,
-                ty + 36f,
+                ty + 32f,
                 text,
             )
             text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            text.textSize = 13.5f
+            text.textSize = 13f
             text.color = 0xFF9BA6B8.toInt()
             canvas.drawText(
                 String.format(
                     java.util.Locale.US,
-                    "%d min · max %d mph · %.2fG peak · %d marks · %d disengages",
+                    "%d min · %.2fG · C%d · %s · %d marks · %d disengages",
                     trip.durationSec / 60L,
-                    (trip.maxSpeedMs * 2.23694).toInt(),
                     maxOf(trip.peakLatG, trip.peakLongG),
+                    trip.comfortScore,
+                    trip.drivingModel,
                     trip.bookmarks,
                     trip.disengagements,
                 ),
                 48f,
-                ty + 68f,
+                ty + 62f,
                 text,
             )
-            ty += 108f
+            ty += 98f
         }
 
         return out
@@ -1485,30 +1589,35 @@ class ReadmeScreenshotGeneratorTest {
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 22f
-        canvas.drawText("CommaAuto · Browser View Cockpit", 60f, 49f, text)
+        canvas.drawText("CommaAuto · Cockpit v3", 60f, 49f, text)
 
         // Control pills along top right of cockpit header
-        val ctrlLabels = listOf("Cam", "HUD", "Theme", "Preset", "Night", "★ Mark", "Snap", "● REC")
+        val ctrlLabels = listOf("Cam", "HUD", "Sunny", "Scene", "★ Mark", "Save 20s", "GPX", "● REC")
         var px = w - 28f
         text.textAlign = Paint.Align.CENTER
         text.textSize = 14f
         for (idx in ctrlLabels.indices.reversed()) {
             val lbl = ctrlLabels[idx]
-            val bw = text.measureText(lbl) + 30f
+            val bw = text.measureText(lbl) + 26f
             val left = px - bw
             val btnRect = RectF(left, 22f, px, 62f)
             fill.color = if (lbl == "★ Mark") 0xFF2B2312.toInt() else 0xFF1B2333.toInt()
             canvas.drawRoundRect(btnRect, 20f, 20f, fill)
-            stroke.color = if (lbl == "★ Mark") 0xFFFFD54F.toInt() else 0xFF2E3B52.toInt()
+            stroke.color = when (lbl) {
+                "★ Mark" -> 0xFFFFD54F.toInt()
+                "Sunny", "Save 20s" -> 0xFF00C8FF.toInt()
+                else -> 0xFF2E3B52.toInt()
+            }
             canvas.drawRoundRect(btnRect, 20f, 20f, stroke)
             text.color = when (lbl) {
                 "★ Mark" -> 0xFFFFD54F.toInt()
                 "● REC" -> 0xFFFF5252.toInt()
-                "Snap" -> 0xFF80D8A6.toInt()
+                "GPX" -> 0xFF80D8A6.toInt()
+                "Sunny", "Save 20s" -> 0xFF00E5FF.toInt()
                 else -> 0xFFE2E8F0.toInt()
             }
             canvas.drawText(lbl, btnRect.centerX(), btnRect.centerY() + 5f, text)
-            px = left - 10f
+            px = left - 8f
         }
         text.textAlign = Paint.Align.LEFT
 
@@ -1537,34 +1646,34 @@ class ReadmeScreenshotGeneratorTest {
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 17f
-        canvas.drawText("Live Safety & Bookmark Feed (/api/events)", 48f, 694f, text)
+        canvas.drawText("Live Safety, Loop Clip & Model Feed (/api/events · /api/models)", 48f, 694f, text)
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.textSize = 13.5f
-        text.color = 0xFFFFD54F.toInt()
-        canvas.drawText("★ BOOKMARK   [12:15] 68 mph · US-101 Express · Clip @42s", 48f, 732f, text)
+        text.color = 0xFF00E5FF.toInt()
+        canvas.drawText("◈ LOOP CLIP  [12:16] Auto-saved 20s MP4 · Duck Amigo · C94 SMOOTH", 48f, 732f, text)
+        text.color = 0xFF0DF87A.toInt()
+        canvas.drawText("▲ GREEN LIGHT [12:13] Lead moving · El Camino Real · MADS Ready", 48f, 764f, text)
         text.color = 0xFFFF7043.toInt()
-        canvas.drawText("! BLINDSPOT  [12:11] Left blinker + blind spot · I-280 North", 48f, 764f, text)
-        text.color = 0xFF80D8A6.toInt()
-        canvas.drawText("◈ SNAPSHOT   [12:08] Saved snap_20261217_1208.png · GET /snapshot.jpg", 48f, 796f, text)
+        canvas.drawText("! EDGE BLOCK [12:10] Blendful left shoulder guard · I-280 / CA-84", 48f, 796f, text)
 
-        // Right Sidebar: Cockpit Telemetry Panel
+        // Right Sidebar: Cockpit v3 Telemetry Panel
         drawCard(canvas, fill, stroke, 996f, 108f, w - 28f, 832f)
         var sy = 148f
         val sx = 1022f
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFF00E5FF.toInt()
         text.textSize = 14f
-        canvas.drawText("VEHICLE & WEBRTC LINK", sx, sy, text)
+        canvas.drawText("SUNNYPILOT & TELEMETRY", sx, sy, text)
         sy += 24f
 
         val kvPairs = listOf(
-            Triple("SPEED / SET", "68 mph / MAX 70", 0xFFF4F7FB.toInt()),
-            Triple("ROAD / COMPASS", "US-101 Express · W", 0xFF00E5FF.toInt()),
-            Triple("LINK QUALITY", "EXCELLENT · 12ms · 4200 kbps", 0xFF0DF87A.toInt()),
-            Triple("LEAD GAP", "0.9 s · -2 mph", 0xFF80D8A6.toInt()),
-            Triple("CPU / DEVICE", "62°C · comma 4", 0xFFF4F7FB.toInt()),
-            Triple("2D G-FORCE", "-0.28G lat · +0.12G long", 0xFF00E5FF.toInt()),
-            Triple("LIVE TRIP", "18.4 mi · 22m · 92% · 2 ★", 0xFFFFD54F.toInt()),
+            Triple("MODEL / FORK", "Duck Amigo · sunnypilot", 0xFF00E5FF.toInt()),
+            Triple("MADS / ICBM", "MADS ACTIVE · Holding", 0xFF0DF87A.toInt()),
+            Triple("SCC-V / BLENDFUL", "56 mph curve · 89% trust", 0xFF00E5FF.toInt()),
+            Triple("RIDE COMFORT", "94/100 · SMOOTH", 0xFF80D8A6.toInt()),
+            Triple("LEAD GAP / TTC", "1.1 s · TTC 4.2s", 0xFFFFD54F.toInt()),
+            Triple("LINK / CPU", "EXCELLENT 12ms · 54°C", 0xFFF4F7FB.toInt()),
+            Triple("SHOWDOWN", "Duck Amigo 94% ast · C94", 0xFFFFD54F.toInt()),
         )
         for ((k, v, c) in kvPairs) {
             fill.color = 0xFF0E131D.toInt()
@@ -1592,17 +1701,17 @@ class ReadmeScreenshotGeneratorTest {
         text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         text.color = 0xFFF4F7FB.toInt()
         text.textSize = 15f
-        canvas.drawText("Cockpit Endpoints (Port 8088)", urlBox.left + 16f, urlBox.top + 30f, text)
+        canvas.drawText("Cockpit v3 Endpoints (Port 8088)", urlBox.left + 16f, urlBox.top + 30f, text)
         text.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         text.color = 0xFF80D8A6.toInt()
         text.textSize = 13f
         canvas.drawText("http://192.168.43.100:8088/", urlBox.left + 16f, urlBox.top + 62f, text)
         text.color = 0xFF9BA6B8.toInt()
-        canvas.drawText("GET  /stream.mjpg   (MJPEG 12fps)", urlBox.left + 16f, urlBox.top + 92f, text)
-        canvas.drawText("GET  /snapshot.jpg  (HUD JPEG)", urlBox.left + 16f, urlBox.top + 120f, text)
-        canvas.drawText("GET  /api/state     (G-force/Trip)", urlBox.left + 16f, urlBox.top + 148f, text)
-        canvas.drawText("GET  /api/events    (Safety logs)", urlBox.left + 16f, urlBox.top + 176f, text)
-        canvas.drawText("POST /api/action?cmd=bookmark", urlBox.left + 16f, urlBox.top + 204f, text)
+        canvas.drawText("GET  /api/state     (sunnypilot+TTC)", urlBox.left + 16f, urlBox.top + 92f, text)
+        canvas.drawText("GET  /api/models    (Model Showdown)", urlBox.left + 16f, urlBox.top + 120f, text)
+        canvas.drawText("GET  /api/routes    (Opt-in canvas)", urlBox.left + 16f, urlBox.top + 148f, text)
+        canvas.drawText("GET  /api/trip.gpx  (GPX 1.1 export)", urlBox.left + 16f, urlBox.top + 176f, text)
+        canvas.drawText("POST /api/action?cmd=save_loop", urlBox.left + 16f, urlBox.top + 204f, text)
 
         return out
     }

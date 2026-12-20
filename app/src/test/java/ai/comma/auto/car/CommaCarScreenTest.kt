@@ -53,5 +53,11 @@ class CommaCarScreenTest {
         assertTrue(moreTemplate is ListTemplate)
         val moreList = moreTemplate as ListTemplate
         assertEquals(6, moreList.singleList!!.items.size)
+
+        val sunnypilotScreen = CommaCarSunnypilotScreen(testCarContext, orchestrator)
+        val sunnypilotTemplate = sunnypilotScreen.onGetTemplate()
+        assertTrue(sunnypilotTemplate is ListTemplate)
+        val sunnypilotList = sunnypilotTemplate as ListTemplate
+        assertEquals(6, sunnypilotList.singleList!!.items.size)
     }
 }

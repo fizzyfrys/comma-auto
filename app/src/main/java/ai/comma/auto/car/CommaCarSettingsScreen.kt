@@ -25,9 +25,11 @@ class CommaCarSettingsScreen(
         val personalityLabel = snap.personality?.let { " | ${it.label}" } ?: ""
         val recLabel = if (snap.isRecording) " | REC ${snap.recordingDurationSec}s" else ""
         val staleLabel = if (snap.telemetryStale && snap.isConnected) " | STALE" else ""
+        val forkModel = if (snap.sunnypilotDetected) "sunnypilot · ${snap.activeDrivingModelLabel}" else snap.activeDrivingModelLabel
+        val comfortPart = if (snap.liveTrip.active || snap.isEngaged || snap.isMadsLatOnly) " | C${snap.comfortScore}" else ""
         val statusRow = Row.Builder()
             .setTitle("Status: ${snap.phase.label}$deviceLabel$recLabel$staleLabel")
-            .addText("Target: $hostInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz$personalityLabel")
+            .addText("$forkModel$comfortPart | $hostInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz$personalityLabel")
             .build()
 
         val reconnectRow = Row.Builder()

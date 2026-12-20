@@ -290,9 +290,20 @@
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:text="@string/action_snapshot"
                                 android:textColor="@color/comma_green_muted"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnSaveLoop"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/action_save_loop"
+                                android:textColor="@color/comma_cyan"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
@@ -314,6 +325,16 @@
                             android:fontFamily="monospace"
                             android:text="@string/drive_trip_summary_idle"
                             android:textColor="@color/comma_green_muted"
+                            android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/txtReadinessSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:fontFamily="monospace"
+                            android:text="@string/drive_readiness_idle"
+                            android:textColor="@color/comma_text_secondary"
                             android:textSize="11sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -403,6 +424,15 @@
                             android:layout_height="wrap_content"
                             android:text="@string/switch_demo_mode"
                             android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnDemoScenario"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/action_demo_scenario_fmt"
+                            android:textSize="12sp" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/switchFallbackSavedHosts"
@@ -537,42 +567,56 @@
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
-                                android:layout_marginEnd="4dp"
+                                android:layout_marginEnd="3dp"
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:paddingStart="4dp"
-                                android:paddingEnd="4dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
                                 android:text="@string/preset_highway"
-                                android:textSize="11sp" />
+                                android:textSize="10sp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnPresetPro"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
-                                android:layout_marginEnd="4dp"
+                                android:layout_marginEnd="3dp"
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:paddingStart="4dp"
-                                android:paddingEnd="4dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
                                 android:text="@string/preset_pro"
-                                android:textSize="11sp" />
+                                android:textSize="10sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPresetSunny"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="3dp"
+                                android:layout_weight="1"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
+                                android:text="@string/preset_sunny"
+                                android:textSize="10sp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnPresetStealth"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
                                 android:layout_height="38dp"
-                                android:layout_marginEnd="4dp"
+                                android:layout_marginEnd="3dp"
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:paddingStart="4dp"
-                                android:paddingEnd="4dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
                                 android:text="@string/preset_stealth"
-                                android:textSize="11sp" />
+                                android:textSize="10sp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnPresetCity"
@@ -582,10 +626,10 @@
                                 android:layout_weight="1"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
-                                android:paddingStart="4dp"
-                                android:paddingEnd="4dp"
+                                android:paddingStart="2dp"
+                                android:paddingEnd="2dp"
                                 android:text="@string/preset_city"
-                                android:textSize="11sp" />
+                                android:textSize="10sp" />
                         </LinearLayout>
 
                         <LinearLayout
@@ -710,6 +754,15 @@
                             android:textSize="12sp" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnAudioCopilotMode"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="@string/label_audio_copilot_fmt"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnHudSections"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="match_parent"
@@ -748,17 +801,17 @@
                             android:textColor="@color/comma_text_primary" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchDashcamLoop"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/switch_dashcam_loop"
+                            android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/switchSpokenNav"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:text="@string/switch_spoken_nav"
-                            android:textColor="@color/comma_text_primary" />
-
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/switchAudioChimes"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/switch_audio_chimes"
                             android:textColor="@color/comma_text_primary" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch

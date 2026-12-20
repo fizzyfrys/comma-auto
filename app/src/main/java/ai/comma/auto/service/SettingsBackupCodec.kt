@@ -1,7 +1,9 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
@@ -86,7 +88,18 @@ object SettingsBackupCodec {
                 showGForceMeter = secObj.optBoolean("showGForceMeter", true),
                 showCompass = secObj.optBoolean("showCompass", true),
                 showTripStrip = secObj.optBoolean("showTripStrip", true),
+                showSunnypilotHud = secObj.optBoolean("showSunnypilotHud", true),
+                showBlendfulRibbon = secObj.optBoolean("showBlendfulRibbon", true),
+                showClosingTtc = secObj.optBoolean("showClosingTtc", true),
             )
+
+            val legacyChimes = sObj.optBoolean("audioSafetyChimes", false)
+            val copilotMode = if (sObj.has("audioCopilotMode")) {
+                enumOrDefault(sObj.optString("audioCopilotMode"), AudioCopilotMode.OFF)
+            } else {
+                if (legacyChimes) AudioCopilotMode.CHIMES else AudioCopilotMode.OFF
+            }
+            val effectiveChimes = legacyChimes || copilotMode != AudioCopilotMode.OFF
 
             val settings = CommaSettings(
                 manualHost = sObj.optString("manualHost", ""),
@@ -114,10 +127,13 @@ object SettingsBackupCodec {
                 spokenNavGuidance = sObj.optBoolean("spokenNavGuidance", false),
                 recordingStorageLimitGb = sObj.optInt("recordingStorageLimitGb", 4).coerceIn(1, 64),
                 activePreset = enumOrDefault(sObj.optString("activePreset"), HudPreset.HIGHWAY),
-                audioSafetyChimes = sObj.optBoolean("audioSafetyChimes", false),
+                audioSafetyChimes = effectiveChimes,
+                audioCopilotMode = copilotMode,
                 overspeedTolerance = sObj.optInt("overspeedTolerance", 0).coerceIn(0, 30),
                 autoStarOnEvent = sObj.optBoolean("autoStarOnEvent", true),
                 fallbackToSavedHosts = sObj.optBoolean("fallbackToSavedHosts", true),
+                dashcamLoopBuffer = sObj.optBoolean("dashcamLoopBuffer", false),
+                demoScenario = enumOrDefault(sObj.optString("demoScenario"), DemoScenario.HIGHWAY_AUTO),
             )
 
             val hostsArr = root.optJSONArray("hosts")
@@ -183,9 +199,12 @@ object SettingsBackupCodec {
             put("recordingStorageLimitGb", s.recordingStorageLimitGb)
             put("activePreset", s.activePreset.name)
             put("audioSafetyChimes", s.audioSafetyChimes)
+            put("audioCopilotMode", s.audioCopilotMode.name)
             put("overspeedTolerance", s.overspeedTolerance)
             put("autoStarOnEvent", s.autoStarOnEvent)
             put("fallbackToSavedHosts", s.fallbackToSavedHosts)
+            put("dashcamLoopBuffer", s.dashcamLoopBuffer)
+            put("demoScenario", s.demoScenario.name)
             put(
                 "hudSections",
                 JSONObject().apply {
@@ -198,6 +217,9 @@ object SettingsBackupCodec {
                     put("showGForceMeter", s.hudSections.showGForceMeter)
                     put("showCompass", s.hudSections.showCompass)
                     put("showTripStrip", s.hudSections.showTripStrip)
+                    put("showSunnypilotHud", s.hudSections.showSunnypilotHud)
+                    put("showBlendfulRibbon", s.hudSections.showBlendfulRibbon)
+                    put("showClosingTtc", s.hudSections.showClosingTtc)
                 },
             )
         }

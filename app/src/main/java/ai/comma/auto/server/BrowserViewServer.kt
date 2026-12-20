@@ -31,10 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
- * Local-LAN HTTP + MJPEG Cockpit server ("Browser View v2")
+ * Local-LAN HTTP + MJPEG Cockpit server ("Browser View v3")
  * so any car head-unit browser (e.g., Tesla) or laptop on the same LAN/hotspot
- * can stream live HUD video, inspect G-force/trip/link telemetry & events,
- * download snapshots, and remotely control CommaAuto.
+ * can stream live HUD video, inspect sunnypilot/comfort/G-force/trip/link telemetry,
+ * view Model Showdown and offline GPS route traces, download GPX/snapshots, and control CommaAuto.
  */
 class BrowserViewServer(
     private val port: Int = DEFAULT_PORT,
@@ -48,6 +48,9 @@ class BrowserViewServer(
     private val tripsProvider: () -> List<TripSessionRecord> = { emptyList() },
     private val insightsProvider: () -> DriveInsightsSummary = { DriveInsightsSummary() },
     private val snapshotJpegProvider: (() -> ByteArray)? = null,
+    private val modelsJsonProvider: () -> String = { "[]" },
+    private val routesJsonProvider: () -> String = { """{"activeCount":0,"routes":[]}""" },
+    private val gpxProvider: () -> String = { "" },
 ) {
     private val running = AtomicBoolean(false)
     private val startLock = Any()
@@ -164,6 +167,20 @@ class BrowserViewServer(
                     path == "/api/trips" -> {
                         val json = buildTripsJson(insightsProvider(), tripsProvider()).toByteArray(StandardCharsets.UTF_8)
                         writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/api/models" -> {
+                        val json = modelsJsonProvider().toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/api/routes" -> {
+                        val json = routesJsonProvider().toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/json; charset=utf-8", json)
+                    }
+                    path == "/api/trip.gpx" -> {
+                        val gpx = gpxProvider().ifBlank {
+                            """<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="CommaAuto"></gpx>"""
+                        }.toByteArray(StandardCharsets.UTF_8)
+                        writeResponse(out, "200 OK", "application/gpx+xml; charset=utf-8", gpx)
                     }
                     path == "/snapshot.jpg" -> {
                         val jpg = snapshotJpegProvider?.invoke() ?: renderFallbackSnapshotJpeg()
@@ -359,10 +376,37 @@ class BrowserViewServer(
                 put("tripDurationSec", snapshot.liveTrip.durationSec)
                 put("tripEngagementPct", snapshot.liveTrip.engagementPercent)
                 put("leadGapSec", snapshot.leadTimeGapSec?.let { (it * 10.0).roundToInt() / 10.0 } ?: JSONObject.NULL)
+                put("leadTtcSec", snapshot.leadTtcSec?.let { (it * 10.0).roundToInt() / 10.0 } ?: JSONObject.NULL)
+                put("standstillSec", snapshot.standstillDurationSec)
+                put("comfortScore", snapshot.comfortScore)
+                put("comfortLabel", snapshot.comfortLabel)
+                put("dashcamBufferSec", snapshot.dashcamBufferSec)
+                put("tripMadsPct", snapshot.liveTrip.let { if (it.durationSec > 0L) ((it.madsLatSec.toDouble() / it.durationSec.toDouble()) * 100.0).roundToInt() else 0 })
+                put("tripAssistedPct", snapshot.liveTrip.assistedPercent)
                 put("cpuTempC", snapshot.cpuTempC.roundToInt())
                 put("leadDeparting", snapshot.leadDeparting)
                 put("recording", snapshot.isRecording)
                 put("stale", snapshot.telemetryStale)
+                put(
+                    "sunnypilot",
+                    JSONObject().apply {
+                        put("detected", snapshot.sunnypilotDetected)
+                        put("madsEnabled", snapshot.madsEnabled)
+                        put("madsActive", snapshot.madsActive)
+                        put("madsState", snapshot.madsState)
+                        put("sccVActive", snapshot.scc.visionActive)
+                        put("sccVTargetKph", snapshot.scc.visionTargetKph ?: JSONObject.NULL)
+                        put("sccMActive", snapshot.scc.mapActive)
+                        put("sccMTargetKph", snapshot.scc.mapTargetKph ?: JSONObject.NULL)
+                        put("icbmState", snapshot.icbm.state)
+                        put("blendfulTrust", (snapshot.blendful.trust * 100.0).roundToInt())
+                        put("edgeBlock", snapshot.isRoadEdgeBlockedLeft || snapshot.isRoadEdgeBlockedRight)
+                        put("greenLightAlert", snapshot.greenLightAlert)
+                        put("modelName", snapshot.activeDrivingModelLabel)
+                        put("runner", snapshot.spModel.runner)
+                        put("nnlcModel", snapshot.spModel.nnlcModelName)
+                    },
+                )
             }.toString()
         }
 
@@ -410,6 +454,9 @@ class BrowserViewServer(
                         put("distanceKm", ((t.distanceKm * 100.0).roundToInt() / 100.0))
                         put("durationSec", t.durationSec)
                         put("engagementPct", t.engagementPercent)
+                        put("madsPct", t.madsPercent)
+                        put("comfortScore", t.comfortScore)
+                        put("drivingModel", t.drivingModel)
                         put("peakLatG", ((t.peakLatG * 100.0).roundToInt() / 100.0))
                         put("peakLongG", ((t.peakLongG * 100.0).roundToInt() / 100.0))
                         put("disengagements", t.disengagements)
@@ -429,7 +476,7 @@ class BrowserViewServer(
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width,initial-scale=1" />
-              <title>CommaAuto Browser View</title>
+              <title>CommaAuto Cockpit v3</title>
               <style>
                 * { box-sizing: border-box; margin: 0; padding: 0; }
                 body { background: #07090e; color: #f4f7fb; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -441,25 +488,27 @@ class BrowserViewServer(
                 button, a.btn { background: #1b2434; color: #f4f7fb; border: 1px solid #2f3e58; border-radius: 999px; padding: 6px 11px; font-weight: 600; cursor: pointer; font-size: 12px; text-decoration: none; }
                 button.primary { background: #00e5ff; color: #07090e; border: 0; font-weight: 700; }
                 button.mark { border-color: #ffd54f; color: #ffd54f; }
+                button.sunny { border-color: #00c8ff; color: #00e5ff; }
                 .workspace { flex: 1; display: flex; min-height: 0; }
                 main { flex: 1; display: flex; align-items: center; justify-content: center; background: #000; position: relative; min-width: 0; }
                 img { width: 100%; height: 100%; object-fit: contain; }
-                aside { width: 300px; background: #0e131d; border-left: 1px solid #222d40; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; }
+                aside { width: 320px; background: #0e131d; border-left: 1px solid #222d40; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; }
                 aside.collapsed { display: none; }
                 .card { background: #141b29; border: 1px solid #243047; border-radius: 12px; padding: 10px 12px; }
                 .card h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: #9ba6b8; margin-bottom: 6px; }
-                .kv { display: flex; justify-content: space-between; font-size: 12.5px; padding: 2px 0; }
-                .kv .v { font-family: ui-monospace, monospace; font-weight: 700; color: #00e5ff; }
+                .kv { display: flex; justify-content: space-between; font-size: 12.5px; padding: 2px 0; gap: 8px; }
+                .kv .v { font-family: ui-monospace, monospace; font-weight: 700; color: #00e5ff; text-align: right; }
                 .ev { font-size: 12px; padding: 6px 0; border-bottom: 1px solid #1e283b; }
                 .ev:last-child { border-bottom: 0; }
                 .ev .tag { color: #ffd54f; font-weight: 700; }
+                #routeCanvas { width: 100%; height: 120px; background: #090d14; border: 1px solid #1e283b; border-radius: 8px; margin-top: 4px; display: block; }
                 @media (max-width: 820px) { aside { display: none; } }
               </style>
             </head>
             <body>
               <header>
                 <div class="brand">
-                  <span class="title">CommaAuto Browser View</span>
+                  <span class="title">CommaAuto Cockpit v3</span>
                   <span id="telemetry" class="pill">Connecting…</span>
                 </div>
                 <div class="actions">
@@ -467,8 +516,12 @@ class BrowserViewServer(
                   <button onclick="sendAction('layout')">Layout</button>
                   <button onclick="sendAction('theme')">Theme</button>
                   <button onclick="sendAction('preset')">Preset</button>
+                  <button class="sunny" onclick="sendAction('preset_sunny')">Sunny</button>
+                  <button onclick="sendAction('scenario')">Scenario</button>
                   <button class="mark" onclick="sendAction('bookmark')">★ Mark</button>
                   <a class="btn" href="/snapshot.jpg" target="_blank" onclick="sendAction('snapshot')">Snap</a>
+                  <button id="loopBtn" class="sunny" onclick="sendAction('save_loop')">Save 20s</button>
+                  <a class="btn" href="/api/trip.gpx" download="comma-trip.gpx">GPX</a>
                   <button id="recBtn" onclick="sendAction('record')">Record</button>
                   <button onclick="document.getElementById('cockpit').classList.toggle('collapsed')">Cockpit</button>
                   <button class="primary" onclick="document.documentElement.requestFullscreen?.()">Fullscreen</button>
@@ -483,15 +536,30 @@ class BrowserViewServer(
                     <h3>Live Telemetry</h3>
                     <div class="kv"><span>Status</span><span id="cStatus" class="v">–</span></div>
                     <div class="kv"><span>Road / Heading</span><span id="cRoad" class="v">–</span></div>
-                    <div class="kv"><span>Lead Gap</span><span id="cGap" class="v">–</span></div>
+                    <div class="kv"><span>Lead Gap / TTC</span><span id="cGap" class="v">–</span></div>
+                    <div class="kv"><span>Ride Comfort</span><span id="cComfort" class="v">100 SMOOTH</span></div>
                     <div class="kv"><span>G-Force (Lat/Long)</span><span id="cG" class="v">0.00 / 0.00G</span></div>
+                  </div>
+                  <div class="card">
+                    <h3>sunnypilot &amp; Model</h3>
+                    <div class="kv"><span>Fork / Model</span><span id="cSpModel" class="v">–</span></div>
+                    <div class="kv"><span>MADS / ICBM</span><span id="cSpMads" class="v">–</span></div>
+                    <div class="kv"><span>SCC-V / SCC-M</span><span id="cSpScc" class="v">–</span></div>
+                    <div class="kv"><span>Blendful / NNLC</span><span id="cSpBlend" class="v">–</span></div>
                   </div>
                   <div class="card">
                     <h3>Active Trip &amp; Link</h3>
                     <div class="kv"><span>Trip Distance</span><span id="cTrip" class="v">–</span></div>
-                    <div class="kv"><span>Engaged</span><span id="cEng" class="v">–</span></div>
-                    <div class="kv"><span>Link Quality</span><span id="cLink" class="v">–</span></div>
-                    <div class="kv"><span>CPU Temp</span><span id="cTemp" class="v">–</span></div>
+                    <div class="kv"><span>Assisted / Engaged</span><span id="cEng" class="v">–</span></div>
+                    <div class="kv"><span>Link / Temp</span><span id="cLink" class="v">–</span></div>
+                  </div>
+                  <div class="card">
+                    <h3>Model Showdown</h3>
+                    <div id="cModels"><div class="ev">Collecting model stats…</div></div>
+                  </div>
+                  <div class="card">
+                    <h3>Route Trace (Opt-In GPS)</h3>
+                    <canvas id="routeCanvas" width="290" height="120"></canvas>
                   </div>
                   <div class="card">
                     <h3>Recent Events</h3>
@@ -515,15 +583,90 @@ class BrowserViewServer(
                     document.getElementById('telemetry').textContent =
                       s.status + ' · ' + s.speed + ' ' + s.unit + road + ' (' + s.videoFps + ' fps' + rtt + ')';
                     document.getElementById('recBtn').textContent = s.recording ? 'Stop REC' : 'Record';
+                    document.getElementById('loopBtn').textContent = s.dashcamBufferSec > 0 ? ('Save ' + s.dashcamBufferSec + 's') : 'Save 20s';
                     document.getElementById('cStatus').textContent = s.status + ' · ' + s.speed + ' ' + s.unit;
                     document.getElementById('cRoad').textContent = (s.compass ? s.compass + ' · ' : '') + (s.roadName || '–');
-                    document.getElementById('cGap').textContent = s.leadGapSec !== null ? s.leadGapSec + ' s' : 'Clear';
+                    const gapStr = s.leadGapSec !== null ? s.leadGapSec + 's' : 'Clear';
+                    const ttcStr = s.leadTtcSec !== null ? (' / TTC ' + s.leadTtcSec + 's') : '';
+                    document.getElementById('cGap').textContent = gapStr + ttcStr;
+                    document.getElementById('cComfort').textContent = s.comfortScore + '/100 ' + s.comfortLabel;
                     document.getElementById('cG').textContent = Number(s.latG).toFixed(2) + ' / ' + Number(s.longG).toFixed(2) + 'G';
+                    const sp = s.sunnypilot || {};
+                    const fork = sp.detected ? 'sunnypilot' : 'openpilot';
+                    document.getElementById('cSpModel').textContent = fork + ' · ' + (sp.modelName || '–');
+                    const madsTxt = sp.madsActive ? 'MADS ACTIVE' : (sp.madsEnabled ? sp.madsState : 'Off');
+                    document.getElementById('cSpMads').textContent = madsTxt + (sp.icbmState && sp.icbmState !== 'inactive' ? (' · ICBM ' + sp.icbmState) : '');
+                    const sccTxt = sp.sccVActive ? 'SCC-V On' : (sp.sccMActive ? 'SCC-M On' : 'Standby');
+                    document.getElementById('cSpScc').textContent = sccTxt + (sp.greenLightAlert ? ' · GREEN' : '');
+                    document.getElementById('cSpBlend').textContent = (sp.blendfulTrust || 0) + '%' + (sp.nnlcModel ? (' · ' + sp.nnlcModel) : '');
                     const dist = s.unit === 'km/h' ? Number(s.tripDistanceKm).toFixed(1) + ' km' : Number(s.tripDistanceMi).toFixed(1) + ' mi';
                     document.getElementById('cTrip').textContent = dist;
-                    document.getElementById('cEng').textContent = s.tripEngagementPct + '%';
-                    document.getElementById('cLink').textContent = s.linkQuality + (s.rttMs >= 0 ? ' (' + s.rttMs + 'ms)' : '');
-                    document.getElementById('cTemp').textContent = s.cpuTempC + '°C';
+                    document.getElementById('cEng').textContent = s.tripAssistedPct + '% (' + s.tripEngagementPct + '% ENG)';
+                    document.getElementById('cLink').textContent = s.linkQuality + (s.rttMs >= 0 ? (' ' + s.rttMs + 'ms') : '') + ' · ' + s.cpuTempC + '°C';
+                  } catch (e) {}
+                }
+                async function pollModels() {
+                  try {
+                    const r = await fetch('/api/models', { cache: 'no-store' });
+                    const list = await r.json();
+                    const box = document.getElementById('cModels');
+                    box.textContent = '';
+                    if (!list.length) {
+                      const empty = document.createElement('div');
+                      empty.className = 'ev';
+                      empty.textContent = 'No completed model drives yet';
+                      box.appendChild(empty);
+                      return;
+                    }
+                    list.slice(0, 4).forEach(m => {
+                      const row = document.createElement('div');
+                      row.className = 'ev';
+                      const tag = document.createElement('span');
+                      tag.className = 'tag';
+                      tag.textContent = String(m.modelName || '');
+                      row.appendChild(tag);
+                      row.appendChild(document.createTextNode(' · ' + m.distanceMiles + ' mi'));
+                      row.appendChild(document.createElement('br'));
+                      const sm = document.createElement('small');
+                      sm.textContent = m.assistedPct + '% ast · C' + m.avgComfortScore + ' · ' + m.disengagementsPer100Mi + ' dis/100mi';
+                      row.appendChild(sm);
+                      box.appendChild(row);
+                    });
+                  } catch (e) {}
+                }
+                async function pollRoutes() {
+                  try {
+                    const r = await fetch('/api/routes', { cache: 'no-store' });
+                    const data = await r.json();
+                    const canvas = document.getElementById('routeCanvas');
+                    const ctx = canvas.getContext('2d');
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const routes = data.routes || [];
+                    if (!routes.length || !routes[0].points || routes[0].points.length < 2) {
+                      ctx.fillStyle = '#6f7c91';
+                      ctx.font = '11px system-ui';
+                      ctx.fillText('GPS trace idle (enable opt-in)', 14, 62);
+                      return;
+                    }
+                    const pts = routes[0].points;
+                    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+                    for (const p of pts) {
+                      minLat = Math.min(minLat, p.lat); maxLat = Math.max(maxLat, p.lat);
+                      minLon = Math.min(minLon, p.lon); maxLon = Math.max(maxLon, p.lon);
+                    }
+                    const dLat = Math.max(0.0005, maxLat - minLat);
+                    const dLon = Math.max(0.0005, maxLon - minLon);
+                    const pad = 12, w = canvas.width - pad * 2, h = canvas.height - pad * 2;
+                    ctx.lineWidth = 2.5;
+                    for (let i = 1; i < pts.length; i++) {
+                      const p0 = pts[i - 1], p1 = pts[i];
+                      const x0 = pad + ((p0.lon - minLon) / dLon) * w;
+                      const y0 = canvas.height - pad - ((p0.lat - minLat) / dLat) * h;
+                      const x1 = pad + ((p1.lon - minLon) / dLon) * w;
+                      const y1 = canvas.height - pad - ((p1.lat - minLat) / dLat) * h;
+                      ctx.strokeStyle = p1.engaged ? '#80d8a6' : (p1.madsOnly ? '#00e5ff' : '#7b8798');
+                      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+                    }
                   } catch (e) {}
                 }
                 async function pollEvents() {
@@ -557,8 +700,9 @@ class BrowserViewServer(
                 }
                 setInterval(poll, 750);
                 setInterval(pollEvents, 2500);
-                poll();
-                pollEvents();
+                setInterval(pollModels, 5000);
+                setInterval(pollRoutes, 3000);
+                poll(); pollEvents(); pollModels(); pollRoutes();
               </script>
             </body>
             </html>
