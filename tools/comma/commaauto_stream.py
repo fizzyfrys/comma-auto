@@ -685,6 +685,11 @@ def supervise():
   quick_checks = 0
   allowed = read_permissions()
 
+  def launch(command, cwd):
+    child = subprocess.Popen(command, cwd=cwd, preexec_fn=tie_to_parent)
+    first_to_go(child.pid)
+    return child
+
   def stop_all():
     stop_children(children)
     children.clear()
@@ -694,7 +699,11 @@ def supervise():
     while not stopping:
       if allowed != read_permissions():
         allowed = read_permissions()
-        stop_all()  # drops anyone still watching or listening; the next round starts with the new rules
+        # Restarting the service drops anyone still watching or listening. The encoder does not read
+        # the rules, so leave it alone rather than start it again during a drive.
+        if len(children) == len(commands):
+          stop_children(children[1:])
+          children[1:] = [launch(*commands[1])]
       if car_state() != "on":
         if children:
           stop_all()
@@ -707,8 +716,7 @@ def supervise():
       elif not children and restarts <= MAX_RESTARTS_PER_DRIVE:
         set_streaming_flag(True)
         for command, cwd in commands:
-          children.append(subprocess.Popen(command, cwd=cwd, preexec_fn=tie_to_parent))
-          first_to_go(children[-1].pid)
+          children.append(launch(command, cwd))
         quick_checks = 200
       elif children:
         try:
@@ -800,6 +808,24 @@ def check():
   return 0
 
 
+def write_permissions(allowed):
+  if allowed:
+    tmp = ALLOWED_FILE + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+      f.write("\n".join(sorted(allowed)))
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(tmp, ALLOWED_FILE)
+  elif os.path.exists(ALLOWED_FILE):
+    os.remove(ALLOWED_FILE)
+  # reach the disk now, so that cutting the power cannot bring an old permission back
+  directory = os.open(os.path.dirname(ALLOWED_FILE), os.O_RDONLY)
+  try:
+    os.fsync(directory)
+  finally:
+    os.close(directory)
+
+
 def set_permission(name, setting):
   if setting not in ("on", "off"):
     print(f"Use: {name} on, or {name} off")
@@ -807,13 +833,13 @@ def set_permission(name, setting):
   if setting == "on" and refuse_unless_parked():
     return 1
   allowed = read_permissions() - {name} | ({name} if setting == "on" else set())
-  if allowed:
-    tmp = ALLOWED_FILE + ".tmp"
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-      f.write("\n".join(sorted(allowed)))
-    os.replace(tmp, ALLOWED_FILE)
-  elif os.path.exists(ALLOWED_FILE):
-    os.remove(ALLOWED_FILE)
+  try:
+    write_permissions(allowed)
+  except OSError as e:
+    if setting == "on":
+      raise
+    write_permissions(frozenset())  # deleting works even on a full disk
+    print(f"Could not save the change ({e}), so both were turned off.")
   print_permissions()
   if setting == "on":
     print(f"This stays on until you run: {name} off")

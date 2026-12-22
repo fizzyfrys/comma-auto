@@ -53,15 +53,26 @@ class WebrtcdApiClient(
 
     data class DevicePermissions(val driverCamera: Boolean = false, val microphone: Boolean = false)
 
-    /** What the owner allowed with a command on the comma. Devices without our script allow nothing extra. */
-    fun fetchPermissions(host: String, port: Int): DevicePermissions = runCatching {
-        if (RequestSigner.normalizeKey(accessKey()).isEmpty()) return DevicePermissions()
-        val request = Request.Builder().url("http://${formatHostForUrl(host)}:$port/commaauto").get().build()
-        val reply = send(httpClient, request)
-        if (!reply.isSuccessful) return DevicePermissions()
-        val json = JSONObject(reply.body)
-        DevicePermissions(json.optBoolean("driverCamera", false), json.optBoolean("microphone", false))
-    }.getOrDefault(DevicePermissions())
+    /**
+     * What the owner allowed with a command on the comma. Devices without our script allow nothing extra.
+     * Null when the device could not be reached, which says nothing about its rules.
+     */
+    fun fetchPermissions(host: String, port: Int): DevicePermissions? {
+        val nothing = DevicePermissions()
+        if (RequestSigner.normalizeKey(accessKey()).isEmpty()) return nothing
+        val quickClient = httpClient.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+        return try {
+            val request = Request.Builder().url("http://${formatHostForUrl(host)}:$port/commaauto").get().build()
+            val reply = send(quickClient, request)
+            if (!reply.isSuccessful) return nothing
+            val json = JSONObject(reply.body)
+            DevicePermissions(json.optBoolean("driverCamera", false), json.optBoolean("microphone", false))
+        } catch (_: IOException) {
+            null
+        } catch (_: Exception) {
+            nothing
+        }
+    }
 
     private class Reply(val code: Int, val body: String, val session: String?, val trusted: Boolean) {
         val keyRequired: Boolean get() = session != null

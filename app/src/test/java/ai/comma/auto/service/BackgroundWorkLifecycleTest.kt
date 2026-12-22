@@ -42,6 +42,16 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
+    fun driverCameraIsNotKeptAfterLeaving() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        orchestrator.updateSettings { it.copy(cameraMode = ai.comma.auto.model.CameraMode.DRIVER) }
+        orchestrator.releaseClient()
+        assertEquals(ai.comma.auto.model.CameraMode.AUTO, orchestrator.currentSettings().cameraMode)
+        assertEquals(ai.comma.auto.model.CameraStreamType.ROAD, orchestrator.uiState.snapshot().streamType)
+    }
+
+    @Test
     fun closingTheLastScreenWithNothingRunningDisconnects() {
         val orchestrator = demoOrchestrator()
         orchestrator.acquireClient()

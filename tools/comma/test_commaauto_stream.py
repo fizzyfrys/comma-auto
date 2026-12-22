@@ -327,13 +327,26 @@ class StreamTest(unittest.TestCase):
     self.wait(lambda: len(self.lines("served")) == 2)
     self.assertEqual(told(), '{"driverCamera": true, "microphone": true}')
 
-    # switching off works while driving, and restarts the stream so nobody stays connected
+    # switching off works while driving, and drops whoever is connected without touching the encoder
+    encoders = len(self.lines("encoded"))
     self.command("driver-camera", "off")
     self.wait(lambda: len(self.lines("served")) == 3)
+    self.assertEqual(len(self.lines("encoded")), encoders)
     self.assertEqual(told(), '{"driverCamera": false, "microphone": true}')
     self.command("microphone", "off")
     self.assertEqual(reachable(), "[] [] []")
     self.assertFalse((Path(self.tmp.name) / "key.allowed").exists())
+
+    # a full disk must not keep a permission on
+    self.onroad(False)
+    self.command("driver-camera", "on")
+    self.command("microphone", "on")
+    full = subprocess.run(
+      [sys.executable, "-c", "import resource, runpy, signal, sys; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); "
+       f"resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)); sys.argv = [{str(SCRIPT)!r}, 'microphone', 'off']; "
+       f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')"], env=self.env, capture_output=True, text=True, timeout=60)
+    self.assertIn("both were turned off", full.stdout, full.stderr)
+    self.assertEqual(reachable(), "[] [] []")
 
   def test_refuses_to_start_while_the_car_is_on(self):
     self.onroad(True)
