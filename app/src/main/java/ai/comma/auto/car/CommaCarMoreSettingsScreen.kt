@@ -25,7 +25,8 @@ class CommaCarMoreSettingsScreen(
         val snap = orchestrator.uiState.snapshot()
 
         val framingRow = Row.Builder()
-            .setTitle("Video Framing: ${settings.videoScaleMode.displayName}")
+            .setTitle("Video Framing")
+            .addText("${settings.videoScaleMode.displayName}")
             .addText("Fill Screen crops edges; Full Camera keeps original FOV")
             .setOnClickListener {
                 orchestrator.cycleVideoScaleMode()
@@ -34,7 +35,8 @@ class CommaCarMoreSettingsScreen(
             .build()
 
         val nightRow = Row.Builder()
-            .setTitle("Night Dimming: ${settings.nightMode.displayName}")
+            .setTitle("Night Dimming")
+            .addText("${settings.nightMode.displayName}")
             .addText("Auto follows head unit dark mode (with 7pm–6am fallback)")
             .setOnClickListener {
                 orchestrator.cycleNightMode()
@@ -43,7 +45,8 @@ class CommaCarMoreSettingsScreen(
             .build()
 
         val generationRow = Row.Builder()
-            .setTitle("openpilot Mode: ${settings.generation.displayName}")
+            .setTitle("openpilot Mode")
+            .addText("${settings.generation.displayName}")
             .addText("1.0+ = autospeed standard | Legacy = optional Experimental Mode")
             .setOnClickListener {
                 val next = orchestrator.cycleGeneration()
@@ -53,7 +56,8 @@ class CommaCarMoreSettingsScreen(
             .build()
 
         val leadRow = Row.Builder()
-            .setTitle("Lead Indicator: ${settings.leadIndicatorStyle.displayName}")
+            .setTitle("Lead Indicator")
+            .addText("${settings.leadIndicatorStyle.displayName}")
             .addText("Chevron = classic marker | Box = openpilot/RiView target frame")
             .setOnClickListener {
                 val next = orchestrator.cycleLeadIndicatorStyle()

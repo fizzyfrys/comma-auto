@@ -15,13 +15,17 @@ import org.json.JSONObject
 class CerealJsonAdapter(
     private val onDisconnectMessage: ((String) -> Unit)? = null,
     private val onNavInstructionUpdate: (() -> Unit)? = null,
+    private val onMicrophone: (pcm16: ByteArray, sampleRate: Int) -> Unit = { _, _ -> },
 ) {
     private val lock = Any()
     private val buffer = StringBuilder()
 
+    private var gpsSource: String? = null
+
     fun reset() {
         synchronized(lock) {
             buffer.setLength(0)
+            gpsSource = null
         }
     }
 
@@ -143,6 +147,12 @@ class CerealJsonAdapter(
 
     private fun dispatch(state: OpenpilotUiState, type: String, data: JSONObject): Boolean {
         return when (type) {
+            "rawAudioData" -> {
+                val pcm = runCatching { android.util.Base64.decode(data.optString("pcm16"), android.util.Base64.DEFAULT) }.getOrNull()
+                if (pcm != null && pcm.isNotEmpty()) onMicrophone(pcm, data.optInt("sampleRate", 16_000))
+                false
+            }
+
             "carState" -> {
                 val cruiseState = data.optJSONObject("cruiseState")
                 val cruiseEnabled = cruiseState?.optBoolean("enabled", false) ?: false
@@ -344,16 +354,20 @@ class CerealJsonAdapter(
                 val vision = data.optJSONObject("visionPolicyState")
                 if (vision != null) {
                     val activePolicy = data.optString("activePolicy", "")
+                    val asleep = vision.optJSONObject("alwaysOnSleep")?.optBoolean("warning", false) == true ||
+                        vision.optJSONObject("distractedTypes")?.optBoolean("sleep", false) == true
+                    val awarenessSource = data.optJSONObject("wheeltouchPolicyState")
+                        ?.takeIf { activePolicy == "wheeltouch" } ?: vision
                     val pose = vision.optJSONObject("pose")
                     val pitch = pose?.optFiniteDouble("pitch", 0.0) ?: 0.0
                     val yaw = pose?.optFiniteDouble("yaw", 0.0) ?: 0.0
-                    val awarenessPct = vision.optFiniteDouble("awarenessPercent", 100.0)
+                    val awarenessPct = awarenessSource.optFiniteDouble("awarenessPercent", 100.0)
                     state.applyDriverMonitoring(
                         faceDetected = vision.optBoolean("faceDetected", false),
-                        isDistracted = data.optBoolean("isDistracted", awarenessPct < 60.0),
+                        isDistracted = vision.optBoolean("isDistracted", data.optBoolean("isDistracted", awarenessPct < 60.0)),
                         awareness = (awarenessPct / 100.0).coerceIn(0.0, 1.0),
                         isActiveMode = activePolicy == "vision",
-                        sleepWarning = sleepWarning,
+                        sleepWarning = sleepWarning || asleep,
                         isRhd = data.optBoolean("isRHD", false),
                         headPitchRad = pitch,
                         headYawRad = yaw,
@@ -585,7 +599,7 @@ class CerealJsonAdapter(
                 false
             }
 
-            "gpsLocationExternal", "gpsLocationSP" -> {
+            "gpsLocationExternal", "gpsLocation", "gpsLocationSP" -> {
                 if (type == "gpsLocationSP") {
                     state.markSunnypilotDetected()
                 }
@@ -597,6 +611,11 @@ class CerealJsonAdapter(
                 } else {
                     validCoords && (lat != 0.0 || lon != 0.0)
                 }
+                // Several receivers may report at once; one without a fix must not hide one that has it,
+                // and sunnypilot's fused position wins over the raw ones.
+                val current = gpsSource
+                if (current != null && current != type && (!hasFix || current == "gpsLocationSP")) return false
+                gpsSource = type.takeIf { hasFix }
                 val bearing = if (data.has("bearingDeg")) data.optFiniteDouble("bearingDeg", Double.NaN) else Double.NaN
                 state.applyGps(
                     hasFix = hasFix,
@@ -778,7 +797,13 @@ class CerealJsonAdapter(
     }
 
     internal fun parseThermalStatus(value: Any?): String = when (value) {
-        is String -> value.lowercase()
+        is String -> when (val name = value.lowercase()) { // openpilot renamed these; the app uses the old names
+            "ok" -> "green"
+            "warmdeprecated" -> "yellow"
+            "overheated" -> "red"
+            "critical" -> "danger"
+            else -> name
+        }
         is Number -> when (value.toInt()) {
             0 -> "green"
             1 -> "yellow"

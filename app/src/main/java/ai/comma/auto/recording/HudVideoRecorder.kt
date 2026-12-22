@@ -34,6 +34,7 @@ class HudVideoRecorder(
     private val showBadgesProvider: () -> Boolean,
     private val onStateChanged: (recording: Boolean, durationSec: Int) -> Unit,
     private val onLog: (String) -> Unit,
+    private val onFailed: () -> Unit = {},
 ) {
     private val renderer = OpenpilotCanvasRenderer()
     private val recording = AtomicBoolean(false)
@@ -249,6 +250,7 @@ class HudVideoRecorder(
                 val notifyStop = recording.getAndSet(false)
                 runCatching { outFile.delete() }
                 if (notifyStop) {
+                    onFailed()
                     onStateChanged(false, 0)
                 }
             }

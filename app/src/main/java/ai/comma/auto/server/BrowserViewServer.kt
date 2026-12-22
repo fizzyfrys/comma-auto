@@ -8,6 +8,7 @@ import ai.comma.auto.service.TripSessionRecord
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,12 +19,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,6 +54,8 @@ class BrowserViewServer(
     private val modelsJsonProvider: () -> String = { "[]" },
     private val routesJsonProvider: () -> String = { """{"activeCount":0,"routes":[]}""" },
     private val gpxProvider: () -> String = { "" },
+    /** When set, every request must carry this key (`?k=` once, then a cookie). */
+    private val accessKey: String? = null,
 ) {
     private val running = AtomicBoolean(false)
     private val startLock = Any()
@@ -66,8 +71,17 @@ class BrowserViewServer(
 
     fun currentUrl(): String? {
         if (!running.get()) return null
-        val ip = ipAddressProvider() ?: "127.0.0.1"
-        return "http://$ip:$actualPort"
+        return baseUrl() + if (accessKey != null) "/?k=$accessKey" else ""
+    }
+
+    private fun baseUrl(): String = "http://${ipAddressProvider() ?: "127.0.0.1"}:$actualPort"
+
+    private fun isAuthorized(query: String, cookies: String): Boolean {
+        val expected = accessKey ?: return true
+        val fromCookie = cookies.split(';').map { it.trim() }
+            .firstOrNull { it.startsWith("$COOKIE_NAME=") }?.substringAfter('=')
+        return listOfNotNull(extractQueryParam(query, "k")?.trim()?.uppercase(Locale.US), fromCookie)
+            .any { MessageDigest.isEqual(it.toByteArray(), expected.toByteArray()) }
     }
 
     fun start(scope: CoroutineScope): String? = synchronized(startLock) {
@@ -87,12 +101,21 @@ class BrowserViewServer(
                         break
                     }
                     launch(Dispatchers.IO) {
-                        handleClient(client)
+                        // One bad client must never cancel the accept loop or crash the app.
+                        try {
+                            handleClient(client)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: IOException) {
+                            // Idle preconnect timed out, or the browser went away mid-response.
+                        } catch (e: Exception) {
+                            onLog("Browser View request failed: ${e.message ?: e.javaClass.simpleName}")
+                        }
                     }
                 }
             }
             val url = currentUrl()
-            onLog("Browser View started at $url")
+            onLog("Browser View started at ${baseUrl()}") // without the key: this log is shared in support reports
             url
         } catch (e: Throwable) {
             onLog("Browser View failed to start: ${e.message ?: e.javaClass.simpleName}")
@@ -131,6 +154,7 @@ class BrowserViewServer(
                     return
                 }
                 var headerCount = 0
+                var cookies = ""
                 while (true) {
                     val header = try {
                         readBoundedLine(input, MAX_REQUEST_LINE_LEN) ?: break
@@ -139,6 +163,7 @@ class BrowserViewServer(
                         return
                     }
                     if (header.isEmpty()) break
+                    if (header.startsWith("Cookie:", ignoreCase = true)) cookies = header.substringAfter(':')
                     headerCount++
                     if (headerCount > MAX_HEADERS) {
                         writeResponse(out, "431 Request Header Fields Too Large", "text/plain", "Too Many Headers".toByteArray(StandardCharsets.US_ASCII))
@@ -152,9 +177,19 @@ class BrowserViewServer(
                 val path = target.substringBefore('?')
                 val query = target.substringAfter('?', "")
 
+                if (!isAuthorized(query, cookies)) {
+                    writeResponse(out, "401 Unauthorized", "text/html; charset=utf-8", KEY_PAGE.toByteArray(StandardCharsets.UTF_8))
+                    return
+                }
+
                 when {
                     path == "/" -> {
-                        writeResponse(out, "200 OK", "text/html; charset=utf-8", buildHtmlPage().toByteArray(StandardCharsets.UTF_8))
+                        writeResponse(
+                            out, "200 OK", "text/html; charset=utf-8", buildHtmlPage().toByteArray(StandardCharsets.UTF_8),
+                            extraHeaders = accessKey?.let {
+                                "Set-Cookie: $COOKIE_NAME=$it; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict\r\n"
+                            }.orEmpty(),
+                        )
                     }
                     path == "/api/state" -> {
                         val json = buildStateJson(snapshotProvider()).toByteArray(StandardCharsets.UTF_8)
@@ -268,12 +303,19 @@ class BrowserViewServer(
         }
     }
 
-    private fun writeResponse(out: OutputStream, status: String, contentType: String, body: ByteArray) {
+    private fun writeResponse(
+        out: OutputStream,
+        status: String,
+        contentType: String,
+        body: ByteArray,
+        extraHeaders: String = "",
+    ) {
         val hdr = (
             "HTTP/1.1 $status\r\n" +
                 "Content-Type: $contentType\r\n" +
                 "Content-Length: ${body.size}\r\n" +
                 "Cache-Control: no-store\r\n" +
+                extraHeaders +
                 "Connection: close\r\n\r\n"
             ).toByteArray(StandardCharsets.US_ASCII)
         out.write(hdr)
@@ -330,6 +372,29 @@ class BrowserViewServer(
     }
 
     companion object {
+        private const val COOKIE_NAME = "commaauto"
+        private val KEY_PAGE = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width,initial-scale=1" />
+              <title>CommaAuto</title>
+              <style>
+                body { background: #0b0f14; color: #fff; font: 18px system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+                input, button { font: inherit; padding: 12px; border-radius: 8px; border: 1px solid #3a4654; }
+              </style>
+            </head>
+            <body>
+              <form action="/">
+                <p><label for="k">Enter the key shown in CommaAuto on the phone</label></p>
+                <input id="k" name="k" autocomplete="off" autocapitalize="characters" required autofocus />
+                <button>Open</button>
+              </form>
+            </body>
+            </html>
+        """.trimIndent()
+
         const val DEFAULT_PORT = 8088
         private const val STREAM_W = 960
         private const val STREAM_H = 540

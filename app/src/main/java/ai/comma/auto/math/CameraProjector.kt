@@ -149,7 +149,6 @@ object CameraProjector {
         val deviceCam = lookupCamera(snapshot.deviceType, snapshot.sensor)
         val camConfig = if (isWide) deviceCam.ecam else deviceCam.fcam
 
-        val zoom = if (isWide) 2.0 else 1.1
         val calibration = computeViewFromCalib(snapshot)
 
         val sx = screenW.toDouble() / camConfig.width.toDouble()
@@ -159,7 +158,8 @@ object CameraProjector {
         } else {
             max(sx, sy)
         }
-        val focalScaled = camConfig.focalLength * videoScale * zoom
+        // The video is drawn without extra zoom, so the overlay must not add any either.
+        val focalScaled = camConfig.focalLength * videoScale
 
         val scaledIntrinsic = arrayOf(
             doubleArrayOf(focalScaled, 0.0, screenW.toDouble() / 2.0),

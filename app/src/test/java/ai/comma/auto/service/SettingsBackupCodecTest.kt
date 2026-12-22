@@ -2,6 +2,7 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
@@ -104,5 +105,29 @@ class SettingsBackupCodecTest {
         assertNull(SettingsBackupCodec.importJson(""))
         assertNull(SettingsBackupCodec.importJson("{not valid json"))
         assertNull(SettingsBackupCodec.importJson("{\"schemaVersion\":1}"))
+    }
+
+    @Test
+    fun keepsConnectivitySettingsAndNeverExportsPassphrases() {
+        val original = CommaSettings(
+            connectivityMode = ConnectivityMode.WIFI_DIRECT_AP,
+            telemetryOnly = true,
+            wifiDirectSsid = "DIRECT-car",
+            wifiDirectPassphrase = "secret-direct",
+            commaApSsid = "comma-ap",
+            commaApPassphrase = "secret-ap",
+        )
+        val json = SettingsBackupCodec.exportJson(original, emptyList(), null, null, emptyList())
+        assertFalse(json.contains("secret-direct"))
+        assertFalse(json.contains("secret-ap"))
+
+        val restored = SettingsBackupCodec.importJson(json, current = original)!!.settings
+        assertEquals(original, restored)
+
+        // A backup written before these fields existed must not reset them.
+        val old = SettingsBackupCodec.importJson("""{"schemaVersion":1,"settings":{}}""", current = original)!!.settings
+        assertEquals(ConnectivityMode.WIFI_DIRECT_AP, old.connectivityMode)
+        assertTrue(old.telemetryOnly)
+        assertEquals("secret-ap", old.commaApPassphrase)
     }
 }

@@ -16,6 +16,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.View
 import android.widget.EditText
@@ -69,8 +70,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtReadinessSummary: TextView
 
     private lateinit var editHost: TextInputEditText
+    private lateinit var editAccessKey: TextInputEditText
     private lateinit var editPort: TextInputEditText
     private lateinit var switchAutoDiscover: MaterialSwitch
+    private lateinit var switchListen: MaterialSwitch
     private lateinit var switchDemoMode: MaterialSwitch
     private lateinit var btnDemoScenario: MaterialButton
     private lateinit var switchFallbackSavedHosts: MaterialSwitch
@@ -121,6 +124,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectionLogText: TextView
 
     private var updatingUi = false
+    private var titleTaps = 0
+    private var lastTitleTapMs = 0L
     private var autoOpenedLiveSession = false
     private var previewNightState: Boolean? = null
 
@@ -185,7 +190,9 @@ class MainActivity : AppCompatActivity() {
 
         editHost = findViewById(R.id.editHost)
         editPort = findViewById(R.id.editPort)
+        editAccessKey = findViewById(R.id.editAccessKey)
         switchAutoDiscover = findViewById(R.id.switchAutoDiscover)
+        switchListen = findViewById(R.id.switchListen)
         switchDemoMode = findViewById(R.id.switchDemoMode)
         btnDemoScenario = findViewById(R.id.btnDemoScenario)
         switchFallbackSavedHosts = findViewById(R.id.switchFallbackSavedHosts)
@@ -234,6 +241,15 @@ class MainActivity : AppCompatActivity() {
         diagnosticsSummary = findViewById(R.id.diagnosticsSummary)
         btnExportBundle = findViewById(R.id.btnExportBundle)
         connectionLogText = findViewById(R.id.connectionLogText)
+
+        // Settings are the source of truth. Restoring old view state after rotation would fire the
+        // listeners and overwrite changes made meanwhile from the car.
+        for (view in listOf(
+            switchAutoDiscover, switchDemoMode, switchFallbackSavedHosts, switchVehicleLocation, switchMetric,
+            switchBadges, switchAutoOpenLive, switchAutoRecord, switchDashcamLoop, switchSpokenNav, switchAutoStarEvent,
+        )) {
+            view.isSaveEnabled = false
+        }
     }
 
     private fun loadInitialSettings() {
@@ -241,6 +257,7 @@ class MainActivity : AppCompatActivity() {
         val s = orchestrator.currentSettings()
         editHost.setText(s.manualHost)
         editPort.setText(String.format(Locale.US, "%d", s.port))
+        editAccessKey.setText(s.accessKey)
         switchAutoDiscover.isChecked = s.autoDiscover
         switchDemoMode.isChecked = s.demoMode
         switchFallbackSavedHosts.isChecked = s.fallbackToSavedHosts
@@ -253,8 +270,46 @@ class MainActivity : AppCompatActivity() {
         switchSpokenNav.isChecked = s.spokenNavGuidance
         switchAutoStarEvent.isChecked = s.autoStarOnEvent
         updateButtonLabels(s)
+        updateDemoControls()
         selectTab(R.id.nav_drive)
         updatingUi = false
+    }
+
+    /** Seven quick taps on the app name show or hide the demo controls. */
+    private fun onTitleTapped() {
+        val now = SystemClock.elapsedRealtime()
+        titleTaps = if (now - lastTitleTapMs <= TITLE_TAP_WINDOW_MS) titleTaps + 1 else 1
+        lastTitleTapMs = now
+        if (titleTaps < TITLE_TAPS_TO_UNLOCK) return
+        titleTaps = 0
+
+        val unlock = !orchestrator.demoControlsVisible()
+        orchestrator.setDemoUnlocked(unlock)
+        updatingUi = true
+        switchDemoMode.isChecked = unlock
+        updatingUi = false
+        updateDemoControls()
+        Toast.makeText(this, if (unlock) R.string.demo_unlocked else R.string.demo_hidden, Toast.LENGTH_LONG).show()
+        refreshDiagnostics()
+    }
+
+    private fun enteredAccessKey(): String = editAccessKey.text?.toString().orEmpty().trim()
+
+    /** Shown only while the comma allows it; the comma can withdraw it at any moment. */
+    private fun updateListenSwitch() {
+        val snap = orchestrator.uiState.snapshot()
+        switchListen.visibility = if (snap.microphoneAllowed) View.VISIBLE else View.GONE
+        if (switchListen.isChecked != snap.microphoneOn) {
+            updatingUi = true
+            switchListen.isChecked = snap.microphoneOn
+            updatingUi = false
+        }
+    }
+
+    private fun updateDemoControls() {
+        val visibility = if (orchestrator.demoControlsVisible()) View.VISIBLE else View.GONE
+        switchDemoMode.visibility = visibility
+        btnDemoScenario.visibility = visibility
     }
 
     private fun selectTab(itemId: Int) {
@@ -387,6 +442,13 @@ class MainActivity : AppCompatActivity() {
             orchestrator.updateSettings { it.copy(autoDiscover = isChecked) }
         }
 
+        findViewById<View>(R.id.appTitle).setOnClickListener { onTitleTapped() }
+
+        switchListen.setOnCheckedChangeListener { _, isChecked ->
+            if (updatingUi) return@setOnCheckedChangeListener
+            orchestrator.setListening(isChecked)
+        }
+
         switchDemoMode.setOnCheckedChangeListener { _, isChecked ->
             if (updatingUi) return@setOnCheckedChangeListener
             orchestrator.updateSettings { it.copy(demoMode = isChecked) }
@@ -457,7 +519,7 @@ class MainActivity : AppCompatActivity() {
             val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: 5001
             editPort.setText(String.format(Locale.US, "%d", port))
             val next = orchestrator.updateSettings(forceReconnect = true) {
-                it.copy(manualHost = host, port = port, demoMode = false)
+                it.copy(manualHost = host, port = port, demoMode = false, accessKey = enteredAccessKey())
             }
             updatingUi = true
             switchDemoMode.isChecked = false
@@ -470,7 +532,7 @@ class MainActivity : AppCompatActivity() {
             editHost.setText("")
             val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: 5001
             val next = orchestrator.updateSettings(forceReconnect = true) {
-                it.copy(manualHost = "", port = port, autoDiscover = true, demoMode = false)
+                it.copy(manualHost = "", port = port, autoDiscover = true, demoMode = false, accessKey = enteredAccessKey())
             }
             updatingUi = true
             switchAutoDiscover.isChecked = true
@@ -488,6 +550,7 @@ class MainActivity : AppCompatActivity() {
                 .ifEmpty { snap.activeHost.orEmpty() }
                 .ifEmpty { "192.168.43.1" }
             val port = editPort.text?.toString()?.trim()?.toIntOrNull()?.coerceIn(1, 65535) ?: 5001
+            orchestrator.updateSettings { it.copy(accessKey = enteredAccessKey()) }
             btnTestConnection.isEnabled = false
             lifecycleScope.launch {
                 val result = orchestrator.testHostConnection(host, port)
@@ -920,9 +983,35 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_VIEW -> intent.data?.toString()
             else -> null
         } ?: return
+        if (intent.data?.scheme == "commaauto") {
+            intent.action = null
+            confirmPairing(intent.data?.getQueryParameter("k").orEmpty())
+            return
+        }
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { "Shared Destination" }
         intent.action = null
         resolveAndHandleSharedText(raw, fallbackName = subject, directSlot = null)
+    }
+
+    /** Any app or web page can open this link, so nothing changes until the user agrees. */
+    private fun confirmPairing(key: String) {
+        if (!PAIRING_KEY.matches(key)) {
+            Toast.makeText(this, R.string.pair_invalid, Toast.LENGTH_LONG).show()
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pair_title)
+            .setMessage(R.string.pair_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.pair_confirm) { _, _ ->
+                editAccessKey.setText(key)
+                orchestrator.updateSettings(forceReconnect = true) { it.copy(accessKey = key, demoMode = false) }
+                updatingUi = true
+                switchDemoMode.isChecked = false
+                updatingUi = false
+                refreshDiagnostics()
+            }
+            .show()
     }
 
     private fun resolveAndHandleSharedText(rawText: String, fallbackName: String, directSlot: String?) {
@@ -1023,6 +1112,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshDiagnostics() {
+        updateListenSwitch()
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
 
@@ -1240,5 +1330,11 @@ class MainActivity : AppCompatActivity() {
                 snap.connectionLog.joinToString("\n")
             },
         )
+    }
+
+    private companion object {
+        const val TITLE_TAPS_TO_UNLOCK = 7
+        val PAIRING_KEY = Regex("[A-Z2-9]{16}")
+        const val TITLE_TAP_WINDOW_MS = 1_500L
     }
 }

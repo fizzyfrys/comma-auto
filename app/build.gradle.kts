@@ -10,7 +10,8 @@ android {
         applicationId = "ai.comma.auto"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
+        // Android only installs an update whose number is not lower than the installed one
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

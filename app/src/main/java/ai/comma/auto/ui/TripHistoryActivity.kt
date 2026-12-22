@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,9 +63,16 @@ class TripHistoryActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btnExportGpx).setOnClickListener { exportGpxRoute() }
         findViewById<MaterialButton>(R.id.btnExportTripsCsv).setOnClickListener { exportCsvReport() }
         findViewById<MaterialButton>(R.id.btnClearEvents).setOnClickListener {
-            orchestrator.eventRepo.clearAll()
-            Toast.makeText(this, "Cleared event timeline", Toast.LENGTH_SHORT).show()
-            refreshData()
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Clear event timeline?")
+                .setMessage("This permanently deletes every bookmark and drive event. Trips and clips are kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    orchestrator.eventRepo.clearAll()
+                    Toast.makeText(this, "Cleared event timeline", Toast.LENGTH_SHORT).show()
+                    refreshData()
+                }
+                .show()
         }
 
         btnFilterAll.setOnClickListener { setFilter(EventFilter.ALL) }

@@ -1,0 +1,65 @@
+package ai.comma.auto.service
+
+import ai.comma.auto.model.ConnectionPhase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** Uses demo mode so nothing touches the network or native WebRTC. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BackgroundWorkLifecycleTest {
+
+    private fun demoOrchestrator() = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication()).apply {
+        updateSettings { it.copy(demoMode = true) }
+    }
+
+    @Test
+    fun browserViewSurvivesClosingTheLastScreenAndTearsDownWhenStopped() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        try {
+            assertNotNull(orchestrator.toggleBrowserView())
+            orchestrator.releaseClient()
+            assertTrue(orchestrator.isBrowserViewRunning())
+            assertEquals(ConnectionPhase.DEMO_SIMULATION, orchestrator.uiState.snapshot().phase)
+
+            // Reopening and leaving again must not leak or drop the session.
+            orchestrator.acquireClient()
+            orchestrator.releaseClient()
+            assertTrue(orchestrator.isBrowserViewRunning())
+        } finally {
+            orchestrator.stopBrowserView()
+        }
+        assertFalse(orchestrator.isBrowserViewRunning())
+        assertEquals(ConnectionPhase.DISCONNECTED, orchestrator.uiState.snapshot().phase)
+    }
+
+    @Test
+    fun closingTheLastScreenWithNothingRunningDisconnects() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        orchestrator.releaseClient()
+        assertEquals(ConnectionPhase.DISCONNECTED, orchestrator.uiState.snapshot().phase)
+    }
+
+    @Test
+    fun restoringBackupWithLocationOffPurgesRoutes() {
+        val orchestrator = demoOrchestrator()
+        val backup = orchestrator.exportSettingsBackup() // location is off by default
+        orchestrator.updateSettings { it.copy(vehicleLocationEnabled = true) }
+        orchestrator.tripRouteStore.recordPoint(37.0, -122.0, 20.0, engaged = true, madsOnly = false, nowMs = 1_000L)
+        orchestrator.tripRouteStore.recordPoint(37.1, -122.0, 20.0, engaged = true, madsOnly = false, nowMs = 9_000L)
+        orchestrator.tripRouteStore.finalizeTrip("t", "", "")
+        assertEquals(1, orchestrator.tripRouteStore.listRoutes().size)
+
+        assertTrue(orchestrator.importSettingsBackup(backup))
+        assertTrue(orchestrator.tripRouteStore.listRoutes().isEmpty())
+    }
+}

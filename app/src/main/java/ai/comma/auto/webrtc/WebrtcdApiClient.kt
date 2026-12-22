@@ -8,9 +8,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -23,6 +25,8 @@ class WebrtcdException(
     message: String,
     val isBusy: Boolean = false,
     val unknownService: String? = null,
+    /** HTTP 500 with no usable detail, which is how aiohttp-era webrtcd reports any bad request. */
+    val isOpaqueServerError: Boolean = false,
 ) : IOException(message) {
     val isUnknownService: Boolean get() = unknownService != null
 }
@@ -33,7 +37,77 @@ class WebrtcdApiClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .build(),
+    /** Access key shown on the comma; blank for a device that does not use one. */
+    private val accessKey: () -> String = { "" },
 ) {
+    private val sessions = ConcurrentHashMap<String, String>()
+
+    /** Last device that asked for a key we could not satisfy; lets a scan explain a wrong key. */
+    @Volatile
+    var lockedHost: String? = null
+
+    /** False for older webrtcd, which ignores camera changes until the next connection. */
+    @Volatile
+    var canSwitchCamera: Boolean = true
+        private set
+
+    data class DevicePermissions(val driverCamera: Boolean = false, val microphone: Boolean = false)
+
+    /** What the owner allowed with a command on the comma. Devices without our script allow nothing extra. */
+    fun fetchPermissions(host: String, port: Int): DevicePermissions = runCatching {
+        if (RequestSigner.normalizeKey(accessKey()).isEmpty()) return DevicePermissions()
+        val request = Request.Builder().url("http://${formatHostForUrl(host)}:$port/commaauto").get().build()
+        val reply = send(httpClient, request)
+        if (!reply.isSuccessful) return DevicePermissions()
+        val json = JSONObject(reply.body)
+        DevicePermissions(json.optBoolean("driverCamera", false), json.optBoolean("microphone", false))
+    }.getOrDefault(DevicePermissions())
+
+    private class Reply(val code: Int, val body: String, val session: String?, val trusted: Boolean) {
+        val keyRequired: Boolean get() = session != null
+        val isSuccessful: Boolean get() = code in 200..299 && trusted
+    }
+
+    private class SignedCall(val request: Request, val key: String, val nonce: String) {
+        fun read(response: Response): Reply {
+            val bytes = response.body?.bytes() ?: ByteArray(0)
+            val auth = response.header(RequestSigner.HEADER)
+            return Reply(
+                code = response.code,
+                body = bytes.toString(Charsets.UTF_8),
+                session = auth?.takeIf { response.code == 401 && it.startsWith(RequestSigner.KEY_REQUIRED) }
+                    ?.removePrefix(RequestSigner.KEY_REQUIRED),
+                trusted = key.isEmpty() || RequestSigner.isResponseValid(key, nonce, response.code, bytes, auth),
+            )
+        }
+    }
+
+    private fun signed(request: Request): SignedCall {
+        val key = RequestSigner.normalizeKey(accessKey())
+        if (key.isEmpty()) return SignedCall(request, "", "")
+        val nonce = RequestSigner.newNonce()
+        val body = Buffer().also { request.body?.writeTo(it) }.readByteArray()
+        val target = request.url.encodedPath + request.url.encodedQuery?.let { "?$it" }.orEmpty()
+        val session = sessions[request.url.host + ":" + request.url.port].orEmpty()
+        val signature = RequestSigner.signRequest(key, session, nonce, request.method, target, body)
+        return SignedCall(request.newBuilder().header(RequestSigner.HEADER, "$nonce:$signature").build(), key, nonce)
+    }
+
+    private fun send(client: OkHttpClient, request: Request): Reply {
+        val call = signed(request)
+        val reply = client.newCall(call.request).execute().use { call.read(it) }
+        if (!learnSession(request, reply)) return reply
+        val retry = signed(request)
+        return client.newCall(retry.request).execute().use { retry.read(it) }
+    }
+
+    /** Remembers the device's current session; true when the request is worth signing again with it. */
+    private fun learnSession(request: Request, reply: Reply): Boolean {
+        val session = reply.session ?: return false
+        val previous = sessions.put(request.url.host + ":" + request.url.port, session)
+        return previous != session && RequestSigner.normalizeKey(accessKey()).isNotEmpty()
+    }
+
     fun postStream(
         host: String,
         port: Int = DEFAULT_PORT,
@@ -44,17 +118,29 @@ class WebrtcdApiClient(
         onServiceFallback: ((String) -> Unit)? = null,
     ): StreamAnswer {
         var services = servicesOut.toList()
+        var legacyRequest = false
         for (attempt in 0..MAX_SERVICE_RETRIES) {
             try {
-                return postStreamAttempt(
+                val answer = postStreamAttempt(
                     host = host,
                     port = port,
                     offerSdp = offerSdp,
                     camera = camera,
                     includeVideo = includeVideo,
                     servicesOut = services,
+                    legacyRequest = legacyRequest,
                 )
+                canSwitchCamera = !legacyRequest
+                return answer
             } catch (e: WebrtcdException) {
+                if (e.isOpaqueServerError && !legacyRequest) {
+                    // Releases before mid-2026 (openpilot release3, sunnypilot 0.11) reject the "enabled"
+                    // field and never say which service they dislike, so ask /schema about each one.
+                    onServiceFallback?.invoke("webrtcd is an older version — retrying with its request format")
+                    legacyRequest = true
+                    services = supportedServices(host, port, services)
+                    continue
+                }
                 val unknown = e.unknownService
                 val next = servicesWithout(services, unknown)
                 if (!e.isUnknownService || next == null || attempt >= MAX_SERVICE_RETRIES) {
@@ -79,6 +165,7 @@ class WebrtcdApiClient(
         camera: String,
         includeVideo: Boolean,
         servicesOut: List<String>,
+        legacyRequest: Boolean,
     ): StreamAnswer {
         val urlHost = formatHostForUrl(host)
         val payload = JSONObject().apply {
@@ -86,7 +173,7 @@ class WebrtcdApiClient(
             put("cameras", if (includeVideo) JSONArray(listOf(camera)) else JSONArray())
             put("bridge_services_in", JSONArray())
             put("bridge_services_out", JSONArray(servicesOut))
-            put("enabled", true)
+            if (!legacyRequest) put("enabled", true)
         }
 
         val request = Request.Builder()
@@ -94,10 +181,29 @@ class WebrtcdApiClient(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            return parseStreamResponse(response.code, bodyStr)
-        }
+        val reply = send(httpClient, request)
+        if (reply.keyRequired) throw WebrtcdException(accessKeyProblem())
+        if (!reply.trusted) throw WebrtcdException(UNTRUSTED_DEVICE)
+        return parseStreamResponse(reply.code, reply.body)
+    }
+
+    /** Keeps the services this webrtcd knows, swapping in the pre-rename name where only that exists. */
+    private fun supportedServices(host: String, port: Int, services: List<String>): List<String> {
+        val supported = services.mapNotNull { name ->
+            listOfNotNull(name, LEGACY_SERVICE_NAMES[name]).firstOrNull { isServiceKnown(host, port, it) }
+        }.distinct()
+        return supported.ifEmpty { services }
+    }
+
+    private fun isServiceKnown(host: String, port: Int, service: String): Boolean {
+        val request = Request.Builder().url(schemaUrl(formatHostForUrl(host), port, service)).get().build()
+        return send(httpClient, request).isSuccessful
+    }
+
+    private fun accessKeyProblem(): String = if (RequestSigner.normalizeKey(accessKey()).isEmpty()) {
+        "This comma needs an access key. Enter it on the Connect tab."
+    } else {
+        "The access key is wrong. Check it on the Connect tab."
     }
 
     data class ProbeResult(
@@ -125,28 +231,36 @@ class WebrtcdApiClient(
             .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .build()
         val req = Request.Builder()
-            .url("http://$urlHost:$port/schema")
+            .url(schemaUrl(urlHost, port))
             .get()
             .build()
-        return suspendCancellableCoroutine { cont ->
-            val call = probeClient.newCall(req)
+        val first = probeOnce(probeClient, req) ?: return false
+        val reply = if (learnSession(req, first)) probeOnce(probeClient, req) ?: return false else first
+        if (reply.keyRequired) lockedHost = host
+        // With a saved key, only a device that proves it has the same key counts as found.
+        return reply.isSuccessful || (reply.keyRequired && RequestSigner.normalizeKey(accessKey()).isEmpty())
+    }
+
+    private suspend fun probeOnce(probeClient: OkHttpClient, req: Request): Reply? =
+        suspendCancellableCoroutine { cont ->
+            val signedCall = signed(req)
+            val call = probeClient.newCall(signedCall.request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (cont.isActive) {
-                        cont.resume(false)
+                        cont.resume(null)
                     }
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    val ok = response.use { it.isSuccessful }
+                    val reply = runCatching { response.use { signedCall.read(it) } }.getOrNull()
                     if (cont.isActive) {
-                        cont.resume(ok)
+                        cont.resume(reply)
                     }
                 }
             })
         }
-    }
 
     fun probeWebrtcdWithLatency(
         host: String,
@@ -161,25 +275,21 @@ class WebrtcdApiClient(
                 .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
                 .build()
             val req = Request.Builder()
-                .url("http://$urlHost:$port/schema")
+                .url(schemaUrl(urlHost, port))
                 .get()
                 .build()
-            probeClient.newCall(req).execute().use { resp ->
-                val elapsedMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
-                if (resp.isSuccessful) {
-                    ProbeResult(
-                        reachable = true,
-                        latencyMs = elapsedMs,
-                        detail = "webrtcd ready (${elapsedMs}ms)",
-                    )
-                } else {
-                    ProbeResult(
-                        reachable = false,
-                        latencyMs = elapsedMs,
-                        detail = "HTTP ${resp.code} from $urlHost:$port",
-                    )
-                }
-            }
+            val reply = send(probeClient, req)
+            val elapsedMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+            ProbeResult(
+                reachable = reply.isSuccessful || reply.keyRequired,
+                latencyMs = elapsedMs,
+                detail = when {
+                    reply.isSuccessful -> "webrtcd ready (${elapsedMs}ms)"
+                    reply.keyRequired -> accessKeyProblem()
+                    !reply.trusted -> UNTRUSTED_DEVICE
+                    else -> "HTTP ${reply.code} from $urlHost:$port"
+                },
+            )
         } catch (e: Exception) {
             ProbeResult(
                 reachable = false,
@@ -191,9 +301,16 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
+        private const val UNTRUSTED_DEVICE =
+            "This device did not prove it has your access key, so CommaAuto will not use it. " +
+                "If it is your comma and needs no key, clear the key on the Connect tab."
         private const val MAX_SERVICE_RETRIES = 24
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val KEY_ERROR_REGEX = Regex("""KeyError:\s*'([^']+)'""")
+
+        /** Older webrtcd answers 500 unless `services` is present, even when it is empty. */
+        internal fun schemaUrl(urlHost: String, port: Int, services: String = ""): String =
+            "http://$urlHost:$port/schema?services=$services"
 
         internal fun formatHostForUrl(host: String): String {
             val trimmed = host.trim()
@@ -242,6 +359,7 @@ class WebrtcdApiClient(
             "gpsLocationSP",
             "onroadEvents",
             "gpsLocationExternal",
+            "gpsLocation",
             "navInstruction",
             "navRoute",
         )
@@ -280,6 +398,7 @@ class WebrtcdApiClient(
                 throw WebrtcdException(
                     message = "webrtcd HTTP $statusCode: $bodyStr",
                     unknownService = unknown,
+                    isOpaqueServerError = statusCode == 500 && json == null && unknown == null,
                 )
             }
             val sdp = json.optString("sdp", "")

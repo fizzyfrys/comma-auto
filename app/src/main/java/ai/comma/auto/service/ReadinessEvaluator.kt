@@ -89,9 +89,9 @@ object ReadinessEvaluator {
         checks.add(
             ReadinessCheck(
                 name = "Thermal",
-                detail = if (tempC > 0.0) "${tempC.roundToInt()}°C" else "OK",
-                ok = !thermalAlert,
-                warning = thermalWarn,
+                detail = if (tempC > 0.0) "${tempC.roundToInt()}°C" else "no data",
+                ok = !thermalAlert && snapshot.deviceSeen,
+                warning = thermalWarn || !snapshot.deviceSeen,
             ),
         )
 
@@ -107,11 +107,16 @@ object ReadinessEvaluator {
         )
 
         // 5. Calibration
-        val calibrated = !snapshot.isCalibrating
+        val calibrationKnown = snapshot.calStatus.isNotEmpty()
+        val calibrated = calibrationKnown && !snapshot.isCalibrating
         checks.add(
             ReadinessCheck(
                 name = "Calibration",
-                detail = if (calibrated) "100%" else "${snapshot.calPerc}%",
+                detail = when {
+                    !calibrationKnown -> "no data"
+                    calibrated -> "100%"
+                    else -> "${snapshot.calPerc}%"
+                },
                 ok = calibrated,
                 warning = !calibrated,
             ),
@@ -127,16 +132,17 @@ object ReadinessEvaluator {
             ),
         )
 
-        // 7. Speed Limit / mapd
-        val slActive = snapshot.activeSpeedLimitMs != null || snapshot.speedLimitAheadValid
-        checks.add(
-            ReadinessCheck(
-                name = "Map / Limits",
-                detail = if (slActive) snapshot.speedLimitSource else "none",
-                ok = slActive,
-                warning = !slActive && snapshot.sunnypilotDetected,
-            ),
-        )
+        // 7. Speed limit: only sunnypilot sends one, and plenty of roads have none, so it is information only
+        if (snapshot.sunnypilotDetected) {
+            val slActive = snapshot.activeSpeedLimitMs != null || snapshot.speedLimitAheadValid
+            checks.add(
+                ReadinessCheck(
+                    name = "Map / Limits",
+                    detail = if (slActive) snapshot.speedLimitSource else "none here",
+                    ok = true,
+                ),
+            )
+        }
 
         val anyFail = checks.any { !it.ok && !it.warning }
         val anyWarn = checks.any { !it.ok || it.warning }

@@ -1,5 +1,6 @@
 package ai.comma.auto.ui
 
+import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.LateralSteeringMode
 import ai.comma.auto.model.LinkQualityGrade
 import ai.comma.auto.model.OpenpilotUiSnapshot
@@ -90,6 +91,23 @@ class DetailsDashboardView @JvmOverloads constructor(
         snap: OpenpilotUiSnapshot,
         videoBmp: Bitmap?,
     ) {
+        drawCards(canvas, w, h, snap, videoBmp)
+        val live = snap.phase == ConnectionPhase.DEMO_SIMULATION || (snap.isConnected && !snap.telemetryStale)
+        if (!live && w > 0f && h > 0f) drawNotLiveBanner(canvas, w, h, snap)
+    }
+
+    /** Old numbers must not look current, so dim the cards and say why. */
+    private fun drawNotLiveBanner(canvas: Canvas, w: Float, h: Float, snap: OpenpilotUiSnapshot) {
+        fillPaint.color = 0xCC06090F.toInt()
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        textPaint.typeface = typefaceBold
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = 0xFFFFFFFF.toInt()
+        textPaint.textSize = min(w, h) * 0.06f
+        canvas.drawText(if (snap.isConnected) "Data paused" else "Not connected", w / 2f, h / 2f, textPaint)
+    }
+
+    private fun drawCards(canvas: Canvas, w: Float, h: Float, snap: OpenpilotUiSnapshot, videoBmp: Bitmap?) {
         canvas.drawColor(BG_COLOR)
         if (w <= 0f || h <= 0f) return
 

@@ -81,14 +81,15 @@ class CommaConnectionOrchestrator(
     val tripRouteStore = TripRouteStore(appContext)
     val rollingClipBuffer = RollingClipBuffer()
 
-    private val discoveryManager = CommaDiscoveryManager(appContext)
+    private val discoveryManager by lazy { CommaDiscoveryManager(appContext, apiClient) }
     private val wifiDirectController = WifiDirectGroupController(appContext) { msg -> logStatus(msg) }
     private val simulator = DemoTelemetrySimulator(uiState)
     private val watchdog = DataWatchdog()
     private val eventDetector = DriveEventDetector()
     private val safetyAudio = SafetyAudioEngine(appContext)
     private val navSpeechEngine = NavSpeechEngine(appContext)
-    private val probeClient = WebrtcdApiClient()
+    private val apiClient = WebrtcdApiClient(accessKey = { activeSettings.accessKey })
+    private val probeClient get() = apiClient
     private val latestVideoBitmap = AtomicReference<Bitmap?>(null)
 
     private val lastInsightSampleMs = AtomicLong(0L)
@@ -108,10 +109,19 @@ class CommaConnectionOrchestrator(
         showBadgesProvider = { activeSettings.showTelemetryBadges },
         onStateChanged = { recording, sec -> uiState.setRecordingState(recording, sec) },
         onLog = { msg -> logStatus(msg) },
+        onFailed = {
+            autoRecordSuppressed = true
+            autoStartedRecording = false
+            scope.launch { onBackgroundWorkEnded() }
+        },
     )
 
     @Volatile
     private var autoStartedRecording: Boolean = false
+
+    /** Set when the user stops a recording or the encoder fails, so auto-record waits for the next drive. */
+    @Volatile
+    private var autoRecordSuppressed: Boolean = false
 
     private val browserViewServer = BrowserViewServer(
         snapshotProvider = { uiState.snapshot() },
@@ -137,6 +147,7 @@ class CommaConnectionOrchestrator(
         gpxProvider = {
             if (activeSettings.vehicleLocationEnabled) tripRouteStore.exportGpx() else ""
         },
+        accessKey = settingsRepo.browserViewKey(),
     )
 
     private val adapter = CerealJsonAdapter(
@@ -151,9 +162,24 @@ class CommaConnectionOrchestrator(
         onNavInstructionUpdate = {
             navSpeechEngine.maybeSpeak(uiState.snapshot(), activeSettings.spokenNavGuidance)
         },
+        onMicrophone = { pcm16, sampleRate -> if (listening) microphonePlayer.play(pcm16, sampleRate) },
     )
 
     private val clientRefCount = AtomicInteger(0)
+
+    /** True while recording or Browser View holds a client reference after every screen has closed. */
+    private var backgroundHold = false
+    private var holdMonitorJob: Job? = null
+    private var demoTelemetryShown = false
+    private var driveEndJob: Job? = null
+    private val microphonePlayer = MicrophonePlayer()
+
+    /** What the owner allowed on the comma itself; asked again on every connection. */
+    @Volatile
+    private var permissions = WebrtcdApiClient.DevicePermissions()
+
+    @Volatile
+    private var listening = false
     private val sessionEpoch = AtomicInteger(0)
     private var connectionLoopJob: Job? = null
     private var networkCallbackRegistered = false
@@ -164,6 +190,7 @@ class CommaConnectionOrchestrator(
 
     private val webRtcClient = WebRtcStreamClient(
         context = appContext,
+        apiClient = apiClient,
         listener = object : WebRtcListener {
             override fun onVideoBitmap(bitmap: Bitmap) {
                 latestVideoBitmap.set(bitmap)
@@ -191,6 +218,8 @@ class CommaConnectionOrchestrator(
                 logStatus("PeerConnection: $state")
                 when (state) {
                     PeerConnection.PeerConnectionState.CONNECTED -> {
+                        driveEndJob?.cancel()
+                        driveEndJob = null
                         watchdog.connected()
                         uiState.setTelemetryStale(false)
                         val snap = uiState.snapshot()
@@ -204,7 +233,7 @@ class CommaConnectionOrchestrator(
                     PeerConnection.PeerConnectionState.FAILED,
                     PeerConnection.PeerConnectionState.DISCONNECTED,
                     PeerConnection.PeerConnectionState.CLOSED -> {
-                        driveInsights.markSessionEnded()
+                        // A short drop is not the end of a drive; see scheduleDriveEnd().
                         eventDetector.reset()
                         safetyAudio.reset()
                         navSpeechEngine.reset()
@@ -284,9 +313,31 @@ class CommaConnectionOrchestrator(
                 prev.autoDiscover != updated.autoDiscover
             cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode
         }
+        applySettingsSideEffects(prev, updated)
+
+        if (clientRefCount.get() > 0) {
+            if (shouldReconnect) {
+                reconnectNow()
+            } else if (cameraChanged) {
+                val snap = uiState.snapshot()
+                if (updated.cameraMode == CameraMode.AUTO && prev.cameraMode != CameraMode.DRIVER) {
+                    evaluateAutoCameraSwitch(snap)
+                } else {
+                    switchStreamCamera(snap.streamType)
+                    reconnectNow()
+                }
+            }
+        }
+        return updated
+    }
+
+    private fun applySettingsSideEffects(prev: CommaSettings, updated: CommaSettings) {
         applySettingsToState(updated)
         if (!updated.vehicleLocationEnabled) {
             tripRouteStore.clearAll()
+        }
+        if (prev.autoRecordOnDrive != updated.autoRecordOnDrive) {
+            autoRecordSuppressed = false
         }
         if (prev.dashcamLoopBuffer != updated.dashcamLoopBuffer) {
             if (updated.dashcamLoopBuffer) {
@@ -298,25 +349,37 @@ class CommaConnectionOrchestrator(
                 uiState.updateDashcamBufferSec(0)
             }
         }
+    }
 
-        if (clientRefCount.get() > 0) {
-            if (shouldReconnect) {
-                reconnectNow()
-            } else if (cameraChanged) {
-                val snap = uiState.snapshot()
-                if (updated.cameraMode == CameraMode.AUTO) {
-                    evaluateAutoCameraSwitch(snap)
-                } else {
-                    switchStreamCamera(snap.streamType)
-                    reconnectNow()
-                }
-            }
+    /** Plays the comma's microphone on this phone. Off again after leaving the app; never remembered. */
+    fun setListening(on: Boolean) {
+        if (listening == on) return
+        listening = on && permissions.microphone
+        if (!listening) microphonePlayer.stop()
+        publishCabinAccess()
+        reconnectNow() // what a session carries is fixed when it starts
+    }
+
+    private fun publishCabinAccess() =
+        uiState.setCabinAccess(permissions.driverCamera, permissions.microphone, listening)
+
+    private fun refreshPermissions(host: String, port: Int) {
+        permissions = apiClient.fetchPermissions(host, port)
+        if (!permissions.microphone) {
+            listening = false
+            microphonePlayer.stop()
         }
-        return updated
+        if (!permissions.driverCamera && activeSettings.cameraMode == CameraMode.DRIVER) {
+            synchronized(settingsLock) {
+                activeSettings = settingsRepo.update { it.copy(cameraMode = CameraMode.AUTO) }
+            }
+            applySettingsToState(activeSettings)
+        }
+        publishCabinAccess()
     }
 
     fun cycleCameraMode(): CameraMode {
-        val next = activeSettings.cameraMode.next()
+        val next = activeSettings.cameraMode.next(driverAllowed = permissions.driverCamera)
         updateSettings { it.copy(cameraMode = next) }
         logStatus("Camera mode -> ${next.displayName}")
         return next
@@ -510,6 +573,15 @@ class CommaConnectionOrchestrator(
         }
     }
 
+    /** Demo controls stay hidden until unlocked, so simulated data cannot be switched on by accident while driving. */
+    fun demoControlsVisible(): Boolean = activeSettings.demoMode || settingsRepo.isDemoUnlocked()
+
+    /** Shows the demo controls and starts the demo, or stops it and hides them again. */
+    fun setDemoUnlocked(unlocked: Boolean) {
+        settingsRepo.setDemoUnlocked(unlocked)
+        updateSettings { it.copy(demoMode = unlocked) }
+    }
+
     fun toggleDemoMode(): Boolean {
         val next = !activeSettings.demoMode
         updateSettings { it.copy(demoMode = next) }
@@ -545,7 +617,7 @@ class CommaConnectionOrchestrator(
             text = "\u2605 BOOKMARKED \u00B7 ${snap.displaySpeed.roundToInt()} $unit",
             accentColor = 0xFFFFD54F.toInt(),
         )
-        logStatus("Bookmarked drive moment (${ev.detail})")
+        logStatus("Bookmarked drive moment")
         return ev
     }
 
@@ -585,11 +657,12 @@ class CommaConnectionOrchestrator(
     }
 
     fun importSettingsBackup(rawJson: String): Boolean {
-        val restored = SettingsBackupCodec.importJson(rawJson) ?: return false
+        val restored = SettingsBackupCodec.importJson(rawJson, activeSettings) ?: return false
+        val prev = activeSettings
         val updated = synchronized(settingsLock) {
             settingsRepo.update { restored.settings }.also { activeSettings = it }
         }
-        applySettingsToState(updated)
+        applySettingsSideEffects(prev, updated)
         for (h in restored.hosts.reversed()) {
             settingsRepo.saveHost(h)
         }
@@ -614,17 +687,69 @@ class CommaConnectionOrchestrator(
     }
 
     suspend fun stopRecording(): RecordedClip? {
+        autoRecordSuppressed = true
+        return finishRecording()
+    }
+
+    private suspend fun finishRecording(): RecordedClip? {
         autoStartedRecording = false
         val limitBytes = activeSettings.recordingStorageLimitGb.toLong() * 1024L * 1024L * 1024L
         val clip = videoRecorder.stop(limitBytes)
-        CommaForegroundService.sync(appContext, recording = false, browserUrl = browserViewServer.currentUrl())
+        onBackgroundWorkEnded()
         return clip
     }
 
     fun stopRecordingAsync() {
+        autoRecordSuppressed = true
+        finishRecordingAsync()
+    }
+
+    private fun finishRecordingAsync() {
         autoStartedRecording = false
         scope.launch {
-            stopRecording()
+            finishRecording()
+        }
+    }
+
+    private fun hasBackgroundWork(): Boolean = videoRecorder.isRecording() || browserViewServer.isRunning()
+
+    /** Refreshes the notification and, if only background work kept the session alive, tears it down. */
+    private fun onBackgroundWorkEnded() {
+        CommaForegroundService.sync(
+            appContext,
+            recording = videoRecorder.isRecording(),
+            browserUrl = browserViewServer.currentUrl(),
+        )
+        synchronized(lifecycleLock) {
+            if (!backgroundHold || hasBackgroundWork()) return
+            backgroundHold = false
+            holdMonitorJob?.cancel()
+            holdMonitorJob = null
+            releaseClient()
+        }
+    }
+
+    /** Stops background work once the comma has been gone for a while and no screen is open. */
+    private fun startHoldMonitor() {
+        holdMonitorJob?.cancel()
+        holdMonitorJob = scope.launch {
+            var idleSinceMs = 0L
+            while (isActive) {
+                delay(HOLD_CHECK_INTERVAL_MS)
+                val snap = uiState.snapshot()
+                val inUse = snap.isConnected || clientRefCount.get() > 1
+                val now = System.currentTimeMillis()
+                when {
+                    inUse -> idleSinceMs = 0L
+                    idleSinceMs == 0L -> idleSinceMs = now
+                    now - idleSinceMs >= HOLD_IDLE_TIMEOUT_MS -> {
+                        logStatus("No comma connection for 10 min — stopping background recording and Browser View")
+                        if (videoRecorder.isRecording()) finishRecordingAsync()
+                        stopBrowserView()
+                        return@launch
+                    }
+                }
+            }
         }
     }
 
@@ -647,7 +772,7 @@ class CommaConnectionOrchestrator(
             uiState.setBrowserViewUrl(url)
             url
         }
-        CommaForegroundService.sync(appContext, recording = videoRecorder.isRecording(), browserUrl = result)
+        onBackgroundWorkEnded()
         return result
     }
 
@@ -656,7 +781,7 @@ class CommaConnectionOrchestrator(
             browserViewServer.stop()
         }
         uiState.setBrowserViewUrl(null)
-        CommaForegroundService.sync(appContext, recording = videoRecorder.isRecording(), browserUrl = null)
+        onBackgroundWorkEnded()
     }
 
     private fun refreshTopologySummary() {
@@ -695,7 +820,7 @@ class CommaConnectionOrchestrator(
         )
         if (sent) {
             settingsRepo.addRecentPlace(place)
-            logStatus("Sent destination: ${place.name}")
+            logStatus("Sent destination")
         } else {
             logStatus("Cannot send destination (WebRTC DataChannel not open)")
         }
@@ -736,6 +861,13 @@ class CommaConnectionOrchestrator(
     fun releaseClient() {
         synchronized(lifecycleLock) {
             val count = clientRefCount.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (count == 0 && !backgroundHold && hasBackgroundWork()) {
+                // Recording / Browser View outlive the screens; released in onBackgroundWorkEnded().
+                backgroundHold = true
+                clientRefCount.set(1)
+                startHoldMonitor()
+                return
+            }
             if (count == 0) {
                 unregisterNetworkCallback()
                 stopEverything()
@@ -856,6 +988,7 @@ class CommaConnectionOrchestrator(
         if (activeSettings.autoRecordOnDrive &&
             snap.vEgo >= 2.0 &&
             snap.isEngaged &&
+            !autoRecordSuppressed &&
             !videoRecorder.isRecording()
         ) {
             if (startRecording()) {
@@ -884,7 +1017,7 @@ class CommaConnectionOrchestrator(
         }
 
         if (copilotMode == AudioCopilotMode.VOICE_COPILOT && cues.isNotEmpty()) {
-            SafetyCueDetector.spokenPhraseFor(cues.first(), snap)?.let { phrase ->
+            selectPrimaryCue(cues)?.let { SafetyCueDetector.spokenPhraseFor(it, snap) }?.let { phrase ->
                 navSpeechEngine.speakAlert(phrase, enabled = true, nowMs = nowMs)
             }
         } else if (SafetyCue.CRITICAL_ALERT in cues && activeSettings.spokenNavGuidance) {
@@ -915,7 +1048,7 @@ class CommaConnectionOrchestrator(
                     saveDashcamLoopClipAsync("Auto: ${ev.title}")
                 }
             }
-            logStatus("Event: ${ev.title} (${ev.detail})")
+            logStatus("Event: ${ev.title}")
         }
     }
 
@@ -936,12 +1069,21 @@ class CommaConnectionOrchestrator(
             safetyAudio.reset()
             comfortScorer.reset()
             standstillStartMs.set(0L)
+            driveEndJob?.cancel()
+            driveEndJob = null
+            endDrive()
             uiState.resetTelemetry()
+            demoTelemetryShown = true
             simulator.start(scope, settings.demoScenario)
             return
         }
 
         simulator.stop()
+        if (demoTelemetryShown) {
+            demoTelemetryShown = false
+            uiState.resetTelemetry()
+        }
+        watchdog.reset()
         val epoch = sessionEpoch.incrementAndGet()
         connectionLoopJob?.cancel()
         connectionLoopJob = scope.launch {
@@ -956,7 +1098,7 @@ class CommaConnectionOrchestrator(
 
                 val cfg = activeSettings
                 adapter.reset()
-                watchdog.reset()
+                watchdog.beginSession()
                 eventDetector.reset()
                 safetyAudio.reset()
                 latestVideoBitmap.set(null)
@@ -978,6 +1120,8 @@ class CommaConnectionOrchestrator(
                     port = targetPort,
                 )
 
+                refreshPermissions(targetHost, targetPort)
+                if (!isActive || epoch != sessionEpoch.get()) return@launch
                 val streamType = uiState.snapshot().streamType
                 val includeVideo = !activeSettings.telemetryOnly
                 val connectSucceeded = try {
@@ -986,6 +1130,7 @@ class CommaConnectionOrchestrator(
                         port = targetPort,
                         camera = streamType.wireName,
                         includeVideo = includeVideo,
+                        includeMicrophone = listening,
                     )
                     synchronized(settingsLock) {
                         activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
@@ -993,6 +1138,8 @@ class CommaConnectionOrchestrator(
                     watchdog.connected()
                     true
                 } catch (e: Exception) {
+                    // Superseded while connecting: a newer session owns the client, so leave it alone.
+                    if (!isActive || epoch != sessionEpoch.get()) return@launch
                     logStatus("Connect failed ($targetHost:$targetPort): ${e.message ?: e.javaClass.simpleName}")
                     false
                 }
@@ -1023,6 +1170,7 @@ class CommaConnectionOrchestrator(
                             }
                             WatchdogAction.RESTART -> {
                                 logStatus("Telemetry stalled — restarting WebRTC session...")
+                                scheduleDriveEnd() // closing here silences the callback that would do it
                                 webRtcClient.close()
                                 break
                             }
@@ -1030,6 +1178,7 @@ class CommaConnectionOrchestrator(
                         }
                     } else if (System.currentTimeMillis() - handshakeStartedMs >= CONNECT_HANDSHAKE_TIMEOUT_MS) {
                         logStatus("WebRTC ICE handshake timed out — reconnecting...")
+                        scheduleDriveEnd()
                         webRtcClient.close()
                         break
                     }
@@ -1065,7 +1214,8 @@ class CommaConnectionOrchestrator(
             allowP2pSubnet = allowP2p,
             onProgress = { msg -> logStatus(msg) },
         )
-        if (discovered != null) {
+        val locked = discovered?.takeIf { it.source == "locked" }
+        if (discovered != null && locked == null) {
             logStatus("Found ${discovered.displayName} via ${discovered.source}")
             return discovered.host to settings.port
         }
@@ -1073,24 +1223,33 @@ class CommaConnectionOrchestrator(
         if (settings.fallbackToSavedHosts) {
             val savedHosts = settingsRepo.getSavedHosts()
             for (h in savedHosts) {
-                if (probeClient.probeWebrtcd(h.host, h.port, timeoutMs = 1200)) {
-                    logStatus("Connected via saved host ${h.name} (${h.host}:${h.port})")
+                if (probeClient.probeWebrtcdAsync(h.host, h.port, timeoutMs = 1200)) {
+                    logStatus("Connected via saved host ${h.host}:${h.port}")
                     return h.host to h.port
                 }
             }
         }
-        return null
+        return locked?.let { it.host to settings.port }
     }
 
     private fun scheduleReconnect(reason: String) {
         if (activeSettings.demoMode || clientRefCount.get() <= 0) return
         uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
         logStatus("$reason — scheduling reconnect")
-        reconnectNow()
+        // Called from WebRTC callbacks: reconnecting disposes the PeerConnection, which must not
+        // happen on its own callback thread. A stale epoch means someone already reconnected.
+        val epoch = sessionEpoch.get()
+        scope.launch {
+            synchronized(lifecycleLock) {
+                if (epoch == sessionEpoch.get()) reconnectNow()
+            }
+        }
     }
 
     private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
+        // Claiming a camera the video is not using would draw the lane lines for the wrong lens.
+        if (!activeSettings.demoMode && !apiClient.canSwitchCamera) return
 
         val desired = when {
             snap.legacyExperimental -> CameraStreamType.WIDE_ROAD
@@ -1132,6 +1291,30 @@ class CommaConnectionOrchestrator(
         simulator.stop()
         latestVideoBitmap.set(null)
         webRtcClient.close()
+        scheduleDriveEnd()
+        eventDetector.reset()
+        safetyAudio.reset()
+        navSpeechEngine.reset()
+        standstillStartMs.set(0L)
+        uiState.updateStandstillDuration(0)
+        uiState.updateDashcamBufferSec(rollingClipBuffer.bufferedSeconds())
+        lastInsightSampleMs.set(0L)
+    }
+
+    /**
+     * Reconnects are routine (newer webrtcd ends every session after five minutes), so a trip, its route
+     * and an automatic recording only end once the comma has stayed away for a while.
+     */
+    private fun scheduleDriveEnd() {
+        if (driveEndJob?.isActive == true) return
+        driveEndJob = scope.launch {
+            delay(DRIVE_END_GRACE_MS)
+            endDrive()
+            autoRecordSuppressed = false
+        }
+    }
+
+    private fun endDrive() {
         val endedTrip = driveInsights.markSessionEnded()
         if (endedTrip != null && activeSettings.vehicleLocationEnabled && tripRouteStore.activePointCount() >= 2) {
             tripRouteStore.finalizeTrip(
@@ -1139,27 +1322,29 @@ class CommaConnectionOrchestrator(
                 roadName = endedTrip.roadName,
                 modelName = endedTrip.drivingModel,
             )
+        } else {
+            tripRouteStore.discardActive()
         }
-        eventDetector.reset()
-        safetyAudio.reset()
-        navSpeechEngine.reset()
         comfortScorer.reset()
-        standstillStartMs.set(0L)
-        uiState.updateStandstillDuration(0)
-        uiState.updateDashcamBufferSec(rollingClipBuffer.bufferedSeconds())
-        lastInsightSampleMs.set(0L)
         if (autoStartedRecording && videoRecorder.isRecording()) {
-            stopRecordingAsync()
+            finishRecordingAsync()
         }
         autoStartedRecording = false
     }
 
     private fun stopEverything() {
+        listening = false
+        microphonePlayer.stop()
+        publishCabinAccess()
         stopConnectionWorkOnly()
+        driveEndJob?.cancel()
+        driveEndJob = null
+        endDrive()
+        scheduleDriveEnd() // opening another screen is not a new drive, so "stopped" stays stopped for a while
         wifiDirectController.stopGroup()
         safetyAudio.release()
         if (videoRecorder.isRecording()) {
-            stopRecordingAsync()
+            finishRecordingAsync()
         }
         if (browserViewServer.isRunning()) {
             browserViewServer.stop()
@@ -1209,6 +1394,9 @@ class CommaConnectionOrchestrator(
         private const val ROAD_CAM_MIN_SPEED_MS = 15.0
         private const val TAKEOVER_PAUSE_MS = 15_000L
         private const val CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000L
+        private const val DRIVE_END_GRACE_MS = 2L * 60L * 1000L
+        private const val HOLD_CHECK_INTERVAL_MS = 30_000L
+        private const val HOLD_IDLE_TIMEOUT_MS = 10L * 60L * 1000L
         private val LOG_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
     }
 }

@@ -83,6 +83,7 @@ data class CommaSettings(
     val wifiDirectPassphrase: String = DEFAULT_WIFI_DIRECT_PASS,
     val commaApSsid: String = "",
     val commaApPassphrase: String = "",
+    val accessKey: String = "",
 ) {
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
@@ -193,7 +194,7 @@ class CommaSettingsRepository(context: Context) {
             autoDiscover = prefs.getBoolean(KEY_AUTO_DISCOVER, true),
             demoMode = prefs.getBoolean(KEY_DEMO_MODE, false),
             isMetric = prefs.getBoolean(KEY_IS_METRIC, false),
-            cameraMode = runCatching { CameraMode.valueOf(camStr!!) }.getOrDefault(CameraMode.AUTO),
+            cameraMode = runCatching { CameraMode.valueOf(camStr!!) }.getOrDefault(CameraMode.AUTO).withoutDriver(),
             pathTheme = runCatching { PathColorTheme.valueOf(themeStr!!) }.getOrDefault(PathColorTheme.AUTOSPEED),
             showTelemetryBadges = prefs.getBoolean(KEY_SHOW_BADGES, true),
             displayProfile = prefs.getString(KEY_DISPLAY_PROFILE, CommaSettings.DISPLAY_STANDARD_800X480)
@@ -244,6 +245,7 @@ class CommaSettingsRepository(context: Context) {
                 ?.ifBlank { CommaSettings.DEFAULT_WIFI_DIRECT_PASS } ?: CommaSettings.DEFAULT_WIFI_DIRECT_PASS,
             commaApSsid = prefs.getString(KEY_COMMA_AP_SSID, "").orEmpty(),
             commaApPassphrase = prefs.getString(KEY_COMMA_AP_PASS, "").orEmpty(),
+            accessKey = prefs.getString(KEY_ACCESS_KEY, "").orEmpty(),
         )
     }
 
@@ -324,12 +326,30 @@ class CommaSettingsRepository(context: Context) {
             .putString(KEY_WIFI_DIRECT_PASS, next.wifiDirectPassphrase.trim().ifEmpty { CommaSettings.DEFAULT_WIFI_DIRECT_PASS })
             .putString(KEY_COMMA_AP_SSID, next.commaApSsid.trim())
             .putString(KEY_COMMA_AP_PASS, next.commaApPassphrase)
+            .putString(KEY_ACCESS_KEY, next.accessKey)
 
         if (!next.vehicleLocationEnabled) {
             editor.remove(KEY_PARKED_LOCATION)
         }
         editor.apply()
         next
+    }
+
+    // --- Hidden demo tools (this device only, so not part of settings backups) ---
+
+    fun isDemoUnlocked(): Boolean = prefs.getBoolean(KEY_DEMO_UNLOCKED, false)
+
+    fun setDemoUnlocked(unlocked: Boolean) {
+        prefs.edit().putBoolean(KEY_DEMO_UNLOCKED, unlocked).apply()
+    }
+
+    /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
+    fun browserViewKey(): String = synchronized(lock) {
+        prefs.getString(KEY_BROWSER_KEY, null) ?: run {
+            val random = java.security.SecureRandom()
+            String(CharArray(8) { BROWSER_KEY_ALPHABET[random.nextInt(BROWSER_KEY_ALPHABET.length)] })
+                .also { prefs.edit().putString(KEY_BROWSER_KEY, it).apply() }
+        }
     }
 
     // --- Saved Comma Hosts ---
@@ -525,6 +545,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_PORT = "webrtcd_port"
         private const val KEY_AUTO_DISCOVER = "auto_discover"
         private const val KEY_DEMO_MODE = "demo_mode"
+        private const val KEY_DEMO_UNLOCKED = "demo_unlocked"
         private const val KEY_IS_METRIC = "is_metric"
         private const val KEY_CAMERA_MODE = "camera_mode"
         private const val KEY_PATH_THEME = "path_theme"
@@ -568,6 +589,9 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_WIFI_DIRECT_PASS = "wifi_direct_passphrase"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"
         private const val KEY_COMMA_AP_PASS = "comma_ap_passphrase"
+        private const val KEY_ACCESS_KEY = "access_key"
+        private const val KEY_BROWSER_KEY = "browser_view_key"
+        private const val BROWSER_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789" // no 0/O or 1/I/L
         private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"

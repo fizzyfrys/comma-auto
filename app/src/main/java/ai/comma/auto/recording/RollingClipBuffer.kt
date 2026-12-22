@@ -46,6 +46,12 @@ class RollingClipBuffer(
     ) {
         if (jpegBytes.isEmpty() || jpegBytes.size.toLong() > maxBytes) return
         synchronized(lock) {
+            // After a disconnect or clock change, old frames would leave a long freeze inside the clip.
+            val sinceLastMs = nowMs - (frames.lastOrNull()?.timestampMs ?: nowMs)
+            if (sinceLastMs !in 0L..MAX_GAP_MS) {
+                frames.clear()
+                currentBytes = 0L
+            }
             while (frames.size >= maxFrames || currentBytes + jpegBytes.size.toLong() > maxBytes) {
                 val removed = frames.removeFirstOrNull() ?: break
                 currentBytes = (currentBytes - removed.jpegBytes.size.toLong()).coerceAtLeast(0L)
@@ -160,6 +166,10 @@ class RollingClipBuffer(
             val bufferInfo = MediaCodec.BufferInfo()
             val dstRect = RectF(0f, 0f, width.toFloat(), height.toFloat())
 
+            // Frames are encoded far faster than real time, so take each sample's time from its capture.
+            val capturedMs = ArrayList<Long>(captured.size)
+            var written = 0
+
             for (frame in captured) {
                 val bmp = BitmapFactory.decodeByteArray(frame.jpegBytes, 0, frame.jpegBytes.size) ?: continue
                 val canvas = runCatching { inputSurface.lockHardwareCanvas() }
@@ -171,14 +181,17 @@ class RollingClipBuffer(
                     inputSurface.unlockCanvasAndPost(canvas)
                     bmp.recycle()
                 }
-                val pair = drainEncoder(codec, muxer, bufferInfo, muxerStarted, trackIndex, endOfStream = false)
-                muxerStarted = pair.first
-                trackIndex = pair.second
+                capturedMs.add(frame.timestampMs)
+                val drained = drainEncoder(codec, muxer, bufferInfo, muxerStarted, trackIndex, capturedMs, written, endOfStream = false)
+                muxerStarted = drained.muxerStarted
+                trackIndex = drained.trackIndex
+                written = drained.written
             }
 
             runCatching { codec.signalEndOfInputStream() }
-            val pair = drainEncoder(codec, muxer, bufferInfo, muxerStarted, trackIndex, endOfStream = true)
-            muxerStarted = pair.first
+            muxerStarted = drainEncoder(
+                codec, muxer, bufferInfo, muxerStarted, trackIndex, capturedMs, written, endOfStream = true,
+            ).muxerStarted
             muxerStarted
         } finally {
             runCatching { codec?.stop() }
@@ -191,16 +204,21 @@ class RollingClipBuffer(
         }
     }
 
+    private class DrainResult(val muxerStarted: Boolean, val trackIndex: Int, val written: Int)
+
     private fun drainEncoder(
         codec: MediaCodec,
         muxer: MediaMuxer,
         bufferInfo: MediaCodec.BufferInfo,
         initialMuxerStarted: Boolean,
         initialTrackIndex: Int,
+        capturedMs: List<Long>,
+        initialWritten: Int,
         endOfStream: Boolean,
-    ): Pair<Boolean, Int> {
+    ): DrainResult {
         var muxerStarted = initialMuxerStarted
         var trackIndex = initialTrackIndex
+        var written = initialWritten
         val timeoutUs = if (endOfStream) 10_000L else 0L
         var loops = 0
         while (loops < 64) {
@@ -224,18 +242,31 @@ class RollingClipBuffer(
                     ) {
                         encodedData.position(bufferInfo.offset)
                         encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                        bufferInfo.presentationTimeUs = samplePtsUs(capturedMs, written)
                         muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                        written++
                     }
                     codec.releaseOutputBuffer(status, false)
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                 }
             }
         }
-        return muxerStarted to trackIndex
+        return DrainResult(muxerStarted, trackIndex, written)
     }
 
     companion object {
         const val DEFAULT_MAX_FRAMES = 80
+        private const val MAX_GAP_MS = 5_000L
         const val DEFAULT_MAX_BYTES = 6L * 1024L * 1024L
+
+        /** Strictly increasing sample time (µs from clip start) for the [index]-th encoded frame. */
+        internal fun samplePtsUs(capturedMs: List<Long>, index: Int): Long {
+            var pts = 0L
+            for (i in 1..index) {
+                val raw = capturedMs.getOrNull(i)?.let { (it - capturedMs.first()) * 1000L } ?: 0L
+                pts = maxOf(raw, pts + 1_000L)
+            }
+            return pts
+        }
     }
 }

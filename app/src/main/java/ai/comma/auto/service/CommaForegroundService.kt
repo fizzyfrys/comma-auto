@@ -21,6 +21,11 @@ class CommaForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDestroy() {
+        inForeground = false
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val orchestrator = CommaAutoApp.orchestrator(this)
         when (intent?.action) {
@@ -38,7 +43,15 @@ class CommaForegroundService : Service() {
 
         ensureChannel()
         val notification = buildNotification(recording, browserUrl)
-        startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        try {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            inForeground = true
+        } catch (_: IllegalStateException) {
+            // Android 12+ refuses background starts, and Android 15+ once the daily dataSync
+            // allowance is used up. Recording continues while the app is visible.
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!recording && browserUrl.isNullOrBlank()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -87,9 +100,9 @@ class CommaForegroundService : Service() {
             else -> getString(R.string.fgs_title_browser)
         }
         val text = when {
-            recording && !browserUrl.isNullOrBlank() -> getString(R.string.fgs_text_both, browserUrl)
+            recording && !browserUrl.isNullOrBlank() -> getString(R.string.fgs_text_both, browserUrl?.substringBefore("/?"))
             recording -> getString(R.string.fgs_text_rec)
-            else -> browserUrl.orEmpty()
+            else -> browserUrl.orEmpty().substringBefore("/?") // the key stays off the lock screen
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -124,16 +137,24 @@ class CommaForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "comma_auto_active"
         private const val NOTIF_ID = 4102
+
+        @Volatile
+        private var inForeground = false
+
         const val ACTION_STOP_RECORDING = "ai.comma.auto.action.STOP_RECORDING"
         const val ACTION_STOP_BROWSER = "ai.comma.auto.action.STOP_BROWSER"
 
         fun sync(context: Context, recording: Boolean, browserUrl: String?) {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, CommaForegroundService::class.java)
-            if (!recording && browserUrl.isNullOrBlank()) {
-                runCatching { appCtx.stopService(intent) }
+            if (inForeground) {
+                // Already promoted, so a plain start is enough; it refreshes or stops the service itself.
+                runCatching { appCtx.startService(intent) }
                 return
             }
+            // Never stop a service whose startForeground() is still pending: Android kills the app for
+            // that. onStartCommand() stops it when it finds nothing left to do.
+            if (!recording && browserUrl.isNullOrBlank()) return
             runCatching {
                 appCtx.startForegroundService(intent)
             }

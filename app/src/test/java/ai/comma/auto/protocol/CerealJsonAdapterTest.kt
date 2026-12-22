@@ -336,4 +336,32 @@ class CerealJsonAdapterTest {
         assertEquals("mici", state.snapshot().deviceType)
         assertEquals(48.0, state.snapshot().maxTempC, 1e-6)
     }
+
+    @Test
+    fun passesMicrophoneSoundOn() {
+        val heard = mutableListOf<Pair<List<Byte>, Int>>()
+        val adapter = CerealJsonAdapter(onMicrophone = { pcm, rate -> heard += pcm.toList() to rate })
+        adapter.apply(OpenpilotUiState(), """{"type":"rawAudioData","data":{"pcm16":"AQACAA==","sampleRate":16000}}""")
+        assertEquals(listOf(listOf<Byte>(1, 0, 2, 0) to 16_000), heard)
+    }
+
+    @Test
+    fun readsCurrentOpenpilotFieldNames() {
+        val state = ai.comma.auto.model.OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        adapter.apply(
+            state,
+            """{"type":"driverMonitoringState","data":{"activePolicy":"vision","visionPolicyState":{"awarenessPercent":95,"isDistracted":true,"faceDetected":true,"alwaysOnSleep":{"warning":true}}}}""",
+        )
+        assertTrue(state.snapshot().dmSleepWarning)
+
+        assertEquals("green", adapter.parseThermalStatus("ok"))
+        assertEquals("red", adapter.parseThermalStatus("overheated"))
+        assertEquals("danger", adapter.parseThermalStatus("critical"))
+
+        adapter.apply(state, """{"type":"gpsLocation","data":{"hasFix":true,"latitude":37.0,"longitude":-122.0}}""")
+        adapter.apply(state, """{"type":"gpsLocationExternal","data":{"hasFix":false,"latitude":0.0,"longitude":0.0}}""")
+        assertTrue(state.snapshot().gpsFix)
+        assertEquals(37.0, state.snapshot().gpsLat, 1e-9)
+    }
 }
