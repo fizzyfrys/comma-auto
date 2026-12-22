@@ -81,15 +81,15 @@ Follow [INSTALL.md](INSTALL.md) to install the app, enable streaming on the comm
 1. Android Auto **⋮ → Start head unit server**.
 2. `adb forward tcp:5277 tcp:5277`
 3. Run `$ANDROID_HOME/extras/google/auto/desktop-head-unit`
-4. Turn on the [hidden demo mode](INSTALL.md#try-it-without-a-comma) on the phone and open CommaAuto to confirm the surface renders. Then tap **Live** with the comma on the same network and confirm real video.
+4. Turn on the [hidden demo mode](INSTALL.md#try-it-without-a-comma) on the phone and open CommaAuto to confirm the surface renders. Then tap **Exit demo** on the phone, with the comma on the same network, and confirm real video.
 
 ### 4b. In the car, parked, ignition on
 Check each item:
 
 - [ ] CommaAuto shows up in the Android Auto launcher
 - [ ] The road camera fills the screen (with **Video framing → Fill Screen**) and HUD lines line up with the lanes
-- [ ] The video FPS pill reads about **15–20 fps** (turn it on with **Setup → Display & HUD → More → Telemetry pills**)
-- [ ] Tapping **Reconnect** in the side strip brings video back within about 5 s
+- [ ] The video FPS pill reads about **15–20 fps** (turn it on with **Setup → Display → Extra HUD items → Connection details**)
+- [ ] If the picture is lost, **Reconnect** appears in the side strip and brings it back within about 5 s
 - [ ] Switching to Google Maps or Spotify and back resumes video right away
 - [ ] Opening Spotify in split-screen (Coolwalk) shrinks the HUD to fit the tile
 
@@ -102,12 +102,12 @@ If every box is checked, the setup works in your car.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | CommaAuto **not in the launcher** | Unknown sources is off, or the launcher hasn't refreshed | [INSTALL.md](INSTALL.md) step 4 again; check **Customize launcher**; reconnect the phone; as a last resort, clear the Android Auto app's cache |
-| App shows but **only a dark screen with "Discovering…"** | Phone can't reach the comma | Check that both are on the same network; enter the comma IP manually under **Saved Hosts** |
+| App shows but **only a dark screen with "Discovering…"** | Phone can't reach the comma | Check that both are on the same network; enter the comma IP address on the **Device** tab |
 | **HUD and telemetry work, but no camera image** | `stream_encoderd` isn't running onroad | Turn the car off and repeat [INSTALL.md](INSTALL.md) step 2 |
 | `POST /stream` **HTTP 500** in the companion log | An older app version, or an unsupported openpilot version | Update CommaAuto, then run the script's `check` command from [INSTALL.md](INSTALL.md) |
 | Video drops when **wireless** AA connects | Phone joined the comma's Wi-Fi | Use the phone's hotspot instead |
 | "Another viewer took over" | comma connect / another phone is streaming | Close the other viewer; CommaAuto retries after 15 s |
-| Video is choppy (under 10 fps) | Weak 2.4 GHz hotspot or an older phone | Switch the hotspot to 5 GHz; use **Cam: Road** instead of Wide |
+| Video is choppy (under 10 fps) | Weak 2.4 GHz hotspot or an older phone | Switch the hotspot to 5 GHz; pick the **Road** camera instead of Wide |
 | App closes or restarts on the head unit | Please report it | Grab `adb logcat -s CarSurfaceRenderer AndroidRuntime` and open a GitHub issue |
 
 ---

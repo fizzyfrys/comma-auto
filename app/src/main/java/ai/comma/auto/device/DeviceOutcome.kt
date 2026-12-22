@@ -1,0 +1,89 @@
+package ai.comma.auto.device
+
+import ai.comma.auto.R
+import androidx.annotation.StringRes
+
+enum class CarState { PARKED, DRIVING, UNKNOWN }
+
+enum class Autostart {
+    OFF,
+    ON,
+    /** The comma restarted while streaming, so the script waits for a manual start. */
+    PAUSED,
+}
+
+data class StreamerInfo(
+    val installed: Boolean,
+    val running: Boolean = false,
+    val autostart: Autostart = Autostart.OFF,
+    /** Read only: these can be changed on the comma itself and nowhere else. */
+    val driverViewAllowed: Boolean = false,
+    val soundAllowed: Boolean = false,
+    /** False when the comma has another version of the script than the one in this app. */
+    val matchesApp: Boolean = false,
+)
+
+data class DeviceInfo(
+    val car: CarState,
+    val version: String?,
+    val branch: String?,
+    /** The comma's own summary, such as "0.10.3 / release-tizi / 1a2b3c4 / Dec 01". */
+    val description: String?,
+    val freeBytes: Long?,
+    val totalBytes: Long?,
+    /** Hottest processor core. */
+    val temperatureC: Int?,
+    val update: UpdateInfo,
+    /** False also when the comma has never saved the setting, which it treats as off. */
+    val settings: Map<DeviceSetting, Boolean>,
+    val streamer: StreamerInfo?,
+)
+
+data class UpdateInfo(
+    /** The comma's own words, such as "idle" or "checking...". */
+    val state: String?,
+    val available: Boolean,
+    /** Ready to install with the next reboot. */
+    val downloaded: Boolean,
+)
+
+/** The key phones pair with. Printing the object does not reveal it. */
+class AccessKey internal constructor(val value: String) {
+    override fun toString(): String = "AccessKey(hidden)"
+    override fun equals(other: Any?): Boolean = other is AccessKey && other.value == value
+    override fun hashCode(): Int = value.hashCode()
+}
+
+enum class DeviceProblem(@StringRes val label: Int) {
+    NO_SSH_KEY(R.string.device_problem_no_ssh_key),
+    UNREACHABLE(R.string.device_problem_unreachable),
+    LOGIN_REFUSED(R.string.device_problem_login),
+    /** The action may or may not have happened; read the status before trying again. */
+    INTERRUPTED(R.string.device_problem_interrupted),
+    /** The streaming script said no. The detail is its own explanation. */
+    STREAMER_REFUSED(R.string.device_problem_streamer),
+    UPDATER_OFF(R.string.device_problem_updater),
+    WRITE_FAILED(R.string.device_problem_write),
+    /** The command ran, but reading the result back did not show the change. */
+    NOT_CONFIRMED(R.string.device_problem_not_confirmed),
+}
+
+sealed interface DeviceOutcome {
+    data class Info(val info: DeviceInfo) : DeviceOutcome
+
+    /** [accessKey] is there after a start or a new key, for pairing this phone without a QR code. */
+    data class Streamer(val info: StreamerInfo, val accessKey: AccessKey? = null) : DeviceOutcome
+    data object Rebooting : DeviceOutcome
+    data class Update(val info: UpdateInfo) : DeviceOutcome
+    data class SettingChanged(val setting: DeviceSetting, val on: Boolean) : DeviceOutcome
+
+    /** Refused by the comma, with nothing changed by the refused step. */
+    data class NotParked(val car: CarState) : DeviceOutcome
+
+    /** First contact: show [key]'s fingerprint, and call [DeviceControl.trust] only if the user agrees. */
+    data class ConfirmComma(val key: HostKey) : DeviceOutcome
+
+    /** Not the comma that was trusted before. Nothing was sent to it. */
+    data class DifferentComma(val trusted: HostKey?, val found: HostKey) : DeviceOutcome
+    data class Failed(val problem: DeviceProblem, val detail: String? = null) : DeviceOutcome
+}

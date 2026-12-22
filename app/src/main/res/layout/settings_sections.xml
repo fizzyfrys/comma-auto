@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <LinearLayout
+        android:id="@+id/sectionSounds"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAudioCopilotMode"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchSpokenNav"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_spoken_nav" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOverspeedTolerance"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/overspeed_note" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sectionRecording"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchAutoRecord"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_auto_record_drive" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchDashcamLoop"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_dashcam_loop" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchAutoStarEvent"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_auto_star_event" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStorageLimit"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sectionUnits"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchMetric"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_metric" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnClockMode"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sectionPrivacy"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchVehicleLocation"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_vehicle_location" />
+
+        <TextView
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privacy_location_note" />
+
+        <TextView
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privacy_comma_note" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sectionBackup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_note" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBackupShare"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_share" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBackupCopy"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_copy" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBackupRestore"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_restore" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/sectionHelp"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnInstallGuide"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/action_install_guide" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchDemoMode"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/switch_demo_mode" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDemoScenario"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnExportBundle"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/action_export_bundle" />
+
+        <TextView
+            style="@style/Text.CommaAuto.Section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/section_diagnostics" />
+
+        <TextView
+            android:id="@+id/diagnosticsSummary"
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/diagnostics_default" />
+
+        <TextView
+            android:id="@+id/connectionLogText"
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="@string/connection_log_waiting"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/txtVersion"
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+    </LinearLayout>
+</merge>

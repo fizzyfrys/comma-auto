@@ -13,8 +13,25 @@ All notable changes to **CommaAuto** are documented in this file.
 - Works with openpilot `release3` and sunnypilot 0.11, which previously rejected every connection.
 - Hidden demo mode: tap the app title seven times. Simulated data is always labelled.
 - One [install guide](docs/INSTALL.md).
+- **Beta, not yet tested on a real comma.** In the new Device tab:
+  - A status card shows whether the comma streams, needs a key, or has its files open to the network.
+  - Drives on the comma can be browsed and downloaded (sunnypilot with copyparty on, parked).
+  - Set up and manage sets up streaming over SSH step by step, pairs the phone, and shows software, storage and temperature. It can also reboot the comma, check for updates and change metric units. The comma refuses every change unless it reports that the car is off.
+
+### Changed
+- **Beta: the phone app has four new tabs**: Drive, Library, Device and Settings. Connect is now in Device, the HUD options are in Settings under Display, and the demo controls are in Settings under Help.
+- The Drive tab shows one status line that says what is wrong and offers the next step. Less used actions are under ⋮. Record, Mark and Save last 20 s need a live or demo picture.
+- Android Auto: Mark, Save clip, Camera and Setup at the top; Layout and Record at the side, with Reconnect only when needed. Setup has fewer, clearer screens, and rare settings can only be changed while parked. Swipe and pinch gestures were removed because Android Auto never passed them on.
+- Plainer wording, larger touch targets and text, and better contrast on every phone screen. Drawn views and icons have descriptions for screen readers.
+- HUD options open a list with the current value marked, instead of changing on each tap. A style shows as "Custom" once you change something in it.
+- Deleting a recording or snapshot asks first. The storage limit is picked from a list.
+- "Save last 20 s" offers to turn the buffer on when it is off.
+- The notification permission is asked for once, when you first record or open Browser view.
 
 ### Fixed
+- Screens stay clear of the status bar, navigation bar, camera cutout and keyboard, including on Android 15 and newer.
+- Text in the Details view no longer overlaps or runs out of its card.
+- On a phone held sideways, the Drive and HUD controls can be reached.
 - Lane lines, path and lead marker now line up with the video; turn arrows point the right way.
 - A dropped connection in Browser View no longer crashes the app.
 - Recording and Browser View continue when the screen is off, and stop after 10 minutes without a comma.

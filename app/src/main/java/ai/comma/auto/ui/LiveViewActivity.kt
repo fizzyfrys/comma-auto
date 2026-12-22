@@ -3,7 +3,9 @@ package ai.comma.auto.ui
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.HudLayout
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import android.app.Dialog
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,10 +21,11 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -35,7 +38,7 @@ import kotlin.math.abs
 
 /**
  * Dedicated full-screen HUD & telemetry dashboard viewer with Picture-in-Picture (PiP),
- * Live Copy MP4 recording toggle, Browser View server toggle, and RiView-style 4-card Details mode.
+ * recording and Browser view toggles, and the RiView-style card Details mode.
  */
 class LiveViewActivity : AppCompatActivity() {
 
@@ -45,6 +48,7 @@ class LiveViewActivity : AppCompatActivity() {
     private lateinit var detailsDashboardView: DetailsDashboardView
     private lateinit var txtLiveStatusPill: TextView
     private lateinit var controlsOverlay: View
+    private lateinit var btnLiveExit: View
 
     private lateinit var btnLiveCam: MaterialButton
     private lateinit var btnLiveLayout: MaterialButton
@@ -60,6 +64,8 @@ class LiveViewActivity : AppCompatActivity() {
     private var detailsMode: Boolean = false
     private var controlsVisible: Boolean = true
     private var hasStartedClient: Boolean = false
+    private var openDialog: Dialog? = null
+    private val notifications = NotificationPrompt(this)
 
     private val hideControlsRunnable = Runnable {
         if (!isInPictureInPictureMode) {
@@ -81,6 +87,8 @@ class LiveViewActivity : AppCompatActivity() {
         detailsDashboardView = findViewById(R.id.detailsDashboardView)
         txtLiveStatusPill = findViewById(R.id.txtLiveStatusPill)
         controlsOverlay = findViewById(R.id.controlsOverlay)
+        btnLiveExit = findViewById(R.id.btnLiveExit)
+        keepOverlaysClearOfCutouts()
 
         btnLiveCam = findViewById(R.id.btnLiveCam)
         btnLiveLayout = findViewById(R.id.btnLiveLayout)
@@ -115,7 +123,7 @@ class LiveViewActivity : AppCompatActivity() {
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
                     orchestrator.bookmarkMoment()
-                    Toast.makeText(this@LiveViewActivity, "★ Moment bookmarked", Toast.LENGTH_SHORT).show()
+                    toast(R.string.msg_marked)
                     refreshOverlayLabels()
                     return true
                 }
@@ -128,7 +136,7 @@ class LiveViewActivity : AppCompatActivity() {
                 ): Boolean {
                     if (abs(velocityX) > 450f && abs(velocityX) > abs(velocityY) * 1.4f) {
                         val next = orchestrator.cycleHudLayout()
-                        Toast.makeText(this@LiveViewActivity, "HUD Layout: ${next.displayName}", Toast.LENGTH_SHORT).show()
+                        toast(R.string.msg_layout_fmt, getString(next.labelRes))
                         refreshOverlayLabels()
                         return true
                     }
@@ -142,25 +150,30 @@ class LiveViewActivity : AppCompatActivity() {
             val url = orchestrator.uiState.snapshot().browserViewUrl
             if (!url.isNullOrBlank()) {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("CommaAuto Browser View URL", url))
-                Toast.makeText(this, "Copied $url", Toast.LENGTH_SHORT).show()
+                cm?.setPrimaryClip(ClipData.newPlainText(getString(R.string.action_browser), url))
+                toast(R.string.msg_address_copied)
             }
         }
 
         btnLiveCam.setOnClickListener {
-            orchestrator.cycleCameraMode()
-            refreshOverlayLabels()
-            scheduleControlsHide()
+            openDialog(showCameraChoices(orchestrator) { refreshOverlayLabels() })
         }
 
         btnLiveLayout.setOnClickListener {
-            orchestrator.cycleHudLayout()
-            if (detailsMode) {
-                detailsMode = false
-                applyModeVisibility()
-            }
-            refreshOverlayLabels()
-            scheduleControlsHide()
+            openDialog(
+                showChoices(
+                    R.string.label_layout,
+                    HudLayout.entries,
+                    // Details replaces the layout, so any choice there has to count as a change.
+                    orchestrator.currentSettings().hudLayout.takeUnless { detailsMode },
+                    { getString(it.labelRes) },
+                ) { layout ->
+                    orchestrator.updateSettings { it.copy(hudLayout = layout) }
+                    detailsMode = false
+                    applyModeVisibility()
+                    refreshOverlayLabels()
+                },
+            )
         }
 
         btnLiveDetails.setOnClickListener {
@@ -171,12 +184,7 @@ class LiveViewActivity : AppCompatActivity() {
         }
 
         btnLiveRecord.setOnClickListener {
-            val started = orchestrator.toggleRecording()
-            Toast.makeText(
-                this,
-                if (started) "Recording Live Copy MP4…" else "Saving Live Copy MP4…",
-                Toast.LENGTH_SHORT,
-            ).show()
+            toggleRecording(orchestrator, notifications)
             refreshOverlayLabels()
             scheduleControlsHide()
         }
@@ -186,19 +194,14 @@ class LiveViewActivity : AppCompatActivity() {
         }
 
         btnLiveBrowser.setOnClickListener {
-            val url = orchestrator.toggleBrowserView()
-            Toast.makeText(
-                this,
-                if (url != null) "Browser View active: $url" else "Browser View stopped",
-                Toast.LENGTH_LONG,
-            ).show()
+            toggleBrowserView(orchestrator, notifications)
             refreshOverlayLabels()
             scheduleControlsHide()
         }
 
         btnLiveBookmark.setOnClickListener {
             orchestrator.bookmarkMoment()
-            Toast.makeText(this, "★ Moment bookmarked", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_marked)
             refreshOverlayLabels()
             scheduleControlsHide()
         }
@@ -208,25 +211,16 @@ class LiveViewActivity : AppCompatActivity() {
                 val snap = withContext(Dispatchers.IO) {
                     orchestrator.captureHudSnapshot(exportToGallery = false)
                 }
-                val msg = if (snap != null) "Saved ${snap.fileName}" else "Snapshot failed"
-                Toast.makeText(this@LiveViewActivity, msg, Toast.LENGTH_SHORT).show()
+                toast(if (snap != null) R.string.msg_snapshot_saved else R.string.msg_snapshot_failed)
             }
             scheduleControlsHide()
         }
 
         btnLiveSaveLoop.setOnClickListener {
-            orchestrator.saveDashcamLoopClipAsync("Live View") { clip ->
-                val msg = if (clip != null) {
-                    "Saved ${clip.durationSec}s dashcam loop"
-                } else {
-                    "Buffer empty — enable Dashcam Loop during stream"
-                }
-                Toast.makeText(this@LiveViewActivity, msg, Toast.LENGTH_SHORT).show()
-            }
-            scheduleControlsHide()
+            openDialog(saveLastSeconds(orchestrator, "Live View") { refreshOverlayLabels() })
         }
 
-        findViewById<MaterialButton>(R.id.btnLiveExit).setOnClickListener {
+        btnLiveExit.setOnClickListener {
             finish()
         }
 
@@ -259,8 +253,20 @@ class LiveViewActivity : AppCompatActivity() {
         }
     }
 
+    override fun onDestroy() {
+        openDialog?.dismiss()
+        super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // A dialog can bring the system bars back.
+        if (hasFocus && !isInPictureInPictureMode) applyImmersiveMode()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (notifications.isShowing) return // the permission question also counts as leaving
         val snap = orchestrator.uiState.snapshot()
         val shouldPip = snap.isConnected ||
             snap.phase == ConnectionPhase.DEMO_SIMULATION ||
@@ -280,6 +286,8 @@ class LiveViewActivity : AppCompatActivity() {
             handler.removeCallbacks(hideControlsRunnable)
             controlsOverlay.visibility = View.GONE
             txtLiveStatusPill.visibility = View.GONE
+            btnLiveExit.visibility = View.GONE
+            openDialog?.dismiss()
             liveHudView.visibility = View.VISIBLE
             detailsDashboardView.visibility = View.GONE
         } else {
@@ -291,7 +299,7 @@ class LiveViewActivity : AppCompatActivity() {
 
     private fun enterPipIfSupported() {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            Toast.makeText(this, "Picture-in-Picture unavailable on this device", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_pip_unavailable)
             return
         }
         val params = PictureInPictureParams.Builder()
@@ -316,6 +324,7 @@ class LiveViewActivity : AppCompatActivity() {
         val vis = if (visible) View.VISIBLE else View.GONE
         controlsOverlay.visibility = vis
         txtLiveStatusPill.visibility = vis
+        btnLiveExit.visibility = vis
         if (visible) {
             refreshOverlayLabels()
             scheduleControlsHide()
@@ -326,8 +335,36 @@ class LiveViewActivity : AppCompatActivity() {
 
     private fun scheduleControlsHide() {
         handler.removeCallbacks(hideControlsRunnable)
-        if (!isInPictureInPictureMode && controlsVisible) {
-            handler.postDelayed(hideControlsRunnable, AUTO_HIDE_MS)
+        if (isInPictureInPictureMode || !controlsVisible) return
+        val accessibility = getSystemService(AccessibilityManager::class.java)
+        if (accessibility.isTouchExplorationEnabled) return // a screen reader user could not find them again
+        val delayMs = accessibility.getRecommendedTimeoutMillis(AUTO_HIDE_MS, AccessibilityManager.FLAG_CONTENT_CONTROLS)
+        handler.postDelayed(hideControlsRunnable, delayMs.toLong())
+    }
+
+    /** Keeps the controls on screen until [dialog] closes. */
+    private fun openDialog(dialog: Dialog?) {
+        if (dialog == null) {
+            scheduleControlsHide()
+            return
+        }
+        handler.removeCallbacks(hideControlsRunnable)
+        openDialog = dialog
+        dialog.setOnDismissListener {
+            openDialog = null
+            scheduleControlsHide()
+        }
+    }
+
+    /** The picture fills the screen; only text and buttons move away from the camera cutout and any visible bars. */
+    private fun keepOverlaysClearOfCutouts() {
+        val overlays = findViewById<View>(R.id.liveOverlays)
+        ViewCompat.setOnApplyWindowInsetsListener(liveViewRoot) { _, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            overlays.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            liveHudView.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            detailsDashboardView.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            WindowInsetsCompat.CONSUMED
         }
     }
 
@@ -336,8 +373,10 @@ class LiveViewActivity : AppCompatActivity() {
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
 
-        btnLiveCam.text = getString(R.string.label_cam_fmt, settings.cameraMode.displayName)
-        btnLiveLayout.text = getString(R.string.label_hud_fmt, settings.hudLayout.displayName)
+        liveHudView.describe(R.string.desc_live_view, snap)
+        detailsDashboardView.describe(R.string.desc_details, snap)
+        btnLiveCam.text = getString(R.string.setting_value_fmt, getString(R.string.label_camera), getString(settings.cameraMode.labelRes))
+        btnLiveLayout.text = getString(R.string.setting_value_fmt, getString(R.string.label_layout), getString(settings.hudLayout.labelRes))
         btnLiveDetails.text = getString(
             if (detailsMode) R.string.action_hud_view else R.string.action_details,
         )
@@ -347,7 +386,7 @@ class LiveViewActivity : AppCompatActivity() {
             getString(R.string.action_record)
         }
         btnLiveRecord.setTextColor(
-            getColor(if (snap.isRecording) R.color.comma_red else R.color.comma_text_primary),
+            getColor(if (snap.isRecording) R.color.comma_red_text else R.color.comma_text_primary),
         )
         btnLiveBrowser.text = getString(
             if (snap.browserViewUrl != null) R.string.action_browser_on else R.string.action_browser,
@@ -362,7 +401,7 @@ class LiveViewActivity : AppCompatActivity() {
         }
 
         val parts = mutableListOf<String>()
-        parts += snap.phase.label.uppercase(java.util.Locale.US)
+        parts += getString(snap.statusRes())
         if (snap.videoFps > 0 || snap.telemetryFps > 0) {
             parts += getString(R.string.live_fps_hz_fmt, snap.videoFps, snap.telemetryFps)
         }
@@ -370,7 +409,7 @@ class LiveViewActivity : AppCompatActivity() {
             parts += getString(R.string.live_rtt_fmt, snap.linkStats.rttMs)
         }
         if (snap.isRecording) {
-            parts += getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
+            parts += getString(R.string.live_recording_fmt, snap.recordingDurationSec)
         }
         if (snap.browserViewUrl != null) {
             parts += getString(R.string.live_web_pill_fmt, snap.browserViewUrl)
@@ -388,7 +427,7 @@ class LiveViewActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_DETAILS_MODE = "extra_details_mode"
-        private const val AUTO_HIDE_MS = 4_500L
+        private const val AUTO_HIDE_MS = 4_500
 
         fun createIntent(context: Context, detailsMode: Boolean = false): Intent {
             return Intent(context, LiveViewActivity::class.java).apply {

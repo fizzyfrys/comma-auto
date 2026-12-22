@@ -31,6 +31,7 @@ import ai.comma.auto.simulation.DemoTelemetrySimulator
 import ai.comma.auto.webrtc.WebRtcListener
 import ai.comma.auto.webrtc.WebRtcStreamClient
 import ai.comma.auto.webrtc.WebrtcdApiClient
+import ai.comma.auto.webrtc.WebrtcdException
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
@@ -180,6 +181,10 @@ class CommaConnectionOrchestrator(
 
     @Volatile
     private var listening = false
+    /** Why the app is still trying to connect, or null while the first try runs and once connected. */
+    @Volatile
+    var connectProblem: ConnectProblem? = null
+        private set
     private val sessionEpoch = AtomicInteger(0)
     private var connectionLoopJob: Job? = null
     private var networkCallbackRegistered = false
@@ -278,6 +283,18 @@ class CommaConnectionOrchestrator(
     }
 
     fun currentSettings(): CommaSettings = activeSettings
+
+    /** The comma's address as far as the app knows it, without looking for it. Null before the first connection. */
+    fun knownHost(): String? {
+        val snap = uiState.snapshot()
+        val settings = activeSettings
+        return listOfNotNull(
+            snap.activeHost.takeIf { snap.phase == ConnectionPhase.CONNECTED },
+            settings.manualHost,
+            settings.lastKnownHost,
+            settingsRepo.getSavedHosts().firstOrNull()?.host,
+        ).firstOrNull { it.isNotBlank() }
+    }
 
     fun currentVideoBitmap(): Bitmap? = latestVideoBitmap.get()
 
@@ -383,6 +400,13 @@ class CommaConnectionOrchestrator(
         updateSettings { it.copy(cameraMode = next) }
         logStatus("Camera mode -> ${next.displayName}")
         return next
+    }
+
+    /** Ignored for the driver camera unless the comma still allows it; permission can end while a menu is open. */
+    fun setCameraMode(mode: CameraMode) {
+        if (mode == CameraMode.DRIVER && !permissions.driverCamera) return
+        updateSettings { it.copy(cameraMode = mode) }
+        logStatus("Camera mode -> ${mode.displayName}")
     }
 
     fun cyclePathTheme(): PathColorTheme {
@@ -1079,6 +1103,7 @@ class CommaConnectionOrchestrator(
         }
 
         simulator.stop()
+        connectProblem = null
         if (demoTelemetryShown) {
             demoTelemetryShown = false
             uiState.resetTelemetry()
@@ -1106,6 +1131,7 @@ class CommaConnectionOrchestrator(
 
                 val target = resolveTargetHost(cfg)
                 if (target == null) {
+                    connectProblem = ConnectProblem.NOT_FOUND
                     uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = cfg.port)
                     logStatus("comma device not found on LAN; retrying in 4s...")
                     delay(4_000L)
@@ -1136,10 +1162,16 @@ class CommaConnectionOrchestrator(
                         activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
                     }
                     watchdog.connected()
+                    connectProblem = null
                     true
                 } catch (e: Exception) {
                     // Superseded while connecting: a newer session owns the client, so leave it alone.
                     if (!isActive || epoch != sessionEpoch.get()) return@launch
+                    connectProblem = if ((e as? WebrtcdException)?.isKeyProblem == true) {
+                        ConnectProblem.ACCESS_KEY
+                    } else {
+                        ConnectProblem.NO_ANSWER
+                    }
                     logStatus("Connect failed ($targetHost:$targetPort): ${e.message ?: e.javaClass.simpleName}")
                     false
                 }

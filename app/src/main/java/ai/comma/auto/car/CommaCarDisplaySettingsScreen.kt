@@ -1,6 +1,10 @@
 package ai.comma.auto.car
 
+import ai.comma.auto.R
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.ui.labelRes
+import ai.comma.auto.ui.matchingPreset
+import androidx.annotation.StringRes
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -16,78 +20,35 @@ class CommaCarDisplaySettingsScreen(
 
     override fun onGetTemplate(): Template {
         val settings = orchestrator.currentSettings()
-
-        val presetRow = Row.Builder()
-            .setTitle("HUD Preset")
-            .addText("${settings.activePreset.displayName}")
-            .addText("Highway / Pro / SunnyPilot / Stealth / City Wide")
-            .setOnClickListener {
-                orchestrator.cyclePreset()
-                invalidate()
-            }
-            .build()
-
-        val themeRow = Row.Builder()
-            .setTitle("Path Theme")
-            .addText("${settings.pathTheme.displayName}")
-            .addText("1.0 Autospeed accel / Stock Green / Sunny Cyan / Rainbow")
-            .setOnClickListener {
-                orchestrator.cyclePathTheme()
-                invalidate()
-            }
-            .build()
-
-        val layoutRow = Row.Builder()
-            .setTitle("HUD Layout")
-            .addText("${settings.hudLayout.displayName}")
-            .addText("Full / Detailed (RiView cards) / Minimal (core safety)")
-            .setOnClickListener {
-                orchestrator.cycleHudLayout()
-                invalidate()
-            }
-            .build()
-
-        val speedLimitRow = Row.Builder()
-            .setTitle("Speed Limit Sign")
-            .addText("${settings.speedLimitStyle.displayName}")
-            .addText("Auto / US MUTCD / Canada MAX / EU Vienna / Off")
-            .setOnClickListener {
-                orchestrator.cycleSpeedLimitStyle()
-                invalidate()
-            }
-            .build()
-
-        val sunnypilotRow = Row.Builder()
-            .setTitle("sunnypilot & Dashcam…")
-            .addText("Save 20s clip, Loop Buffer, Audio Co-Pilot, Blendful")
-            .setBrowsable(true)
-            .setOnClickListener {
-                screenManager.push(CommaCarSunnypilotScreen(carContext, orchestrator))
-            }
-            .build()
-
-        val moreRow = Row.Builder()
-            .setTitle("More HUD & Capture…")
-            .addText("Framing, Night Dim, openpilot Mode, Lead Style, REC, Browser")
-            .setBrowsable(true)
-            .setOnClickListener {
-                screenManager.push(CommaCarMoreSettingsScreen(carContext, orchestrator))
-            }
-            .build()
-
         val list = ItemList.Builder()
-            .addItem(presetRow)
-            .addItem(themeRow)
-            .addItem(layoutRow)
-            .addItem(speedLimitRow)
-            .addItem(sunnypilotRow)
-            .addItem(moreRow)
+            .addItem(cycle(R.string.label_style, settings.matchingPreset()?.labelRes ?: R.string.style_custom) { orchestrator.cyclePreset() })
+            .addItem(cycle(R.string.label_layout, settings.hudLayout.labelRes) { orchestrator.cycleHudLayout() })
+            .addItem(cycle(R.string.label_path, settings.pathTheme.labelRes) { orchestrator.cyclePathTheme() })
+            .addItem(cycle(R.string.label_sign, settings.speedLimitStyle.labelRes) { orchestrator.cycleSpeedLimitStyle() })
+            .addItem(link(R.string.car_hud_extras, R.string.car_hud_extras_text) { CommaCarSunnypilotScreen(carContext, orchestrator) })
+            .addItem(link(R.string.action_more, R.string.car_more_text) { CommaCarMoreSettingsScreen(carContext, orchestrator) })
             .build()
 
         return ListTemplate.Builder()
             .setHeaderAction(Action.BACK)
-            .setTitle("HUD & Display Options")
+            .setTitle(carContext.getString(R.string.settings_display))
             .setSingleList(list)
             .build()
     }
+
+    private fun cycle(@StringRes title: Int, @StringRes value: Int, next: () -> Unit): Row = Row.Builder()
+        .setTitle(carContext.getString(title))
+        .addText(carContext.getString(value))
+        .setOnClickListener {
+            next()
+            invalidate()
+        }
+        .build()
+
+    private fun link(@StringRes title: Int, @StringRes text: Int, screen: () -> Screen): Row = Row.Builder()
+        .setTitle(carContext.getString(title))
+        .addText(carContext.getString(text))
+        .setBrowsable(true)
+        .setOnClickListener { screenManager.push(screen()) }
+        .build()
 }

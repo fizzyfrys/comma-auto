@@ -27,6 +27,8 @@ class WebrtcdException(
     val unknownService: String? = null,
     /** HTTP 500 with no usable detail, which is how aiohttp-era webrtcd reports any bad request. */
     val isOpaqueServerError: Boolean = false,
+    /** The device wants an access key, or a different one. */
+    val isKeyProblem: Boolean = false,
 ) : IOException(message) {
     val isUnknownService: Boolean get() = unknownService != null
 }
@@ -182,7 +184,7 @@ class WebrtcdApiClient(
             .build()
 
         val reply = send(httpClient, request)
-        if (reply.keyRequired) throw WebrtcdException(accessKeyProblem())
+        if (reply.keyRequired) throw WebrtcdException(accessKeyProblem(), isKeyProblem = true)
         if (!reply.trusted) throw WebrtcdException(UNTRUSTED_DEVICE)
         return parseStreamResponse(reply.code, reply.body)
     }
@@ -201,9 +203,9 @@ class WebrtcdApiClient(
     }
 
     private fun accessKeyProblem(): String = if (RequestSigner.normalizeKey(accessKey()).isEmpty()) {
-        "This comma needs an access key. Enter it on the Connect tab."
+        "This comma needs an access key. Enter it on the Device tab."
     } else {
-        "The access key is wrong. Check it on the Connect tab."
+        "The access key is wrong. Check it on the Device tab."
     }
 
     data class ProbeResult(
@@ -303,7 +305,7 @@ class WebrtcdApiClient(
         const val DEFAULT_PORT = 5001
         private const val UNTRUSTED_DEVICE =
             "This device did not prove it has your access key, so CommaAuto will not use it. " +
-                "If it is your comma and needs no key, clear the key on the Connect tab."
+                "If it is your comma and needs no key, clear the key on the Device tab."
         private const val MAX_SERVICE_RETRIES = 24
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val KEY_ERROR_REGEX = Regex("""KeyError:\s*'([^']+)'""")

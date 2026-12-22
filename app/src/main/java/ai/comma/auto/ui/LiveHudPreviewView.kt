@@ -108,7 +108,7 @@ class LiveHudPreviewView @JvmOverloads constructor(
         private const val CALLBACK_INTERVAL_MS = 250L
     }
 
-    private val compactRect = Rect()
+    private val visibleRect = Rect()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -116,11 +116,17 @@ class LiveHudPreviewView @JvmOverloads constructor(
         val systemNightMode =
             (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val effectiveNight = previewNightOverride ?: systemNightMode
-        val visibleArea = if (previewCompactCoolwalk) {
-            compactRect.set(0, 0, (width * 0.62f).toInt(), height)
-            compactRect
-        } else {
-            null
+        val hasPadding = paddingLeft or paddingTop or paddingRight or paddingBottom != 0
+        val visibleArea = when {
+            previewCompactCoolwalk -> {
+                visibleRect.set(0, 0, (width * 0.62f).toInt(), height)
+                visibleRect
+            }
+            hasPadding && !isPipMode -> {
+                visibleRect.set(paddingLeft, paddingTop, width - paddingRight, height - paddingBottom)
+                visibleRect
+            }
+            else -> null
         }
         renderer.render(
             canvas = canvas,

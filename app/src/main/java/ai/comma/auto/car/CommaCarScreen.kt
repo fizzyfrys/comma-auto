@@ -1,17 +1,17 @@
 package ai.comma.auto.car
 
 import ai.comma.auto.R
+import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.ui.labelRes
 import androidx.car.app.CarContext
-import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
-import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.model.NavigationTemplate
-import androidx.core.graphics.drawable.IconCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 
@@ -20,113 +20,97 @@ class CommaCarScreen(
     private val orchestrator: CommaConnectionOrchestrator,
 ) : Screen(carContext) {
 
+    /** Which buttons come and go. The template is only sent again when this changes. */
+    private data class Buttons(val saveClip: Boolean, val reconnect: Boolean)
+
+    @Volatile
+    private var shown: Buttons? = null
+
+    private val stateListener: () -> Unit = {
+        if (shown != buttons()) ContextCompat.getMainExecutor(carContext).execute { if (shown != buttons()) invalidate() }
+    }
+
     init {
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
-                override fun onDestroy(owner: LifecycleOwner) = Unit
+                override fun onStart(owner: LifecycleOwner) {
+                    orchestrator.uiState.addListener(stateListener)
+                    stateListener()
+                }
+
+                override fun onStop(owner: LifecycleOwner) = orchestrator.uiState.removeListener(stateListener)
             },
         )
     }
 
+    private fun buttons(): Buttons {
+        val phase = orchestrator.uiState.snapshot().phase
+        return Buttons(
+            saveClip = orchestrator.currentSettings().dashcamLoopBuffer,
+            reconnect = phase != ConnectionPhase.CONNECTED && phase != ConnectionPhase.DEMO_SIMULATION,
+        )
+    }
+
     override fun onGetTemplate(): Template {
-        val settings = orchestrator.currentSettings()
-
-        val cameraAction = Action.Builder()
-            .setTitle("Cam: ${settings.cameraMode.displayName}")
-            .setOnClickListener {
-                val next = orchestrator.cycleCameraMode()
-                CarToast.makeText(carContext, "Camera: ${next.displayName}", CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
-            .build()
-
-        val demoAction = Action.Builder()
-            .setTitle(if (settings.demoMode) "Live" else "Demo")
-            .setOnClickListener {
-                val demoOn = orchestrator.toggleDemoMode()
-                val msg = if (demoOn) "Demo Simulation enabled" else "Live comma mode enabled"
-                CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
-            .build()
-
-        val setupAction = Action.Builder()
-            .setTitle("Setup")
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_settings_gear)).build(),
-            )
-            .setOnClickListener {
-                screenManager.push(CommaCarSettingsScreen(carContext, orchestrator))
-            }
-            .build()
-
-        val bookmarkAction = Action.Builder()
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_bookmark)).build(),
-            )
-            .setOnClickListener {
-                orchestrator.bookmarkMoment()
-                CarToast.makeText(carContext, "\u2605 Moment bookmarked", CarToast.LENGTH_SHORT).show()
-            }
-            .build()
+        val buttons = buttons()
+        shown = buttons
 
         val actionStrip = ActionStrip.Builder()
-            .addAction(cameraAction)
-            .apply { if (orchestrator.demoControlsVisible()) addAction(demoAction) }
-            .addAction(setupAction)
-            .addAction(bookmarkAction)
-            .build()
-
-        val themeAction = Action.Builder()
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_theme_palette)).build(),
+            .addAction(
+                iconAction(R.drawable.ic_bookmark) {
+                    orchestrator.bookmarkMoment()
+                    carContext.carToast(R.string.msg_marked)
+                },
             )
-            .setOnClickListener {
-                val next = orchestrator.cyclePathTheme()
-                CarToast.makeText(carContext, "Path theme: ${next.displayName}", CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
-            .build()
-
-        val reconnectAction = Action.Builder()
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_reconnect)).build(),
+            .apply { if (buttons.saveClip) addAction(iconAction(R.drawable.ic_save_clip) { saveClip() }) }
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.label_camera))
+                    .setOnClickListener {
+                        val next = orchestrator.cycleCameraMode()
+                        carContext.carToast(R.string.car_camera_fmt, carContext.getString(next.labelRes))
+                    }
+                    .build(),
             )
-            .setOnClickListener {
-                orchestrator.reconnectNow()
-                CarToast.makeText(carContext, "Scanning & reconnecting…", CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
-            .build()
-
-        val layoutAction = Action.Builder()
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_hud_layout)).build(),
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.car_setup))
+                    .setIcon(carContext.icon(R.drawable.ic_settings_gear))
+                    .setOnClickListener { screenManager.push(CommaCarSettingsScreen(carContext, orchestrator)) }
+                    .build(),
             )
-            .setOnClickListener {
-                val next = orchestrator.cycleHudLayout()
-                CarToast.makeText(carContext, "HUD layout: ${next.displayName}", CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
-            .build()
-
-        val recordAction = Action.Builder()
-            .setIcon(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_record)).build(),
-            )
-            .setOnClickListener {
-                val recording = orchestrator.toggleRecording()
-                val msg = if (recording) "Recording Live Copy MP4" else "Saving Live Copy MP4"
-                CarToast.makeText(carContext, msg, CarToast.LENGTH_SHORT).show()
-                invalidate()
-            }
             .build()
 
         val mapActionStrip = ActionStrip.Builder()
-            .addAction(themeAction)
-            .addAction(layoutAction)
-            .addAction(recordAction)
-            .addAction(reconnectAction)
+            .addAction(
+                iconAction(R.drawable.ic_hud_layout) {
+                    val next = orchestrator.cycleHudLayout()
+                    carContext.carToast(R.string.msg_layout_fmt, carContext.getString(next.labelRes))
+                },
+            )
+            .addAction(
+                iconAction(R.drawable.ic_record) {
+                    val wasRecording = orchestrator.isRecording()
+                    val started = orchestrator.toggleRecording()
+                    carContext.carToast(
+                        when {
+                            wasRecording -> R.string.msg_recording_stopped
+                            started -> R.string.msg_recording_started
+                            else -> R.string.msg_recording_failed
+                        },
+                    )
+                },
+            )
+            .apply {
+                if (buttons.reconnect) {
+                    addAction(
+                        iconAction(R.drawable.ic_reconnect) {
+                            orchestrator.reconnectNow()
+                            carContext.carToast(R.string.car_reconnecting)
+                        },
+                    )
+                }
+            }
             .build()
 
         return NavigationTemplate.Builder()
@@ -134,5 +118,18 @@ class CommaCarScreen(
             .setActionStrip(actionStrip)
             .setMapActionStrip(mapActionStrip)
             .build()
+    }
+
+    private fun iconAction(icon: Int, onClick: () -> Unit): Action =
+        Action.Builder().setIcon(carContext.icon(icon)).setOnClickListener(onClick).build()
+
+    private fun saveClip() {
+        orchestrator.saveDashcamLoopClipAsync("Android Auto") { clip ->
+            if (clip != null) {
+                carContext.carToast(R.string.msg_loop_saved_fmt, clip.durationSec)
+            } else {
+                carContext.carToast(R.string.msg_loop_empty)
+            }
+        }
     }
 }

@@ -1,0 +1,277 @@
+package ai.comma.auto.ui
+
+import ai.comma.auto.CommaAutoApp
+import ai.comma.auto.R
+import ai.comma.auto.device.CopypartyClient
+import ai.comma.auto.device.DeviceControl
+import ai.comma.auto.device.DeviceProbe
+import ai.comma.auto.device.DeviceTools
+import ai.comma.auto.device.DriveDownloader
+import ai.comma.auto.device.FakeHttpServer
+import ai.comma.auto.device.FakeHttpServer.Companion.reply
+import ai.comma.auto.device.HostKey
+import ai.comma.auto.device.KeyCipher
+import ai.comma.auto.device.LocalCommaTransport
+import ai.comma.auto.device.SshException
+import ai.comma.auto.device.SshKeyPair
+import ai.comma.auto.device.SshKeyStore
+import ai.comma.auto.device.SshTransport
+import ai.comma.auto.device.WORKING_STREAMER
+import android.app.Activity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.children
+import androidx.core.view.isVisible
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+
+/** The screens that look after a comma, against a stand-in comma on this machine. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp")
+class CommaScreensTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val app = RuntimeEnvironment.getApplication()
+    private val orchestrator = CommaAutoApp.orchestrator(app)
+    private val hostKey = HostKey("ecdsa-sha2-nistp256", byteArrayOf(4, 5, 6))
+    private val keys = SshKeyStore(app, PlainCipher) { SshKeyPair("ecdsa-sha2-nistp256 AAAA CommaAuto", byteArrayOf(1, 2, 3)) }
+    private lateinit var comma: LocalCommaTransport
+    private var server: FakeHttpServer? = null
+
+    private object PlainCipher : KeyCipher {
+        override fun encrypt(plain: ByteArray) = plain.reversedArray()
+        override fun decrypt(sealed: ByteArray) = sealed.reversedArray()
+    }
+
+    @Before
+    fun setUp() {
+        comma = LocalCommaTransport(temp.root)
+        File(temp.root, "data/params/.lock").createNewFile()
+        comma.script.writeText(WORKING_STREAMER)
+        orchestrator.updateSettings { it.copy(manualHost = "127.0.0.1") }
+        useTools(filesPort = closedPort())
+    }
+
+    @After
+    fun tearDown() {
+        server?.close()
+    }
+
+    private fun useTools(filesPort: Int) {
+        val pinning = object : SshTransport {
+            override fun connect(host: String, privateKey: ByteArray, pinned: HostKey?) =
+                if (pinned == hostKey) comma.connect(host, privateKey, pinned)
+                else throw SshException(SshException.Problem.HOST_UNKNOWN, hostKey = hostKey)
+        }
+        val drives = CopypartyClient(filesPort)
+        CommaAutoApp.setDeviceTools(
+            app,
+            DeviceTools(
+                probe = DeviceProbe({ "" }, streamPort = closedPort(), filesPort = filesPort, sshPort = closedPort()),
+                keys = keys,
+                control = DeviceControl(keys, { WORKING_STREAMER.toByteArray() }, pinning),
+                drives = drives,
+                downloader = DriveDownloader(File(app.filesDir, DriveDownloader.FOLDER), drives, freeBytes = { Long.MAX_VALUE }),
+            ),
+        )
+    }
+
+    private fun closedPort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+    private fun needShell() =
+        assumeTrue(listOf("bash", "python3", "flock", "sha256sum").all { File("/usr/bin/$it").exists() || File("/bin/$it").exists() })
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 30_000
+        while (true) {
+            ShadowLooper.idleMainLooper()
+            if (condition()) return
+            check(System.currentTimeMillis() < deadline) { "timed out waiting for $what" }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun Activity.view(id: Int): View = findViewById(id)
+    private fun Activity.text(id: Int): String = findViewById<TextView>(id).text.toString()
+    private fun dialog() = ShadowDialog.getLatestDialog() as AlertDialog?
+    private fun confirm() {
+        dialog()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun openControls(): CommaControlActivity =
+        Robolectric.buildActivity(CommaControlActivity::class.java).create().start().resume().visible().get()
+
+    private fun Activity.enabledChanges(): List<String> = CHANGES.filter { view(it).isEnabled }.map { resources.getResourceEntryName(it) }
+
+    @Test
+    fun nothingCanBeChangedUntilTheCommaSaysItIsParked() {
+        needShell()
+        keys.createKey()
+        keys.trustComma(hostKey)
+        for (value in listOf(null, "0", "1")) {
+            comma.setParam("IsOffroad", value)
+            val activity = Robolectric.buildActivity(CommaControlActivity::class.java).create().get()
+            assertEquals(emptyList<String>(), activity.enabledChanges())
+
+            val opened = openControls()
+            waitFor("info") { opened.text(R.id.txtInfo).startsWith("Car:") }
+            if (value == "1") {
+                assertEquals(listOf("btnCheckUpdate", "btnMetric", "btnNewKey", "btnReboot", "btnNextStep"), opened.enabledChanges())
+            } else {
+                assertEquals(emptyList<String>(), opened.enabledChanges())
+            }
+            opened.finish()
+        }
+        assertNull(comma.param("DoReboot"))
+    }
+
+    @Test
+    fun setupAsksForTheFingerprintThenStartsAndPairs() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        val activity = openControls()
+        waitFor("key store") { activity.view(R.id.btnNextStep).isEnabled }
+        assertEquals("Make a key", activity.text(R.id.btnNextStep))
+        assertFalse(activity.view(R.id.rowKey).isVisible)
+
+        activity.view(R.id.btnNextStep).performClick()
+        waitFor("key") { activity.view(R.id.rowKey).isVisible }
+        assertEquals("Connect", activity.text(R.id.btnNextStep))
+        assertTrue("contacted before asking", comma.commands.isEmpty())
+
+        activity.view(R.id.btnNextStep).performClick()
+        waitFor("fingerprint") { dialog()?.isShowing == true }
+        assertTrue(dialog()!!.findViewById<TextView>(android.R.id.message)!!.text.contains(hostKey.fingerprint))
+        assertNull(keys.trustedComma)
+        confirm()
+        waitFor("info") { activity.text(R.id.btnNextStep) == "Start streaming" }
+        assertEquals(hostKey, keys.trustedComma)
+
+        activity.view(R.id.btnNextStep).performClick()
+        assertFalse("started without asking", File(temp.root, "tmp/running").exists())
+        assertEquals("", orchestrator.currentSettings().accessKey)
+        confirm()
+        waitFor("pairing") { orchestrator.currentSettings().accessKey.isNotEmpty() && !activity.view(R.id.progressAction).isVisible }
+        assertEquals("Streaming is ready and this phone is paired. It works whenever the car is on.", activity.text(R.id.txtResult))
+        assertTrue(activity.view(R.id.btnAutostart).isEnabled)
+        assertTrue(activity.view(R.id.btnStopStream).isEnabled)
+    }
+
+    @Test
+    fun anotherSavedKeyIsReplacedOnlyAfterAsking() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        orchestrator.updateSettings { it.copy(accessKey = "ZZZZZZZZZZZZZZZZ") }
+        val activity = openControls()
+        waitFor("info") { activity.text(R.id.btnNextStep) == "Start streaming" && activity.view(R.id.btnNextStep).isEnabled }
+        activity.view(R.id.btnNextStep).performClick()
+        val confirmStart = dialog()
+        confirm()
+        waitFor("question") { dialog() !== confirmStart && dialog()?.isShowing == true }
+        assertEquals("ZZZZZZZZZZZZZZZZ", orchestrator.currentSettings().accessKey)
+        confirm()
+        assertFalse(orchestrator.currentSettings().accessKey.startsWith("ZZZZ"))
+    }
+
+    @Test
+    fun leavingTheScreenForgetsThatTheCarWasParked() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        val controller = Robolectric.buildActivity(CommaControlActivity::class.java).create().start().resume()
+        waitFor("info") { controller.get().view(R.id.btnReboot).isEnabled }
+        comma.setParam("IsOffroad", "0")
+        controller.pause().stop().restart().start().resume()
+        waitFor("new info") { controller.get().text(R.id.txtInfo).startsWith("Car: on") }
+        assertFalse(controller.get().view(R.id.btnReboot).isEnabled)
+    }
+
+    @Test
+    fun deviceTabChecksOnlyTheKnownAddress() {
+        val files = serveDrives()
+        useTools(files.port)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        assertTrue("checked without being asked", files.requests.isEmpty())
+        activity.view(R.id.btnDeviceCheck).performClick()
+        waitFor("status") { activity.view(R.id.txtDeviceFiles).visibility == View.VISIBLE }
+        assertEquals("127.0.0.1\nFound, but not streaming. That is normal while parked.", activity.text(R.id.txtDeviceState))
+        assertEquals(View.GONE, activity.view(R.id.txtDeviceSsh).visibility)
+    }
+
+    @Test
+    fun drivesAreListedAndDownloadedWithoutTheDriverCamera() {
+        val files = serveDrives()
+        useTools(files.port)
+        val activity = Robolectric.buildActivity(CommaDrivesActivity::class.java).create().start().resume().get()
+        ShadowLooper.idleMainLooper()
+        assertTrue("read without being asked", files.requests.isEmpty())
+        activity.view(R.id.btnDrivesAction).performClick()
+        waitFor("drives") { activity.buttons(R.id.drivesContainer).isNotEmpty() && activity.text(R.id.btnDrivesAction) == "Refresh" }
+
+        activity.buttons(R.id.drivesContainer).single().performClick()
+        waitFor("choice") { dialog()?.isShowing == true }
+        val list = dialog()!!.listView
+        val ticked = (0 until list.count).associate { list.adapter.getItem(it).toString().substringBefore(" (") to list.isItemChecked(it) }
+        assertEquals(mapOf("Preview video" to true, "Driver camera" to false), ticked)
+
+        confirm()
+        waitFor("saved drive") { activity.buttons(R.id.savedContainer).isNotEmpty() }
+        assertEquals(listOf("Play", "Share", "Delete"), activity.buttons(R.id.savedContainer).map { it.text.toString() })
+        assertEquals("preview", File(app.filesDir, "drives/$SEGMENT/qcamera.ts").readText())
+        assertFalse(File(app.filesDir, "drives/$SEGMENT/dcamera.hevc").exists())
+        assertTrue(files.requests.all { it.method == "GET" })
+        assertNotNull(androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(app.filesDir, "drives/$SEGMENT/qcamera.ts")))
+    }
+
+    private fun Activity.buttons(container: Int): List<TextView> =
+        descendants(view(container)).filterIsInstance<com.google.android.material.button.MaterialButton>()
+
+    private fun descendants(view: View): List<View> =
+        listOf(view) + if (view is ViewGroup) view.children.flatMap { descendants(it) }.toList() else emptyList()
+
+    private fun serveDrives() = FakeHttpServer { request, out ->
+        val path = request.target.substringBefore('?')
+        when {
+            path == "/routes/" -> out.reply("200 OK", """{"dirs":[{"href":"$SEGMENT/","sz":0,"ts":1700000000}],"files":[]}""".toByteArray())
+            path == "/routes/$SEGMENT/" -> out.reply(
+                "200 OK",
+                """{"dirs":[],"files":[{"href":"dcamera.hevc","sz":6,"ts":1},{"href":"qcamera.ts","sz":7,"ts":1}]}""".toByteArray(),
+            )
+            path.endsWith("qcamera.ts") -> out.reply("200 OK", "preview".toByteArray())
+            else -> out.reply("404 Not Found")
+        }
+    }.also { server = it }
+
+    private companion object {
+        const val SEGMENT = "00000012--0a1b2c3d4e--0"
+        val CHANGES = listOf(
+            R.id.btnCheckUpdate, R.id.btnMetric, R.id.btnStopStream, R.id.btnNewKey, R.id.btnReboot, R.id.btnAutostart, R.id.btnNextStep,
+        )
+    }
+}

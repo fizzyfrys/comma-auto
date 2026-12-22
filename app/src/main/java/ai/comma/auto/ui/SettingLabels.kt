@@ -1,0 +1,156 @@
+package ai.comma.auto.ui
+
+import ai.comma.auto.R
+import ai.comma.auto.model.AudioCopilotMode
+import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.HudLayout
+import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.LeadIndicatorStyle
+import ai.comma.auto.model.NightMode
+import ai.comma.auto.model.OpenpilotGeneration
+import ai.comma.auto.model.OpenpilotUiSnapshot
+import ai.comma.auto.model.PathColorTheme
+import ai.comma.auto.model.SpeedLimitStyle
+import ai.comma.auto.model.VideoScaleMode
+import ai.comma.auto.service.CommaSettings
+import android.content.Context
+import android.view.View
+import androidx.annotation.StringRes
+
+/** Phone wording for stored options. The enum names stay as they are because backups contain them. */
+
+@get:StringRes
+internal val CameraMode.labelRes: Int
+    get() = when (this) {
+        CameraMode.AUTO -> R.string.camera_auto
+        CameraMode.ROAD -> R.string.camera_road
+        CameraMode.WIDE_ROAD -> R.string.camera_wide
+        CameraMode.DRIVER -> R.string.camera_driver
+    }
+
+@get:StringRes
+internal val PathColorTheme.labelRes: Int
+    get() = when (this) {
+        PathColorTheme.AUTOSPEED -> R.string.path_autospeed
+        PathColorTheme.STOCK_GREEN -> R.string.path_green
+        PathColorTheme.SUNNY_CYAN -> R.string.path_cyan
+        PathColorTheme.DRAGON_RAINBOW -> R.string.path_rainbow
+    }
+
+@get:StringRes
+internal val HudLayout.labelRes: Int
+    get() = when (this) {
+        HudLayout.FULL -> R.string.layout_full
+        HudLayout.DETAILED -> R.string.layout_detailed
+        HudLayout.MINIMAL -> R.string.layout_minimal
+    }
+
+@get:StringRes
+internal val NightMode.labelRes: Int
+    get() = when (this) {
+        NightMode.OFF -> R.string.night_off
+        NightMode.AUTO -> R.string.night_auto
+        NightMode.ALWAYS -> R.string.night_always
+    }
+
+@get:StringRes
+internal val OpenpilotGeneration.labelRes: Int
+    get() = when (this) {
+        OpenpilotGeneration.V1_AUTOSPEED -> R.string.generation_v1
+        OpenpilotGeneration.LEGACY -> R.string.generation_legacy
+    }
+
+@get:StringRes
+internal val SpeedLimitStyle.labelRes: Int
+    get() = when (this) {
+        SpeedLimitStyle.AUTO -> R.string.sign_auto
+        SpeedLimitStyle.MUTCD_US -> R.string.sign_us
+        SpeedLimitStyle.CANADA_MAX -> R.string.sign_canada
+        SpeedLimitStyle.VIENNA_EU -> R.string.sign_europe
+        SpeedLimitStyle.OFF -> R.string.sign_off
+    }
+
+@get:StringRes
+internal val VideoScaleMode.labelRes: Int
+    get() = when (this) {
+        VideoScaleMode.FILL_SCREEN -> R.string.framing_fill
+        VideoScaleMode.FULL_CAMERA -> R.string.framing_full
+    }
+
+@get:StringRes
+internal val LeadIndicatorStyle.labelRes: Int
+    get() = when (this) {
+        LeadIndicatorStyle.CHEVRON -> R.string.lead_chevron
+        LeadIndicatorStyle.BOX -> R.string.lead_box
+    }
+
+@get:StringRes
+internal val ClockMode.labelRes: Int
+    get() = when (this) {
+        ClockMode.HOUR_12 -> R.string.clock_12
+        ClockMode.HOUR_24 -> R.string.clock_24
+        ClockMode.OFF -> R.string.clock_off
+    }
+
+@get:StringRes
+internal val AudioCopilotMode.labelRes: Int
+    get() = when (this) {
+        AudioCopilotMode.OFF -> R.string.sounds_off
+        AudioCopilotMode.CHIMES -> R.string.sounds_chimes
+        AudioCopilotMode.VOICE_COPILOT -> R.string.sounds_voice
+    }
+
+@get:StringRes
+internal val DemoScenario.labelRes: Int
+    get() = when (this) {
+        DemoScenario.HIGHWAY_AUTO -> R.string.scenario_highway
+        DemoScenario.SUNNYPILOT_MADS_SCC -> R.string.scenario_sunnypilot
+        DemoScenario.CITY_GREEN_LIGHT -> R.string.scenario_city
+    }
+
+@get:StringRes
+internal val HudPreset.labelRes: Int
+    get() = when (this) {
+        HudPreset.HIGHWAY -> R.string.style_highway
+        HudPreset.TELEMETRY_PRO -> R.string.style_pro
+        HudPreset.SUNNYPILOT -> R.string.style_sunnypilot
+        HudPreset.NIGHT_STEALTH -> R.string.style_night
+        HudPreset.CITY_WIDE -> R.string.style_city
+    }
+
+/** The chosen style, or null once any setting it controls was changed by hand. */
+internal fun CommaSettings.matchingPreset(): HudPreset? = activePreset.takeIf { applyPreset(it) == this }
+
+@StringRes
+internal fun displayProfileLabel(profile: String): Int = when (profile) {
+    CommaSettings.DISPLAY_WIDESCREEN_1280X720 -> R.string.profile_wide
+    CommaSettings.DISPLAY_COOLWALK_TILE -> R.string.profile_split
+    else -> R.string.profile_standard
+}
+
+@StringRes
+internal fun OpenpilotUiSnapshot.statusRes(): Int = when {
+    isConnected && telemetryStale -> R.string.status_paused
+    else -> when (phase) {
+        ConnectionPhase.DISCONNECTED -> R.string.status_disconnected
+        ConnectionPhase.DISCOVERING -> R.string.status_discovering
+        ConnectionPhase.CONNECTING -> R.string.status_connecting
+        ConnectionPhase.CONNECTED -> R.string.status_live
+        ConnectionPhase.DEMO_SIMULATION -> R.string.status_demo
+    }
+}
+
+/** What a screen reader says for a drawn view. Leaves out speed so it only changes with the state. */
+internal fun Context.describeView(@StringRes name: Int, snap: OpenpilotUiSnapshot): String {
+    val live = snap.phase == ConnectionPhase.DEMO_SIMULATION || (snap.isConnected && !snap.telemetryStale)
+    val format = if (live && snap.isEngaged) R.string.desc_view_engaged_fmt else R.string.desc_view_state_fmt
+    return getString(format, getString(name), getString(snap.statusRes()))
+}
+
+internal fun View.describe(@StringRes name: Int, snap: OpenpilotUiSnapshot) {
+    val text = context.describeView(name, snap)
+    if (contentDescription != text) contentDescription = text
+}

@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tabDevice"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.CommaAuto.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <LinearLayout
+            style="@style/Widget.CommaAuto.CardBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Text.CommaAuto.Section"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/section_device" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDeviceCheck"
+                    style="@style/Widget.CommaAuto.Text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/device_action_info" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtDeviceState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:text="@string/device_no_address"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/txtDeviceFiles"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_files_open"
+                android:textColor="@color/comma_amber"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/txtDeviceSsh"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_ssh_on"
+                android:visibility="gone" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <include layout="@layout/card_connection" />
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.CommaAuto.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
+
+        <LinearLayout
+            style="@style/Widget.CommaAuto.CardBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                style="@style/Text.CommaAuto.Section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/section_device_privacy" />
+
+            <TextView
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_privacy_text" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/Widget.CommaAuto.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
+
+        <LinearLayout
+            style="@style/Widget.CommaAuto.CardBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                style="@style/Text.CommaAuto.Section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/section_beta" />
+
+            <TextView
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_beta_text" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCommaDrives"
+                style="@style/Widget.CommaAuto.Row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_drives" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCommaControls"
+                style="@style/Widget.CommaAuto.Row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_controls" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</LinearLayout>
