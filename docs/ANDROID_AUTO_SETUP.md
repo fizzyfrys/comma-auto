@@ -1,83 +1,12 @@
 # Setup Guide: CommaAuto on Android Auto Head Units
 
-This guide covers building the APK, configuring `webrtcd` on your comma device, enabling Android Auto sideloading on your phone, testing with Google's Desktop Head Unit (DHU), understanding **Wired vs. Wireless Android Auto** networking, and using **CommaAuto alongside Google Maps / Waze and Spotify**.
+**Installing for the first time? Follow [INSTALL.md](INSTALL.md).** This page holds the background: indoor testing, networking options, and running alongside Maps, Waze and Spotify.
 
 ---
 
-## 1. Build the APK
+## 1–3. Install
 
-From the repository root:
-
-```bash
-./gradlew assembleDebug
-```
-
-Output APK:
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
----
-
-## 2. Configure openpilot on Your Comma Device
-
-Stock openpilot runs `webrtcd` and `stream_encoderd` only when offroad (`notcar`). To stream live video and telemetry to CommaAuto while driving, enable them onroad on your comma 3 / 3X / 4 (note: many forks such as **dragonpilot**, **sunnypilot**, or **StarPilot** already include a toggle or enable `webrtcd` by default).
-
-### 2.1 Enable `webrtcd` & `stream_encoderd` Onroad
-
-SSH into your comma device and edit `system/manager/process_config.py` (or `selfdrive/manager/process_config.py` depending on openpilot release):
-
-```python
-# Change condition from `notcar` to `or_(notcar, only_onroad)`:
-PythonProcess("webrtcd", "system.webrtc.webrtcd", or_(notcar, only_onroad)),
-NativeProcess("stream_encoderd", "system/loggerd", ["./encoderd", "--stream"], or_(notcar, only_onroad)),
-```
-
-> **Note:** On recent openpilot builds, `only_onroad` ensures the streaming encoder runs whenever the car is started so port `5001` answers immediately when CommaAuto connects.
-
-### 2.2 Fix ALSA Audio Device Error (if `POST /stream` returns HTTP 500)
-
-If `webrtcd` raises `OSError: [Errno -9985] Device unavailable` in `pa_linux_alsa.c` when opening the audio input stream, edit `system/webrtc/webrtcd.py` around `add_audio_stream`:
-
-```python
-try:
-    builder.add_audio_stream(AudioInputStreamTrack() if not debug_mode else AudioStreamTrack())
-except OSError:
-    pass
-```
-
-CommaAuto requests a `recvonly` video transceiver + data channel, so skipping failed audio capture avoids crashing signaling.
-
-Reboot or restart openpilot manager after making these edits. You can confirm `webrtcd` is listening with:
-
-```bash
-curl http://localhost:5001/schema
-```
-
----
-
-## 3. Install & Enable Sideloaded Apps in Android Auto
-
-Android Auto hides apps that weren't installed from Google Play until you turn on **Developer settings → Unknown sources**. This is Google's documented path for testing sideloaded car apps. For a full explanation of how the live video reaches the head unit, see **[VIDEO_ON_ANDROID_AUTO.md](VIDEO_ON_ANDROID_AUTO.md)**.
-
-### 3.1 Install the APK
-
-Connect your Android phone to your computer with USB Debugging enabled and run:
-
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-Or copy the APK to the phone and open it (allow "Install unknown apps" for your file manager).
-
-### 3.2 Enable Android Auto Developer Mode & Unknown Sources
-
-1. On your Android phone, open **Settings -> Connected devices -> Connection preferences -> Android Auto** (or search **Android Auto** in Settings).
-2. Scroll down to **Version** and tap it **10 times** until prompted to enable Developer settings -> tap **OK**.
-3. Tap the three-dot menu (`⋮`) in the top-right corner -> **Developer settings**.
-4. Check **Unknown sources**.
-5. Back in Android Auto settings, open **Customize launcher** and make sure **CommaAuto** is checked; reconnect the phone to the car so the launcher refreshes.
-6. *(Optional for indoor testing)* Also enable **Start head unit server** from the same three-dot menu if testing with Google's Desktop Head Unit (DHU).
+Building the app, enabling streaming on the comma, and allowing the app in Android Auto are all covered in [INSTALL.md](INSTALL.md).
 
 ---
 
@@ -94,7 +23,7 @@ You can verify the exact Android Auto head unit UI before plugging into your car
    ```bash
    $ANDROID_HOME/extras/google/auto/desktop-head-unit
    ```
-4. Open **CommaAuto** on the DHU launcher and toggle **Demo** in the top `ActionStrip` (or connect to your comma over Wi-Fi).
+4. Turn on the [hidden demo mode](INSTALL.md#try-it-without-a-comma) on the phone, then open **CommaAuto** on the DHU launcher (or connect to your comma over Wi-Fi).
 
 ---
 
@@ -144,10 +73,10 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 ### On the Android Auto Head Unit
 Adapts to `800x480`, `1280x720`, widescreen head units, and Coolwalk split-screen tiles:
 - **Top `ActionStrip` (4 actions)**:
-  - `Cam: Auto / Road / Wide / Driver` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s).
-  - `Demo / Live` — Toggle between Demo Simulation Mode and live comma streaming.
+  - `Cam: Auto / Road / Wide` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s).
+  - `Demo / Live` (only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked) — Toggle between Demo Simulation Mode and live comma streaming.
   - `Setup` — Driving-safe 3-level hierarchy respecting Android Auto's 6-row cap:
-    - **Level 1 (`CommaCarSettingsScreen`, 6 rows)**: Connection status (`REC`/`STALE` tags), Reconnect/Scan, Demo toggle, Camera mode, Display & HUD submenu, Metric/Imperial units.
+    - **Level 1 (`CommaCarSettingsScreen`, 6 rows)**: Connection status (`REC`/`STALE` tags), Reconnect/Scan, Demo toggle (when unlocked), Camera mode, Display & HUD submenu, Metric/Imperial units.
     - **Level 2 (`CommaCarDisplaySettingsScreen`, 6 rows)**: Path theme, HUD layout (`Full` / `Detailed` / `Minimal`), Speed Limit sign style (`Auto` / `US MUTCD` / `Canada MAX` / `EU Vienna` / `Off`), Video framing (`Fill Screen` / `Full Camera`), Night dimming, `More HUD & Capture…`.
     - **Level 3 (`CommaCarMoreSettingsScreen`, 6 rows)**: openpilot generation (`1.0+` / `Legacy`), Lead indicator (`Chevron` / `Box`), Telemetry pills toggle, **Safety Chimes** toggle, **Record Live Copy** toggle, and **Browser View** LAN HTTP toggle.
   - **`★` Bookmark (4th icon-only action)**: Instantly logs a time-stamped bookmark (and clip marker if recording) with a HUD toast confirmation.

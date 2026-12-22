@@ -4,6 +4,27 @@ All notable changes to **CommaAuto** are documented in this file.
 
 ## [Unreleased]
 
+### Safety and privacy
+- Streaming from the comma now uses `tools/comma/commaauto_stream.py`, which changes no openpilot files. The old instructions (registering `webrtcd` with openpilot while driving) could make openpilot disengage, and on versions with 15 message slots a connected phone could disrupt openpilot's own processes. If you followed them, undo them.
+- Phones pair with the comma using an access key or QR code. The driver camera and microphone are off, and can only be turned on with a command on the comma.
+- Browser View needs a key. Only the real Android Auto can connect to the app. App data is no longer included in Android cloud backup.
+
+### Added
+- Works with openpilot `release3` and sunnypilot 0.11, which previously rejected every connection.
+- Hidden demo mode: tap the app title seven times. Simulated data is always labelled.
+- One [install guide](docs/INSTALL.md).
+
+### Fixed
+- Lane lines, path and lead marker now line up with the video; turn arrows point the right way.
+- A dropped connection in Browser View no longer crashes the app.
+- Recording and Browser View continue when the screen is off, and stop after 10 minutes without a comma.
+- Drives are no longer split into five-minute trips; long GPS routes are saved in full.
+- "Save 20 s" clips play at normal speed.
+- The camera switch works; voice alerts say the most serious alert first; old data is marked as not live.
+- Android Auto settings no longer use up the limited number of screens allowed while driving.
+
+## Earlier unreleased changes
+
 ### Added
 - **First-Class sunnypilot Support**: Subscribed to `modelDataV2SP`, `modelManagerSP`, `carParamsSP`, `carStateSP`, and `gpsLocationSP` in `webrtcd` bridge; added MADS dual-axis HUD states (`MADS`, `MADS · PAUSED`, `MADS · READY`), `SCC-V` / `SCC-M` curve speed pills, `ICBM` state pill, **Blendful** variance-weighted 3D cyan lane centerline ribbon (amber when going around), `◄ EDGE BLOCK ►` road-edge lane-change guard, `GREEN LIGHT ▲` e2e alert, active driving model / runner / NNLC display, `HudPreset.SUNNYPILOT`, and dedicated 6-row Android Auto `CommaCarSunnypilotScreen`.
 - **20-Second Rolling Dashcam Loop Buffer**: Added RAM-bounded `RollingClipBuffer` (~80 frames @ 4 FPS / 6 MB max) with one-tap `Save 20s` flush to starred H.264 MP4 from Phone Companion, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
