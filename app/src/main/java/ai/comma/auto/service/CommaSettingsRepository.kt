@@ -194,7 +194,7 @@ class CommaSettingsRepository(context: Context) {
             autoDiscover = prefs.getBoolean(KEY_AUTO_DISCOVER, true),
             demoMode = prefs.getBoolean(KEY_DEMO_MODE, false),
             isMetric = prefs.getBoolean(KEY_IS_METRIC, false),
-            cameraMode = runCatching { CameraMode.valueOf(camStr!!) }.getOrDefault(CameraMode.AUTO).withoutDriver(),
+            cameraMode = runCatching { CameraMode.valueOf(camStr!!) }.getOrDefault(CameraMode.AUTO),
             pathTheme = runCatching { PathColorTheme.valueOf(themeStr!!) }.getOrDefault(PathColorTheme.AUTOSPEED),
             showTelemetryBadges = prefs.getBoolean(KEY_SHOW_BADGES, true),
             displayProfile = prefs.getString(KEY_DISPLAY_PROFILE, CommaSettings.DISPLAY_STANDARD_800X480)

@@ -768,6 +768,8 @@ def start():
   if refuse_unless_parked():
     return 1
   preflight()
+  if refuse_unless_parked():  # the check above takes a while, and the car may have been started
+    return 1
   key = read_key() or create_key()
   if os.path.exists(STREAMING_FLAG):
     print("Note: the comma restarted while it was streaming last time. If that was not you, stop using this.")
@@ -921,6 +923,8 @@ def autostart(setting):
     print(f"Not changed: {CONTINUE} is not the standard startup file. You can still use 'start' after each reboot.")
     return 1
   preflight()
+  if refuse_unless_parked():
+    return 1
   if read_key() is None:
     print("Run start first and pair your phone, then turn autostart on.")
     return 1

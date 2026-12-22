@@ -81,7 +81,11 @@ class WebrtcdApiClient(
 
     private class SignedCall(val request: Request, val key: String, val nonce: String) {
         fun read(response: Response): Reply {
-            val bytes = response.body?.bytes() ?: ByteArray(0)
+            val bytes = response.body?.source()?.let { source ->
+                // Read before the sender is verified, so a stranger must not be able to fill the memory.
+                if (source.request(MAX_REPLY_BYTES + 1)) throw IOException("Reply is too large")
+                source.readByteArray()
+            } ?: ByteArray(0)
             val auth = response.header(RequestSigner.HEADER)
             return Reply(
                 code = response.code,
@@ -312,6 +316,7 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
+        private const val MAX_REPLY_BYTES = 1024L * 1024L
         private const val UNTRUSTED_DEVICE =
             "This device did not prove it has your access key, so CommaAuto will not use it. " +
                 "If it is your comma and needs no key, clear the key on the Connect tab."

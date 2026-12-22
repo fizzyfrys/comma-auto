@@ -17,6 +17,13 @@ import org.robolectric.annotation.Config
 class HiddenDemoModeTest {
 
     @Test
+    fun malformedPairingLinkFromAnotherAppIsHarmless() {
+        val link = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("commaauto:x"))
+        val activity = Robolectric.buildActivity(MainActivity::class.java, link).create().get()
+        assertEquals("", CommaAutoApp.orchestrator(activity).currentSettings().accessKey)
+    }
+
+    @Test
     fun sevenTapsOnTitleToggleDemoMode() {
         // create() only: onStart would begin scanning the real network.
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()

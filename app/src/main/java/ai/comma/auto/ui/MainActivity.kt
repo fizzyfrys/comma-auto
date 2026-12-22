@@ -985,7 +985,8 @@ class MainActivity : AppCompatActivity() {
         } ?: return
         if (intent.data?.scheme == "commaauto") {
             intent.action = null
-            confirmPairing(intent.data?.getQueryParameter("k").orEmpty())
+            val link = intent.data?.takeIf { it.isHierarchical && it.host == "pair" } // other apps can send anything
+            confirmPairing(link?.getQueryParameter("k").orEmpty())
             return
         }
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { "Shared Destination" }

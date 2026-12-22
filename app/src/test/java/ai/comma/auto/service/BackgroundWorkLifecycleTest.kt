@@ -52,6 +52,24 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
+    fun driverCameraStaysLabelledWhileOtherSettingsChange() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        orchestrator.updateSettings { it.copy(cameraMode = ai.comma.auto.model.CameraMode.DRIVER) }
+        orchestrator.updateSettings { it.copy(lastKnownHost = "192.168.1.2") } // happens after every connection
+        orchestrator.cycleHudLayout()
+        assertEquals(ai.comma.auto.model.CameraMode.DRIVER, orchestrator.currentSettings().cameraMode)
+        assertEquals(ai.comma.auto.model.CameraStreamType.DRIVER, orchestrator.uiState.snapshot().streamType)
+
+        // Android ends the app without warning: the next run starts on Auto, and stays there.
+        val next = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        assertEquals(ai.comma.auto.model.CameraMode.AUTO, next.currentSettings().cameraMode)
+        next.updateSettings { it.copy(isMetric = true) }
+        assertEquals(ai.comma.auto.model.CameraMode.AUTO, next.currentSettings().cameraMode)
+        orchestrator.releaseClient()
+    }
+
+    @Test
     fun closingTheLastScreenWithNothingRunningDisconnects() {
         val orchestrator = demoOrchestrator()
         orchestrator.acquireClient()

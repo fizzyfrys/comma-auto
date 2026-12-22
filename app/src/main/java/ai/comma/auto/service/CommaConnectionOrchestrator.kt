@@ -100,7 +100,10 @@ class CommaConnectionOrchestrator(
     private var dashcamLoopJob: Job? = null
 
     @Volatile
-    private var activeSettings: CommaSettings = settingsRepo.load()
+    private var activeSettings: CommaSettings =
+        // The driver camera is never carried over from an earlier run of the app.
+        settingsRepo.load().takeIf { it.cameraMode != CameraMode.DRIVER }
+            ?: settingsRepo.update { it.copy(cameraMode = CameraMode.AUTO) }
 
     private val videoRecorder = HudVideoRecorder(
         clipStore = clipStore,

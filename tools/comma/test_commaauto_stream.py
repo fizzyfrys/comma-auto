@@ -287,6 +287,21 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(self.lines("encoded"), [])
     self.assertEqual((self.run / "commaauto_stream.log").read_text().count("memory"), 1)
 
+  def test_starting_the_car_during_the_check_changes_nothing(self):
+    self.onroad(False)
+    self.command("start")
+    self.command("stop")
+    startup = Path(self.tmp.name) / "continue.sh"
+    startup.write_text("#!/usr/bin/env bash\ncd /data/openpilot\nexec ./launch_openpilot.sh\n")
+    before = startup.read_text()
+    webrtcd = self.root / "openpilot/system/webrtc/webrtcd.py"
+    webrtcd.write_text(WEBRTCD + f"open({str(self.params / 'IsOffroad')!r}, 'w').write('0')\n")
+    for command in (("autostart", "on"), ("start",)):
+      self.onroad(False)
+      self.assertEqual(self.command(*command).returncode, 1)
+    self.assertEqual(startup.read_text(), before)
+    self.assertIn("Not streaming", self.command("status").stdout)
+
   def test_refuses_to_start_when_the_car_state_is_unknown(self):
     self.assertEqual(self.command("start").returncode, 1)
     self.assertEqual(self.command("autostart", "on").returncode, 1)
