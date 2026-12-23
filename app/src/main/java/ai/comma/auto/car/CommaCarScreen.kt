@@ -72,7 +72,7 @@ class CommaCarScreen(
 
         val actionStrip = ActionStrip.Builder()
             .addAction(cameraAction)
-            .addAction(demoAction)
+            .apply { if (orchestrator.demoControlsVisible()) addAction(demoAction) }
             .addAction(setupAction)
             .addAction(bookmarkAction)
             .build()

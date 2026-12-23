@@ -1,12 +1,42 @@
 package ai.comma.auto
 
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 
 class CommaAutoApp : Application() {
     val orchestrator: CommaConnectionOrchestrator by lazy {
         CommaConnectionOrchestrator(this)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerActivityLifecycleCallbacks(StopListeningWhenHidden { orchestrator.setListening(false) })
+    }
+
+    /**
+     * The microphone switch is only on the phone screen, so sound must not go on once that is gone, even
+     * if Android Auto or a recording keeps the connection open. Rotation and moving between screens don't count.
+     */
+    internal class StopListeningWhenHidden(private val onHidden: () -> Unit) : ActivityLifecycleCallbacks {
+        private var visible = 0
+
+        override fun onActivityStarted(activity: Activity) {
+            visible++
+        }
+
+        override fun onActivityStopped(activity: Activity) {
+            visible = (visible - 1).coerceAtLeast(0)
+            if (visible == 0 && !activity.isChangingConfigurations) onHidden()
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
     }
 
     companion object {

@@ -109,6 +109,12 @@ interface WebRtcListener {
     fun onStatusLog(message: String)
 }
 
+/** webrtcd reads `payload["data"]["camera"]`; a bare string is rejected and the switch is ignored. */
+internal fun cameraSwitchPayload(camera: String): String = JSONObject().apply {
+    put("type", "livestreamCameraSwitch")
+    put("data", JSONObject().put("camera", camera))
+}.toString()
+
 class WebRtcStreamClient(
     private val context: Context,
     private val apiClient: WebrtcdApiClient = WebrtcdApiClient(),
@@ -162,6 +168,7 @@ class WebRtcStreamClient(
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
         camera: String = "road",
         includeVideo: Boolean = true,
+        includeMicrophone: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         val gen = connectGeneration.incrementAndGet()
         closeInternal()
@@ -255,6 +262,8 @@ class WebRtcStreamClient(
                 offerSdp = h264Offer.description,
                 camera = camera,
                 includeVideo = includeVideo,
+                servicesOut = WebrtcdApiClient.BRIDGE_SERVICES_OUT +
+                    if (includeMicrophone) listOf("rawAudioData") else emptyList(),
                 onServiceFallback = { msg -> listener.onStatusLog(msg) },
             )
             if (gen != connectGeneration.get()) return@withContext
@@ -292,11 +301,7 @@ class WebRtcStreamClient(
     }
 
     fun switchCamera(camera: String): Boolean {
-        val payload = JSONObject().apply {
-            put("type", "livestreamCameraSwitch")
-            put("data", camera)
-        }.toString()
-        return sendDataChannelJson(payload)
+        return sendDataChannelJson(cameraSwitchPayload(camera))
     }
 
     fun sendNavDestination(

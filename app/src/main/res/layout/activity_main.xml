@@ -23,6 +23,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/appTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/app_name"
@@ -410,6 +411,24 @@
                             </com.google.android.material.textfield.TextInputLayout>
                         </LinearLayout>
 
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:hint="@string/hint_access_key"
+                            app:endIconMode="password_toggle"
+                            app:helperText="@string/helper_access_key"
+                            app:helperTextEnabled="true">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/editAccessKey"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:inputType="textPassword"
+                                android:maxLines="1"
+                                android:saveEnabled="false" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/switchAutoDiscover"
                             android:layout_width="match_parent"
@@ -417,6 +436,15 @@
                             android:layout_marginTop="8dp"
                             android:text="@string/switch_auto_discover"
                             android:textColor="@color/comma_text_primary" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchListen"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:saveEnabled="false"
+                            android:text="@string/switch_listen"
+                            android:textColor="@color/comma_text_primary"
+                            android:visibility="gone" />
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/switchDemoMode"

@@ -8,6 +8,8 @@ import ai.comma.auto.service.DriveEvent
 import ai.comma.auto.service.DriveEventType
 import ai.comma.auto.service.DriveInsightsSummary
 import ai.comma.auto.service.TripSessionRecord
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,8 +25,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.net.HttpURLConnection
-import java.net.URL
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -261,6 +261,83 @@ class BrowserViewServerTest {
                 val resp = sock.getInputStream().bufferedReader().readLine().orEmpty()
                 assertTrue("Expected 431 response, got: $resp", resp.contains("431"))
             }
+        } finally {
+            server.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun abruptClientDisconnectDoesNotStopServer() {
+        val uncaught = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, e -> uncaught.set(e) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
+        val state = OpenpilotUiState()
+        val server = BrowserViewServer(
+            port = 0,
+            snapshotProvider = { state.snapshot() },
+            videoBitmapProvider = { null },
+            showBadgesProvider = { false },
+            ipAddressProvider = { "127.0.0.1" },
+        )
+        assertNotNull(server.start(scope))
+        try {
+            java.net.Socket("127.0.0.1", server.actualPort).apply {
+                getOutputStream().write("GET / HT".toByteArray())
+                Thread.sleep(200)
+                setSoLinger(true, 0) // close() now sends RST, so the server's read throws
+                close()
+            }
+            Thread.sleep(300)
+
+            val conn = (URL("http://127.0.0.1:${server.actualPort}/api/state").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 2000
+            }
+            assertEquals(200, conn.responseCode)
+            conn.disconnect()
+            assertNull("Client failure escaped the server", uncaught.get())
+        } finally {
+            server.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun requiresAccessKeyWhenSet() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val state = OpenpilotUiState()
+        val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val actions = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = BrowserViewServer(
+            port = 0,
+            snapshotProvider = { state.snapshot() },
+            videoBitmapProvider = { null },
+            showBadgesProvider = { false },
+            ipAddressProvider = { "127.0.0.1" },
+            onAction = { it.also { cmd -> actions += cmd } },
+            onLog = { logs += it },
+            accessKey = "ABCD2345",
+        )
+        fun open(path: String, cookie: String? = null) =
+            (URL("http://127.0.0.1:${server.actualPort}$path").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 2000
+                cookie?.let { setRequestProperty("Cookie", it) }
+            }
+        try {
+            assertTrue(server.start(scope)!!.endsWith("/?k=ABCD2345"))
+            for (path in listOf("/", "/api/state", "/stream.mjpg", "/snapshot.jpg", "/api/action?cmd=record", "/?k=WRONG")) {
+                assertEquals(path, 401, open(path).responseCode)
+            }
+            assertTrue(actions.isEmpty())
+
+            val page = open("/?k=abcd2345")
+            assertEquals(200, page.responseCode)
+            val cookie = page.getHeaderField("Set-Cookie")
+            assertTrue(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"))
+            assertEquals(200, open("/api/state", cookie.substringBefore(';')).responseCode)
+            assertFalse(logs.any { it.contains("ABCD2345") })
         } finally {
             server.stop()
             scope.cancel()

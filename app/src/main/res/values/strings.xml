@@ -65,6 +65,15 @@
     <string name="hint_port">Port</string>
     <string name="default_port_text">5001</string>
     <string name="switch_auto_discover">Auto-discover comma on hotspot / LAN</string>
+    <string name="pair_title">Pair with this comma?</string>
+    <string name="pair_message">Only continue if you just scanned the code from your own comma. This replaces any access key you saved before.</string>
+    <string name="pair_confirm">Pair</string>
+    <string name="pair_invalid">That pairing code is not valid. Scan it again.</string>
+    <string name="switch_listen">Listen to the comma\'s microphone (use headphones in the car, or it will echo)</string>
+    <string name="hint_access_key">Access key</string>
+    <string name="helper_access_key">Shown on the comma when you start streaming</string>
+    <string name="demo_unlocked">Demo mode is on. Its controls are now on the Connect tab.</string>
+    <string name="demo_hidden">Demo mode is off and hidden.</string>
     <string name="switch_demo_mode">Demo Simulation Mode (no comma required)</string>
     <string name="action_demo_scenario_fmt">Demo Scenario: %1$s</string>
     <string name="switch_fallback_saved">Auto-failover to Saved Hosts (e.g. Tailscale)</string>

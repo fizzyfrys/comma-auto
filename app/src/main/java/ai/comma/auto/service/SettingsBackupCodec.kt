@@ -3,6 +3,7 @@ package ai.comma.auto.service
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
@@ -70,7 +71,8 @@ object SettingsBackupCodec {
         return root.toString(2)
     }
 
-    fun importJson(rawJson: String): RestoredBackup? {
+    /** [current] supplies values the backup does not carry (older backups, Wi-Fi passphrases). */
+    fun importJson(rawJson: String, current: CommaSettings = CommaSettings()): RestoredBackup? {
         if (rawJson.isBlank()) return null
         return runCatching {
             val root = JSONObject(rawJson)
@@ -108,7 +110,7 @@ object SettingsBackupCodec {
                 autoDiscover = sObj.optBoolean("autoDiscover", true),
                 demoMode = sObj.optBoolean("demoMode", false),
                 isMetric = sObj.optBoolean("isMetric", false),
-                cameraMode = enumOrDefault(sObj.optString("cameraMode"), CameraMode.AUTO),
+                cameraMode = enumOrDefault(sObj.optString("cameraMode"), CameraMode.AUTO).withoutDriver(),
                 pathTheme = enumOrDefault(sObj.optString("pathTheme"), PathColorTheme.AUTOSPEED),
                 showTelemetryBadges = sObj.optBoolean("showTelemetryBadges", true),
                 displayProfile = sObj.optString("displayProfile", CommaSettings.DISPLAY_STANDARD_800X480)
@@ -134,6 +136,13 @@ object SettingsBackupCodec {
                 fallbackToSavedHosts = sObj.optBoolean("fallbackToSavedHosts", true),
                 dashcamLoopBuffer = sObj.optBoolean("dashcamLoopBuffer", false),
                 demoScenario = enumOrDefault(sObj.optString("demoScenario"), DemoScenario.HIGHWAY_AUTO),
+                connectivityMode = enumOrDefault(sObj.optString("connectivityMode"), current.connectivityMode),
+                telemetryOnly = sObj.optBoolean("telemetryOnly", current.telemetryOnly),
+                wifiDirectSsid = sObj.optString("wifiDirectSsid", current.wifiDirectSsid),
+                wifiDirectPassphrase = current.wifiDirectPassphrase,
+                commaApSsid = sObj.optString("commaApSsid", current.commaApSsid),
+                commaApPassphrase = current.commaApPassphrase,
+                accessKey = current.accessKey,
             )
 
             val hostsArr = root.optJSONArray("hosts")
@@ -205,6 +214,11 @@ object SettingsBackupCodec {
             put("fallbackToSavedHosts", s.fallbackToSavedHosts)
             put("dashcamLoopBuffer", s.dashcamLoopBuffer)
             put("demoScenario", s.demoScenario.name)
+            put("connectivityMode", s.connectivityMode.name)
+            put("telemetryOnly", s.telemetryOnly)
+            // The access key and passphrases are deliberately left out: backups are shared as plain text.
+            put("wifiDirectSsid", s.wifiDirectSsid)
+            put("commaApSsid", s.commaApSsid)
             put(
                 "hudSections",
                 JSONObject().apply {

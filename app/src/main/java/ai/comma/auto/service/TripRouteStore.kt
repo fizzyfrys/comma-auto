@@ -43,6 +43,9 @@ class TripRouteStore(
     private val lock = Any()
     private val activePoints = ArrayList<RoutePoint>(128)
 
+    /** Doubles each time the active trip is thinned, so long drives stay within the point cap. */
+    private var spacing = 1
+
     fun recordPoint(
         lat: Double,
         lon: Double,
@@ -53,14 +56,19 @@ class TripRouteStore(
     ): Boolean {
         if (!lat.isFinite() || !lon.isFinite() || (lat == 0.0 && lon == 0.0)) return false
         synchronized(lock) {
-            if (activePoints.size >= MAX_POINTS_PER_TRIP) return false
             val last = activePoints.lastOrNull()
             if (last != null) {
                 val dt = nowMs - last.timestampMs
                 val dist = haversineMeters(last.lat, last.lon, lat, lon)
-                val shouldKeep = (dt >= MIN_INTERVAL_MS && dist >= MIN_DISTANCE_M) ||
-                    (dt >= HEARTBEAT_INTERVAL_MS && dist >= 3.0)
+                val shouldKeep = (dt >= MIN_INTERVAL_MS * spacing && dist >= MIN_DISTANCE_M * spacing) ||
+                    (dt >= HEARTBEAT_INTERVAL_MS * spacing && dist >= 3.0)
                 if (!shouldKeep) return false
+            }
+            if (activePoints.size >= MAX_POINTS_PER_TRIP) {
+                val thinned = activePoints.filterIndexed { i, _ -> i % 2 == 0 }
+                activePoints.clear()
+                activePoints.addAll(thinned)
+                spacing *= 2
             }
             activePoints.add(
                 RoutePoint(
@@ -80,14 +88,24 @@ class TripRouteStore(
 
     fun activePointsSnapshot(): List<RoutePoint> = synchronized(lock) { activePoints.toList() }
 
+    /** Drops breadcrumbs of a trip too short to be saved so they cannot leak into the next one. */
+    fun discardActive() {
+        synchronized(lock) { clearActiveLocked() }
+    }
+
+    private fun clearActiveLocked() {
+        activePoints.clear()
+        spacing = 1
+    }
+
     fun finalizeTrip(tripId: String, roadName: String, modelName: String): StoredTripRoute? {
         synchronized(lock) {
             if (activePoints.size < 2) {
-                activePoints.clear()
+                clearActiveLocked()
                 return null
             }
             val pts = activePoints.toList()
-            activePoints.clear()
+            clearActiveLocked()
             val route = StoredTripRoute(
                 tripId = tripId,
                 startedAtMs = pts.first().timestampMs,
@@ -107,7 +125,7 @@ class TripRouteStore(
 
     fun clearAll() {
         synchronized(lock) {
-            activePoints.clear()
+            clearActiveLocked()
             runCatching {
                 if (storeFile.exists()) storeFile.delete()
             }

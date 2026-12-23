@@ -40,6 +40,17 @@ class DataWatchdog(
         }
     }
 
+    /**
+     * Starts timing a new WebRTC session. Unlike [reset], keeps the restart count so repeated
+     * telemetry stalls keep backing off until data actually arrives.
+     */
+    fun beginSession() {
+        synchronized(lock) {
+            lastDataMs = nowMs()
+            _isStale = false
+        }
+    }
+
     fun reset() {
         synchronized(lock) {
             lastDataMs = nowMs()

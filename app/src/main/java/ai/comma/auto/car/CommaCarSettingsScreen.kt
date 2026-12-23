@@ -28,7 +28,8 @@ class CommaCarSettingsScreen(
         val forkModel = if (snap.sunnypilotDetected) "sunnypilot · ${snap.activeDrivingModelLabel}" else snap.activeDrivingModelLabel
         val comfortPart = if (snap.liveTrip.active || snap.isEngaged || snap.isMadsLatOnly) " | C${snap.comfortScore}" else ""
         val statusRow = Row.Builder()
-            .setTitle("Status: ${snap.phase.label}$deviceLabel$recLabel$staleLabel")
+            .setTitle("Status")
+            .addText("${snap.phase.label}$deviceLabel$recLabel$staleLabel")
             .addText("$forkModel$comfortPart | $hostInfo | ${snap.videoFps} fps | ${snap.telemetryFps} Hz$personalityLabel")
             .build()
 
@@ -62,8 +63,9 @@ class CommaCarSettingsScreen(
             .build()
 
         val cameraRow = Row.Builder()
-            .setTitle("Camera Mode: ${settings.cameraMode.displayName}")
-            .addText("Tap to cycle Auto / Road / Wide / Driver")
+            .setTitle("Camera Mode")
+            .addText("${settings.cameraMode.displayName}")
+            .addText("Tap to cycle Auto / Road / Wide")
             .setOnClickListener {
                 orchestrator.cycleCameraMode()
                 invalidate()
@@ -95,7 +97,7 @@ class CommaCarSettingsScreen(
         val list = ItemList.Builder()
             .addItem(statusRow)
             .addItem(reconnectRow)
-            .addItem(demoToggleRow)
+            .apply { if (orchestrator.demoControlsVisible()) addItem(demoToggleRow) }
             .addItem(cameraRow)
             .addItem(displayOptionsRow)
             .addItem(unitsToggleRow)

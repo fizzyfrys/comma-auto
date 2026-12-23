@@ -6,6 +6,7 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.testing.TestCarContext
 import androidx.car.app.validation.HostValidator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,12 +21,16 @@ class CommaCarScreenTest {
 
     @Test
     fun serviceAllowsHostsAndTemplatesPassCarAppValidation() {
-        val service = CommaCarAppService()
-        assertEquals(HostValidator.ALLOW_ALL_HOSTS_VALIDATOR, service.createHostValidator())
+        val service = org.robolectric.Robolectric.buildService(CommaCarAppService::class.java).get()
+        val validator = service.createHostValidator()
+        assertFalse(validator == HostValidator.ALLOW_ALL_HOSTS_VALIDATOR)
+        assertTrue(validator.allowedHosts.containsKey("com.google.android.projection.gearhead"))
 
         val appContext = RuntimeEnvironment.getApplication()
         val testCarContext = TestCarContext.createCarContext(appContext)
         val orchestrator = CommaAutoApp.orchestrator(appContext)
+
+        orchestrator.settingsRepo.setDemoUnlocked(true) // fullest templates: every row and action present
 
         val mainScreen = CommaCarScreen(testCarContext, orchestrator)
         val navTemplate = mainScreen.onGetTemplate()
@@ -59,5 +64,49 @@ class CommaCarScreenTest {
         assertTrue(sunnypilotTemplate is ListTemplate)
         val sunnypilotList = sunnypilotTemplate as ListTemplate
         assertEquals(6, sunnypilotList.singleList!!.items.size)
+    }
+
+    /** Android Auto counts a changed row title as a new screen and allows only five, so titles must not hold values. */
+    @Test
+    fun changingSettingsKeepsRowTitles() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        fun titles() = listOf(
+            CommaCarSettingsScreen(carContext, orchestrator),
+            CommaCarDisplaySettingsScreen(carContext, orchestrator),
+            CommaCarMoreSettingsScreen(carContext, orchestrator),
+            CommaCarSunnypilotScreen(carContext, orchestrator),
+        ).map { screen ->
+            (screen.onGetTemplate() as ListTemplate).singleList!!.items.map { (it as androidx.car.app.model.Row).title.toString() }
+        }
+        val before = titles()
+        orchestrator.cyclePreset()
+        orchestrator.cycleCameraMode()
+        orchestrator.cyclePathTheme()
+        orchestrator.cycleNightMode()
+        orchestrator.cycleSpeedLimitStyle()
+        orchestrator.cycleAudioCopilotMode()
+        assertEquals(before, titles())
+    }
+
+    @Test
+    fun demoControlsAreHiddenUntilUnlocked() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        fun actions() = (CommaCarScreen(carContext, orchestrator).onGetTemplate() as NavigationTemplate).actionStrip!!.actions.size
+        fun rows() = (CommaCarSettingsScreen(carContext, orchestrator).onGetTemplate() as ListTemplate).singleList!!.items.size
+
+        orchestrator.setDemoUnlocked(false)
+        assertEquals(3, actions())
+        assertEquals(5, rows())
+
+        orchestrator.setDemoUnlocked(true)
+        assertTrue(orchestrator.currentSettings().demoMode)
+        assertEquals(4, actions())
+        assertEquals(6, rows())
+
+        orchestrator.setDemoUnlocked(false)
+        assertFalse(orchestrator.currentSettings().demoMode)
+        assertEquals(3, actions())
     }
 }

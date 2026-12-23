@@ -76,9 +76,14 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 
 ## Quick Start
 
-1. **Install & connect** — Sideload the APK on an Android 10+ phone (`minSdk 29`) connected to your comma device's hotspot/LAN (or Tailscale VPN).
-2. **Try offline or pair** — Toggle **Demo Simulation Mode** (and cycle through 3 scenarios) to preview immediately, or tap **Auto-Scan LAN** / enter your comma IP (`webrtcd` port `5001`).
-3. **Project to your car** — Launch **CommaAuto** from Android Auto. Tap the screen to show settings (strictly 6 rows per screen, depth ≤ 4: `Settings → Display → sunnypilot & Dashcam / More HUD & Capture`).
+**[Step-by-step install guide →](docs/INSTALL.md)**
+
+1. **Install the app** on an Android 10+ phone.
+2. **Start streaming on the comma** with one script and scan its QR code to pair. It changes no openpilot files. Experimental: read the guide's safety notes first.
+3. **Join the same network**, usually by connecting the comma to your phone's hotspot.
+4. **Allow the app in Android Auto** and open it in the car.
+
+No comma to hand? Tap the app title seven times for the [hidden demo mode](docs/INSTALL.md#try-it-without-a-comma).
 
 ### Supported Network Topologies
 

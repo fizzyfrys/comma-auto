@@ -162,6 +162,7 @@ class OpenpilotCanvasRenderer {
 
         if (isPipMode) {
             drawPipOverlay(canvas, safeRect, hudScale, snapshot)
+            drawDemoLabel(canvas, safeRect, hudScale, snapshot)
             if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
                 drawConnectingOverlay(canvas, safeRect, hudScale, snapshot)
             }
@@ -194,6 +195,17 @@ class OpenpilotCanvasRenderer {
         if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
             drawConnectingOverlay(canvas, safeRect, hudScale, snapshot)
         }
+        drawDemoLabel(canvas, safeRect, hudScale, snapshot)
+    }
+
+    /** Simulated speeds must never be mistaken for real ones, whatever the layout hides. */
+    private fun drawDemoLabel(canvas: Canvas, safeRect: RectF, scale: Float, snapshot: OpenpilotUiSnapshot) {
+        if (snapshot.phase != ConnectionPhase.DEMO_SIMULATION) return
+        textPaint.typeface = typefaceBold
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = 0xB3FFFFFF.toInt()
+        textPaint.textSize = max(14f, 40f * scale)
+        canvas.drawText("DEMO \u00B7 NOT LIVE", safeRect.centerX(), safeRect.centerY() - 120f * scale, textPaint)
     }
 
     private fun isNightDimActive(mode: NightMode, systemNightMode: Boolean?): Boolean = when (mode) {
@@ -518,10 +530,10 @@ class OpenpilotCanvasRenderer {
 
             // Offset laterally slightly toward turn direction
             val latBias = dir * 0.28 * (idx + 1)
-            val tip = CameraProjector.mapToScreen(transform, clipRegion, x + 2.2, y - latBias - dir * 0.45, z) ?: continue
-            val backLeft = CameraProjector.mapToScreen(transform, clipRegion, x, y - latBias + 0.55, z) ?: continue
-            val backRight = CameraProjector.mapToScreen(transform, clipRegion, x, y - latBias - 0.55, z) ?: continue
-            val notch = CameraProjector.mapToScreen(transform, clipRegion, x + 0.85, y - latBias, z) ?: continue
+            val tip = CameraProjector.mapToScreen(transform, clipRegion, x + 2.2, y + latBias + dir * 0.45, z) ?: continue
+            val backLeft = CameraProjector.mapToScreen(transform, clipRegion, x, y + latBias - 0.55, z) ?: continue
+            val backRight = CameraProjector.mapToScreen(transform, clipRegion, x, y + latBias + 0.55, z) ?: continue
+            val notch = CameraProjector.mapToScreen(transform, clipRegion, x + 0.85, y + latBias, z) ?: continue
 
             val wave = ((pulse + idx * 0.28f) % 1.0f)
             val alpha = (110 + (135 * sin(wave * PI)).toInt()).coerceIn(90, 245)
@@ -779,7 +791,7 @@ class OpenpilotCanvasRenderer {
     ) {
         val speedStr = "${snapshot.displaySpeed.roundToInt()} ${if (snapshot.isMetric) "km/h" else "mph"}"
         val maxStr = if (snapshot.isCruiseSet) "  MAX ${snapshot.setSpeed.roundToInt()}" else ""
-        val text = speedStr + maxStr
+        val text = if (snapshot.telemetryStale) "DATA PAUSED" else speedStr + maxStr
         textPaint.typeface = typefaceBold
         textPaint.textSize = max(14f, 44f * scale)
         textPaint.textAlign = Paint.Align.CENTER
@@ -1588,13 +1600,16 @@ class OpenpilotCanvasRenderer {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.typeface = typefaceBold
             val fontSize1 = if (alertText1.length > 15) 118f * scale else 156f * scale
-            textPaint.textSize = max(24f, fontSize1)
-            canvas.drawText(alertText1, safeRect.centerX(), safeRect.centerY() - 24f * scale, textPaint)
+            val maxTextW = safeRect.width() * 0.92f
+            val line1 = alertText1.replace('\n', ' ')
+            textPaint.textSize = fitTextSize(line1, max(24f, fontSize1), maxTextW)
+            canvas.drawText(line1, safeRect.centerX(), safeRect.centerY() - 24f * scale, textPaint)
 
             if (alertText2.isNotEmpty()) {
                 textPaint.typeface = typefaceNormal
-                textPaint.textSize = max(16f, 76f * scale)
-                canvas.drawText(alertText2, safeRect.centerX(), safeRect.centerY() + 82f * scale, textPaint)
+                val line2 = alertText2.replace('\n', ' ')
+                textPaint.textSize = fitTextSize(line2, max(16f, 76f * scale), maxTextW)
+                canvas.drawText(line2, safeRect.centerX(), safeRect.centerY() + 82f * scale, textPaint)
             }
             return
         }
@@ -1772,6 +1787,7 @@ class OpenpilotCanvasRenderer {
             snapshot.isEngaged && snapshot.gasPressed -> "GAS OVERRIDE" to 0xFFFFA000.toInt()
             snapshot.isEngaged && snapshot.brakePressed -> "BRAKE" to 0xFFFF5252.toInt()
             isDriverCam -> "DRIVER CAMERA" to 0xFF7E8A97.toInt()
+            snapshot.microphoneOn -> "MICROPHONE ON" to 0xFF7E8A97.toInt()
             else -> null
         }
         val basePillTop = safeRect.top + 286f * scale + pillOffsetY

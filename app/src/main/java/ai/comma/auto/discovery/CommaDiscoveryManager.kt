@@ -54,10 +54,11 @@ class CommaDiscoveryManager(
         onProgress: (String) -> Unit = {},
     ): DiscoveredCommaDevice? = withContext(Dispatchers.IO) {
         val localIps = getLocalIpv4Addresses(allowP2pSubnet = allowP2pSubnet)
+        apiClient.lockedHost = null
 
         if (!cachedHost.isNullOrBlank() && isSameSubnet24(cachedHost, localIps)) {
             onProgress("Checking cached host $cachedHost:$port...")
-            if (apiClient.probeWebrtcd(cachedHost, port, timeoutMs = 800)) {
+            if (apiClient.probeWebrtcdAsync(cachedHost, port, timeoutMs = 800)) {
                 return@withContext DiscoveredCommaDevice(cachedHost, "Cached comma ($cachedHost)", "cache")
             }
         }
@@ -106,7 +107,8 @@ class CommaDiscoveryManager(
             }
         }
 
-        null
+        // Nothing answered to our key, but something asked for one: connect to it so the error says so.
+        apiClient.lockedHost?.let { DiscoveredCommaDevice(it, "comma ($it)", "locked") }
     }
 
     fun selectBestLanIpv4(): String? = selectBestLanIpv4(collectInterfaceIpv4Pairs())

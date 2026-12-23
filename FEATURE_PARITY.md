@@ -30,7 +30,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 ## 2. Camera Streams & Video Framing
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
-| [x] | `road`, `wideRoad`, and `driver` camera selection | Both | Yes | Yes | Live switching over DataChannel or reconnect |
+| [x] | `road` and `wideRoad` camera selection | Both | Yes | Yes | Live switching over DataChannel or reconnect. `driver` appears only after its owner allows it with a command on the comma |
 | [x] | Speed-based `Auto` camera switching (wide low-speed, road highway) | Both | Yes | Yes | Switches to `wideRoad` below 10 m/s or legacy EXP, `road` above 15 m/s |
 | [x] | Video framing toggle (`Fill Screen` vs `Full Camera`) | Both | Yes | Yes | Letterboxed uncropped `Full Camera` vs `Fill Screen` cover with matching 3D `CameraProjector` intrinsics scaling |
 | [x] | Streamed camera & calibration aliases (`narrowRoadCameraState`, `extrinsicsCalibration`, `vehicleParameters`) | RiView | Yes | Yes | Supported natively in `CerealJsonAdapter` and `WebrtcdApiClient` |

@@ -18,7 +18,8 @@ class CommaCarDisplaySettingsScreen(
         val settings = orchestrator.currentSettings()
 
         val presetRow = Row.Builder()
-            .setTitle("HUD Preset: ${settings.activePreset.displayName}")
+            .setTitle("HUD Preset")
+            .addText("${settings.activePreset.displayName}")
             .addText("Highway / Pro / SunnyPilot / Stealth / City Wide")
             .setOnClickListener {
                 orchestrator.cyclePreset()
@@ -27,7 +28,8 @@ class CommaCarDisplaySettingsScreen(
             .build()
 
         val themeRow = Row.Builder()
-            .setTitle("Path Theme: ${settings.pathTheme.displayName}")
+            .setTitle("Path Theme")
+            .addText("${settings.pathTheme.displayName}")
             .addText("1.0 Autospeed accel / Stock Green / Sunny Cyan / Rainbow")
             .setOnClickListener {
                 orchestrator.cyclePathTheme()
@@ -36,7 +38,8 @@ class CommaCarDisplaySettingsScreen(
             .build()
 
         val layoutRow = Row.Builder()
-            .setTitle("HUD Layout: ${settings.hudLayout.displayName}")
+            .setTitle("HUD Layout")
+            .addText("${settings.hudLayout.displayName}")
             .addText("Full / Detailed (RiView cards) / Minimal (core safety)")
             .setOnClickListener {
                 orchestrator.cycleHudLayout()
@@ -45,7 +48,8 @@ class CommaCarDisplaySettingsScreen(
             .build()
 
         val speedLimitRow = Row.Builder()
-            .setTitle("Speed Limit Sign: ${settings.speedLimitStyle.displayName}")
+            .setTitle("Speed Limit Sign")
+            .addText("${settings.speedLimitStyle.displayName}")
             .addText("Auto / US MUTCD / Canada MAX / EU Vienna / Off")
             .setOnClickListener {
                 orchestrator.cycleSpeedLimitStyle()
@@ -55,7 +59,7 @@ class CommaCarDisplaySettingsScreen(
 
         val sunnypilotRow = Row.Builder()
             .setTitle("sunnypilot & Dashcam…")
-            .addText("Save 20s clip, Loop Buffer, Audio Co-Pilot, Blendful, Demo")
+            .addText("Save 20s clip, Loop Buffer, Audio Co-Pilot, Blendful")
             .setBrowsable(true)
             .setOnClickListener {
                 screenManager.push(CommaCarSunnypilotScreen(carContext, orchestrator))

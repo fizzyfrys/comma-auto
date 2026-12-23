@@ -59,7 +59,8 @@ class CommaCarSunnypilotScreen(
             .build()
 
         val audioModeRow = Row.Builder()
-            .setTitle("Co-Pilot Audio: ${settings.audioCopilotMode.displayName}")
+            .setTitle("Co-Pilot Audio")
+            .addText("${settings.audioCopilotMode.displayName}")
             .addText("Cycle Off / Chimes / Voice Co-Pilot alerts")
             .setOnClickListener {
                 val next = orchestrator.cycleAudioCopilotMode()
@@ -107,7 +108,8 @@ class CommaCarSunnypilotScreen(
             .build()
 
         val scenarioRow = Row.Builder()
-            .setTitle("Demo Scenario: ${settings.demoScenario.displayName}")
+            .setTitle("Demo Scenario")
+            .addText("${settings.demoScenario.displayName}")
             .addText("Cycle Highway 1.0 / sunnypilot MADS / City Green Light")
             .setOnClickListener {
                 val next = orchestrator.cycleDemoScenario()
@@ -122,7 +124,7 @@ class CommaCarSunnypilotScreen(
             .addItem(audioModeRow)
             .addItem(sunnyHudToggleRow)
             .addItem(pillsAndTtcToggleRow)
-            .addItem(scenarioRow)
+            .apply { if (orchestrator.demoControlsVisible()) addItem(scenarioRow) }
             .build()
 
         return ListTemplate.Builder()

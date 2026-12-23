@@ -58,4 +58,20 @@ class DataWatchdogTest {
         assertTrue(DataWatchdog.isTakeover("another client took over"))
         assertFalse(DataWatchdog.isTakeover("Stream closed"))
     }
+
+    @Test
+    fun newSessionKeepsBackoffUntilDataArrives() {
+        var now = 0L
+        val watchdog = DataWatchdog { now }
+        now += DataWatchdog.RESTART_AFTER_MS
+        assertEquals(WatchdogAction.RESTART, watchdog.check())
+
+        watchdog.beginSession()
+        assertFalse(watchdog.isStale)
+        assertEquals(1, watchdog.restarts)
+        assertEquals(8_000L, watchdog.currentRestartAfterMs())
+
+        watchdog.onData()
+        assertEquals(0, watchdog.restarts)
+    }
 }

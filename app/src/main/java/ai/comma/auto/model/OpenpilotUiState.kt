@@ -32,12 +32,16 @@ enum class CameraMode(val displayName: String) {
     WIDE_ROAD("Wide"),
     DRIVER("Driver");
 
-    fun next(): CameraMode = when (this) {
+    /** [driverAllowed] is true only while the comma's owner has switched the driver camera on there. */
+    fun next(driverAllowed: Boolean = false): CameraMode = when (this) {
         AUTO -> ROAD
         ROAD -> WIDE_ROAD
-        WIDE_ROAD -> DRIVER
+        WIDE_ROAD -> if (driverAllowed) DRIVER else AUTO
         DRIVER -> AUTO
     }
+
+    /** The driver camera is never remembered: each app start, restore or withdrawn permission returns to Auto. */
+    fun withoutDriver(): CameraMode = if (this == DRIVER) AUTO else this
 }
 
 /** Network transport strategy for reaching comma webrtcd without burning mobile hotspot data. */
@@ -524,6 +528,9 @@ data class OpenpilotUiSnapshot(
     val accelActualHistory: FloatArray = FloatArray(0),
     val linkStats: WebRtcLinkStats = WebRtcLinkStats(),
     val topologySummary: String = "",
+    val driverCameraAllowed: Boolean = false,
+    val microphoneAllowed: Boolean = false,
+    val microphoneOn: Boolean = false,
     val overspeedTolerance: Int = 0,
     val leadDeparting: Boolean = false,
     val hudToast: HudToast = HudToast(),
@@ -560,7 +567,7 @@ data class OpenpilotUiSnapshot(
         get() = !enabled && (madsActive || (carControlSeen && latActive && !longActive))
 
     val isStockAccLong: Boolean
-        get() = enabled && carControlSeen && latActive && !longActive
+        get() = enabled && status != EngagementStatus.OVERRIDE && carControlSeen && latActive && !longActive
 
     val isLongOnly: Boolean
         get() = status == EngagementStatus.LONG_ONLY
@@ -1122,6 +1129,9 @@ class OpenpilotUiState {
     private val accelActualHistory = FloatRingBuffer(TRACE_HISTORY_LENGTH)
     private var linkStats: WebRtcLinkStats = WebRtcLinkStats()
     private var topologySummary: String = ""
+    private var driverCameraAllowed: Boolean = false
+    private var microphoneAllowed: Boolean = false
+    private var microphoneOn: Boolean = false
     private var overspeedTolerance: Int = 0
     private var leadDeparting: Boolean = false
     private var hudToast: HudToast = HudToast()
@@ -1367,6 +1377,9 @@ class OpenpilotUiState {
         accelActualHistory = accelActualHistory.toFloatArray(),
         linkStats = linkStats,
         topologySummary = topologySummary,
+        driverCameraAllowed = driverCameraAllowed,
+        microphoneAllowed = microphoneAllowed,
+        microphoneOn = microphoneOn,
         overspeedTolerance = overspeedTolerance,
         leadDeparting = leadDeparting,
         hudToast = hudToast,
@@ -1481,7 +1494,7 @@ class OpenpilotUiState {
                     CameraMode.ROAD -> CameraStreamType.ROAD
                     CameraMode.WIDE_ROAD -> CameraStreamType.WIDE_ROAD
                     CameraMode.DRIVER -> CameraStreamType.DRIVER
-                    CameraMode.AUTO -> this.streamType
+                    CameraMode.AUTO -> this.streamType.takeUnless { it == CameraStreamType.DRIVER } ?: CameraStreamType.ROAD
                 }
             }
             if (pathTheme != null) this.pathTheme = pathTheme
@@ -2343,6 +2356,16 @@ class OpenpilotUiState {
         if (notify) {
             dispatchListeners()
         }
+    }
+
+    fun setCabinAccess(driverCameraAllowed: Boolean, microphoneAllowed: Boolean, microphoneOn: Boolean) {
+        synchronized(lock) {
+            this.driverCameraAllowed = driverCameraAllowed
+            this.microphoneAllowed = microphoneAllowed
+            this.microphoneOn = microphoneOn
+            cachedSnapshot = null
+        }
+        dispatchListeners()
     }
 
     fun setTopologySummary(summary: String) {

@@ -66,49 +66,9 @@ There's nothing to break at runtime. Navigation apps get raw pixels by design, a
 
 ## 3. Step-by-Step Setup
 
-### What you need
-- A comma 3 / 3X / 4 running openpilot (or a fork) with **`webrtcd` + `stream_encoderd` running onroad**
-- An Android phone on **Android 10 (API 29) or newer** with the Android Auto app
-- A car or aftermarket head unit with Android Auto (wired or wireless)
+Follow [INSTALL.md](INSTALL.md) to install the app, enable streaming on the comma and connect the two. Then:
 
-### Step 1: Turn on onroad streaming on the comma
-Stock openpilot only runs the streaming services when offroad. SSH into the comma and follow **[ANDROID_AUTO_SETUP.md §2](ANDROID_AUTO_SETUP.md#2-configure-openpilot-on-your-comma-device)**: change `webrtcd` and `stream_encoderd` to `or_(notcar, only_onroad)`, and apply the ALSA audio fix if `POST /stream` returns 500. Check it with:
-
-```bash
-curl http://localhost:5001/schema   # run on the comma; must answer
-```
-
-### Step 2: Get the APK
-- **Build it:** `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
-- **Or download it:** GitHub → *Actions* → latest **Build Android APK** run → *Artifacts*.
-
-### Step 3: Install it on the phone
-With USB debugging on:
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-Or copy the APK to the phone and open it. You'll need to allow "Install unknown apps" for your file manager.
-
-### Step 4: Allow sideloaded apps in Android Auto
-1. Phone **Settings → Connected devices → Connection preferences → Android Auto** (or search "Android Auto").
-2. Scroll to **Version** and tap it **10 times**, then confirm the Developer settings prompt.
-3. **⋮ → Developer settings →** check **Unknown sources**.
-4. Back in Android Auto settings: **Customize launcher** → make sure **CommaAuto** is checked.
-5. If the car is already connected, **unplug and reconnect** (or toggle wireless AA) so the launcher refreshes.
-
-### Step 5: Connect the phone and the comma on the same network
-Pick one setup (full details and tradeoffs are in [ANDROID_AUTO_SETUP.md §5](ANDROID_AUTO_SETUP.md#5-wired-vs-wireless-android-auto-networking)):
-
-| Your Android Auto | Best setup |
-|---|---|
-| Wired (USB) | Phone **hotspot** on (5 GHz), comma joins it |
-| Wireless | Phone **hotspot** on (needs a phone that can run hotspot and Wi-Fi Direct together, which most 2021+ phones can), comma joins it |
-| Either | Both on an in-car LTE router, or Tailscale (save the `100.x` IP under **Saved Hosts**) |
-
-> [!WARNING]
-> On **wireless** Android Auto, don't join the phone to the *comma's* hotspot. Wireless AA needs the phone's Wi-Fi radio for its own link, and you'll lose either Android Auto or the comma.
-
-### Step 6: Open it in the car
+### Open it in the car
 1. Start the car and let Android Auto connect.
 2. Tap **CommaAuto** in the Android Auto launcher.
 3. It finds the comma on its own (or uses your saved host) and starts streaming. The road view should show up within a few seconds of the comma going onroad.
@@ -121,7 +81,7 @@ Pick one setup (full details and tradeoffs are in [ANDROID_AUTO_SETUP.md §5](AN
 1. Android Auto **⋮ → Start head unit server**.
 2. `adb forward tcp:5277 tcp:5277`
 3. Run `$ANDROID_HOME/extras/google/auto/desktop-head-unit`
-4. Open CommaAuto and tap **Demo** to confirm the surface renders. Then tap **Live** with the comma on the same network and confirm real video.
+4. Turn on the [hidden demo mode](INSTALL.md#try-it-without-a-comma) on the phone and open CommaAuto to confirm the surface renders. Then tap **Live** with the comma on the same network and confirm real video.
 
 ### 4b. In the car, parked, ignition on
 Check each item:
@@ -141,11 +101,11 @@ If every box is checked, the setup works in your car.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| CommaAuto **not in the launcher** | Unknown sources is off, or the launcher hasn't refreshed | Step 4 again; check **Customize launcher**; reconnect the phone; as a last resort, clear the Android Auto app's cache |
-| App shows but **only a dark screen with "Discovering…"** | Phone can't reach the comma | Check that both are on the same network (Step 5); enter the comma IP manually under **Saved Hosts** |
-| **HUD and telemetry work, but no camera image** | `stream_encoderd` isn't running onroad | Redo Step 1; check `curl :5001/schema` while onroad |
-| `POST /stream` **HTTP 500** in the companion log | ALSA audio device error in `webrtcd` | Apply the audio `try/except` fix in [ANDROID_AUTO_SETUP.md §2.2](ANDROID_AUTO_SETUP.md#22-fix-alsa-audio-device-error-if-post-stream-returns-http-500) |
-| Video drops when **wireless** AA connects | Phone joined the comma's Wi-Fi | Use the phone's hotspot instead (Step 5) |
+| CommaAuto **not in the launcher** | Unknown sources is off, or the launcher hasn't refreshed | [INSTALL.md](INSTALL.md) step 4 again; check **Customize launcher**; reconnect the phone; as a last resort, clear the Android Auto app's cache |
+| App shows but **only a dark screen with "Discovering…"** | Phone can't reach the comma | Check that both are on the same network; enter the comma IP manually under **Saved Hosts** |
+| **HUD and telemetry work, but no camera image** | `stream_encoderd` isn't running onroad | Turn the car off and repeat [INSTALL.md](INSTALL.md) step 2 |
+| `POST /stream` **HTTP 500** in the companion log | An older app version, or an unsupported openpilot version | Update CommaAuto, then run the script's `check` command from [INSTALL.md](INSTALL.md) |
+| Video drops when **wireless** AA connects | Phone joined the comma's Wi-Fi | Use the phone's hotspot instead |
 | "Another viewer took over" | comma connect / another phone is streaming | Close the other viewer; CommaAuto retries after 15 s |
 | Video is choppy (under 10 fps) | Weak 2.4 GHz hotspot or an older phone | Switch the hotspot to 5 GHz; use **Cam: Road** instead of Wide |
 | App closes or restarts on the head unit | Please report it | Grab `adb logcat -s CarSurfaceRenderer AndroidRuntime` and open a GitHub issue |

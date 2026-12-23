@@ -56,7 +56,7 @@ class CameraProjectorTest {
         assertEquals(400f, centerPt!!.x, 1f)
         assertEquals(240f, centerPt.y, 1f)
 
-        // Wide road uses lower focal length with zoom=2.0
+        // Wide road uses a lower focal length
         state.setStreamType(CameraStreamType.WIDE_ROAD)
         val wideSnap = state.snapshot()
         val wideMatrix = CameraProjector.calcFrameMatrix(800f, 480f, wideSnap)
@@ -160,5 +160,25 @@ class CameraProjectorTest {
         org.junit.Assert.assertNull(CameraProjector.mapToScreen(matrix, clip, -10.0, 0.0, 0.0))
         org.junit.Assert.assertNull(CameraProjector.mapToScreen(matrix, clip, 0.0, 0.0, 0.0))
         assertNotNull(CameraProjector.mapToScreen(matrix, clip, 10.0, 0.0, 0.0))
+    }
+
+    /** A point must land where the same pixel lands when the renderer scales the frame to fill the screen. */
+    @Test
+    fun overlayUsesTheSameScaleAsTheVideo() {
+        val state = OpenpilotUiState()
+        state.applyLiveCalibration(doubleArrayOf(0.0, 0.0, 0.0), DoubleArray(0), "calibrated", doubleArrayOf(1.22))
+        for ((stream, camera) in listOf(
+            CameraStreamType.ROAD to CameraProjector.DEFAULT_DEVICE_CAMERA.fcam,
+            CameraStreamType.WIDE_ROAD to CameraProjector.DEFAULT_DEVICE_CAMERA.ecam,
+        )) {
+            state.setStreamType(stream)
+            val (w, h) = 1280f to 720f
+            val scale = maxOf(w / camera.width.toFloat(), h / camera.height.toFloat())
+            val expected = w / 2f + (camera.focalLength * 1.0 / 20.0).toFloat() * scale // 1 m right, 20 m ahead
+            val point = CameraProjector.mapToScreen(
+                CameraProjector.calcFrameMatrix(w, h, state.snapshot()), RectF(-9999f, -9999f, 9999f, 9999f), 20.0, 1.0, 0.0,
+            )
+            assertEquals(expected, point!!.x, 0.5f)
+        }
     }
 }
