@@ -215,4 +215,36 @@ class MainTabsTest {
         assertTrue(recordings.findViewById<CompoundButton>(R.id.btnFilterSnaps).isChecked)
         assertTrue(recordings.findViewById<TextView>(R.id.txtEmptyState).text.startsWith("No snapshots yet."))
     }
+
+    @Test
+    fun checkingTheConnectionKeepsTheTypedAddress() {
+        controller.create()
+        open(R.id.nav_device)
+        val host = activity.findViewById<android.widget.EditText>(R.id.editHost)
+        host.setText("127.0.0.1")
+        activity.findViewById<android.widget.EditText>(R.id.editPort).setText("1")
+        activity.findViewById<android.widget.EditText>(R.id.editAccessKey).setText("ABCDEFGHJKMNPQRS")
+        click(R.id.btnTestConnection)
+        activity.refresh()
+        assertEquals("127.0.0.1", host.text.toString())
+        assertEquals("ABCDEFGHJKMNPQRS", orchestrator.currentSettings().accessKey)
+    }
+
+    @Test
+    fun pairingQuestionSurvivesTurningThePhone() {
+        val link = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("commaauto://pair?k=ABCDEFGHJKMNPQRS"))
+        val first = Robolectric.buildActivity(MainActivity::class.java, link).create()
+        val state = android.os.Bundle()
+        first.saveInstanceState(state)
+        first.destroy()
+        ShadowDialog.reset()
+
+        controller.create(state)
+        val question = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        assertTrue(question.isShowing)
+        assertEquals("", orchestrator.currentSettings().accessKey)
+        question.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        assertEquals("ABCDEFGHJKMNPQRS", orchestrator.currentSettings().accessKey)
+    }
 }

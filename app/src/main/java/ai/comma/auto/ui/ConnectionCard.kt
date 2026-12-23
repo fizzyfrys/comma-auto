@@ -114,7 +114,9 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
             return
         }
         val port = enteredPort()
-        orchestrator.updateSettings { it.copy(accessKey = enteredKey()) }
+        val key = enteredKey()
+        filled = filled?.copy(third = key) // saving the key must not refill the address being typed
+        orchestrator.updateSettings { it.copy(accessKey = key) }
         btnTest.isEnabled = false
         activity.lifecycleScope.launch {
             val result = orchestrator.testHostConnection(host, port)

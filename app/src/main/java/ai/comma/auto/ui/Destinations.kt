@@ -106,13 +106,14 @@ internal class Destinations(shell: PhoneShell) {
             .show()
     }
 
-    fun handleShared(rawText: String, fallbackName: String, directSlot: String? = null) {
+    fun handleShared(rawText: String, fallbackName: String, directSlot: String? = null, onAnswered: () -> Unit = {}) {
         activity.lifecycleScope.launch {
             val parsed = withContext(Dispatchers.IO) {
                 val resolved = SharedPlaceParser.resolveShortLinkIfNeeded(rawText)
                 SharedPlaceParser.parseSharedText(resolved, fallbackName = fallbackName)
             }
             if (parsed == null) {
+                onAnswered()
                 activity.toast(R.string.msg_dest_not_found)
                 return@launch
             }
@@ -131,13 +132,16 @@ internal class Destinations(shell: PhoneShell) {
                         .setTitle(R.string.dest_confirm_title)
                         .setMessage("${parsed.name}\n$coordSummary")
                         .setPositiveButton(R.string.dest_confirm_send) { _, _ ->
+                            onAnswered()
                             send(parsed)
                         }
                         .setNeutralButton(R.string.dest_confirm_save) { _, _ ->
+                            onAnswered()
                             orchestrator.settingsRepo.addSavedPlace(parsed)
                             activity.toast(R.string.msg_saved_fmt, parsed.name)
                         }
-                        .setNegativeButton(R.string.action_cancel, null)
+                        .setNegativeButton(R.string.action_cancel) { _, _ -> onAnswered() }
+                        .setOnCancelListener { onAnswered() }
                         .show()
                 }
             }

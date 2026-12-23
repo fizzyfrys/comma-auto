@@ -98,7 +98,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 |---|---|---|---|---|---|
 | [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` (`lockHardwareCanvas`) encodes live camera + HUD Canvas directly to local MP4 with road & event metadata |
 | [x] | Instant HUD PNG Snapshots & `Pictures/CommaAuto` export | CommaAuto | Browser | Yes | `HudSnapshotCapturer` captures single-frame PNG overlays and JPEG frames (`/snapshot.jpg`) |
-| [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop REC` / `Stop Web` actions |
+| [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop recording` / `Stop Browser view` actions |
 | [x] | Auto-record engaged drives & auto-star clips on logged safety events | CommaAuto | N/A | Yes | Auto-records above ~4 mph when engaged and protects event-tagged clips by starring automatically |
 | [x] | Clip & Snapshot Gallery (`RecordingsActivity`) with filters & interactive quota cap | Both | N/A | Yes | Async MP4/PNG thumbnails, **All / Starred / With events / Snapshots** filters, `2–16 GB` storage limit & export/share/delete |
 | [x] | Quick Record & Bookmark toggles from Android Auto & Live View | Both | Yes | Yes | AA 4th `★` Bookmark star + `MapActionStrip` REC + `LiveViewActivity` buttons & double-tap |

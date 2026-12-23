@@ -3,6 +3,7 @@ package ai.comma.auto.car
 import ai.comma.auto.R
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.ui.canCapture
 import ai.comma.auto.ui.labelRes
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
@@ -58,6 +59,7 @@ class CommaCarScreen(
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 iconAction(R.drawable.ic_bookmark) {
+                    if (!orchestrator.uiState.snapshot().canCapture) return@iconAction carContext.carToast(R.string.status_disconnected)
                     orchestrator.bookmarkMoment()
                     carContext.carToast(R.string.msg_marked)
                 },
@@ -91,6 +93,9 @@ class CommaCarScreen(
             .addAction(
                 iconAction(R.drawable.ic_record) {
                     val wasRecording = orchestrator.isRecording()
+                    if (!wasRecording && !orchestrator.uiState.snapshot().canCapture) {
+                        return@iconAction carContext.carToast(R.string.status_disconnected)
+                    }
                     val started = orchestrator.toggleRecording()
                     carContext.carToast(
                         when {

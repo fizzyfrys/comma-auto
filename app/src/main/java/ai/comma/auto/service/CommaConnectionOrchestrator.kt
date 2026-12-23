@@ -101,7 +101,10 @@ class CommaConnectionOrchestrator(
     private var dashcamLoopJob: Job? = null
 
     @Volatile
-    private var activeSettings: CommaSettings = settingsRepo.load()
+    private var activeSettings: CommaSettings =
+        // The driver camera is never carried over from an earlier run of the app.
+        settingsRepo.load().takeIf { it.cameraMode != CameraMode.DRIVER }
+            ?: settingsRepo.update { it.copy(cameraMode = CameraMode.AUTO) }
 
     private val videoRecorder = HudVideoRecorder(
         clipStore = clipStore,
@@ -368,7 +371,7 @@ class CommaConnectionOrchestrator(
         }
     }
 
-    /** Plays the comma's microphone on this phone. Off again after leaving the app; never remembered. */
+    /** Plays the comma's microphone on this phone. CommaAutoApp turns it off when the app leaves the screen. */
     fun setListening(on: Boolean) {
         if (listening == on) return
         listening = on && permissions.microphone
@@ -380,23 +383,26 @@ class CommaConnectionOrchestrator(
     private fun publishCabinAccess() =
         uiState.setCabinAccess(permissions.driverCamera, permissions.microphone, listening)
 
-    private fun refreshPermissions(host: String, port: Int) {
-        permissions = apiClient.fetchPermissions(host, port)
+    private fun applyPermissions(latest: WebrtcdApiClient.DevicePermissions) {
+        permissions = latest
         if (!permissions.microphone) {
             listening = false
             microphonePlayer.stop()
         }
-        if (!permissions.driverCamera && activeSettings.cameraMode == CameraMode.DRIVER) {
-            synchronized(settingsLock) {
-                activeSettings = settingsRepo.update { it.copy(cameraMode = CameraMode.AUTO) }
-            }
-            applySettingsToState(activeSettings)
-        }
+        if (!permissions.driverCamera) leaveDriverCamera()
         publishCabinAccess()
     }
 
-    fun cycleCameraMode(): CameraMode {
-        val next = activeSettings.cameraMode.next(driverAllowed = permissions.driverCamera)
+    private fun leaveDriverCamera() {
+        if (activeSettings.cameraMode != CameraMode.DRIVER) return
+        synchronized(settingsLock) {
+            activeSettings = settingsRepo.update { it.copy(cameraMode = it.cameraMode.withoutDriver()) }
+        }
+        applySettingsToState(activeSettings)
+    }
+
+    fun cycleCameraMode(offerDriver: Boolean = true): CameraMode {
+        val next = activeSettings.cameraMode.next(driverAllowed = offerDriver && permissions.driverCamera)
         updateSettings { it.copy(cameraMode = next) }
         logStatus("Camera mode -> ${next.displayName}")
         return next
@@ -813,7 +819,7 @@ class CommaConnectionOrchestrator(
     }
 
     private fun handleBrowserAction(cmd: String): String? = when (cmd) {
-        "camera" -> cycleCameraMode().displayName
+        "camera" -> cycleCameraMode(offerDriver = false).displayName // only the app itself may pick the driver camera
         "layout" -> cycleHudLayout().displayName
         "theme" -> cyclePathTheme().displayName
         "record" -> if (toggleRecording()) "recording" else "stopped"
@@ -1146,8 +1152,11 @@ class CommaConnectionOrchestrator(
                     port = targetPort,
                 )
 
-                refreshPermissions(targetHost, targetPort)
-                if (!isActive || epoch != sessionEpoch.get()) return@launch
+                val latestPermissions = apiClient.fetchPermissions(targetHost, targetPort)
+                synchronized(lifecycleLock) {
+                    if (!isActive || epoch != sessionEpoch.get()) return@launch
+                    latestPermissions?.let { applyPermissions(it) }
+                }
                 val streamType = uiState.snapshot().streamType
                 val includeVideo = !activeSettings.telemetryOnly
                 val connectSucceeded = try {
@@ -1368,6 +1377,7 @@ class CommaConnectionOrchestrator(
         listening = false
         microphonePlayer.stop()
         publishCabinAccess()
+        leaveDriverCamera()
         stopConnectionWorkOnly()
         driveEndJob?.cancel()
         driveEndJob = null

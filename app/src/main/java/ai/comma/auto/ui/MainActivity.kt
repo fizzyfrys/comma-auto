@@ -6,6 +6,7 @@ import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.service.CommaSettings
+import android.app.Dialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -53,6 +54,10 @@ class MainActivity : AppCompatActivity() {
     private var lastTitleTapMs = 0L
     private var autoOpenedLiveSession = false
 
+    /** A scanned key or shared place still waiting for an answer, so that turning the phone does not lose it. */
+    private var pendingLink: Array<String>? = null
+    private var openDialog: Dialog? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -83,15 +88,26 @@ class MainActivity : AppCompatActivity() {
         btnMore.setOnClickListener { driveTab.showMenu(it) }
         findViewById<View>(R.id.appTitle).setOnClickListener { onTitleTapped() }
 
+        autoOpenedLiveSession = savedInstanceState?.getBoolean(STATE_LIVE_OPENED) ?: false
         savedInstanceState?.getString(STATE_SECTION)?.let { settingsTab.open(SettingsTab.Section.valueOf(it)) }
         bottomNav.selectedItemId = savedInstanceState?.getInt(STATE_TAB) ?: currentTab
         showSelectedTab()
+        savedInstanceState?.getStringArray(STATE_LINK)?.let { link ->
+            if (link[0] == LINK_PAIR) confirmPairing(link[1]) else openSharedPlace(link[1], link[2])
+        }
         handleIncomingIntent(intent)
+    }
+
+    override fun onDestroy() {
+        openDialog?.dismiss()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, currentTab)
+        outState.putBoolean(STATE_LIVE_OPENED, autoOpenedLiveSession)
+        outState.putStringArray(STATE_LINK, pendingLink)
         outState.putString(STATE_SECTION, settingsTab.openSection?.name)
     }
 
@@ -202,12 +218,19 @@ class MainActivity : AppCompatActivity() {
             else -> null
         } ?: return
         intent.action = null
+        pendingLink = null
         if (intent.data?.scheme == "commaauto") {
-            confirmPairing(intent.data?.getQueryParameter("k").orEmpty())
+            val link = intent.data?.takeIf { it.isHierarchical && it.host == "pair" } // other apps can send anything
+            confirmPairing(link?.getQueryParameter("k").orEmpty())
             return
         }
         val name = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { getString(R.string.dest_name_shared) }
-        destinations.handleShared(raw, fallbackName = name)
+        openSharedPlace(raw, name)
+    }
+
+    private fun openSharedPlace(raw: String, name: String) {
+        pendingLink = arrayOf(LINK_PLACE, raw, name)
+        destinations.handleShared(raw, fallbackName = name) { pendingLink = null }
     }
 
     /** Any app or web page can open this link, so nothing changes until the user agrees. */
@@ -216,11 +239,15 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.pair_invalid, Toast.LENGTH_LONG).show()
             return
         }
-        MaterialAlertDialogBuilder(this)
+        pendingLink = arrayOf(LINK_PAIR, key)
+        openDialog?.dismiss()
+        openDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pair_title)
             .setMessage(R.string.pair_message)
-            .setNegativeButton(R.string.action_cancel, null)
+            .setNegativeButton(R.string.action_cancel) { _, _ -> pendingLink = null }
+            .setOnCancelListener { pendingLink = null }
             .setPositiveButton(R.string.pair_confirm) { _, _ ->
+                pendingLink = null
                 orchestrator.updateSettings(forceReconnect = true) { it.copy(accessKey = key, demoMode = false) }
                 refresh()
             }
@@ -234,6 +261,10 @@ class MainActivity : AppCompatActivity() {
         val PAIRING_KEY = Regex("[A-Z2-9]{16}")
         const val TITLE_TAP_WINDOW_MS = 1_500L
         const val STATE_TAB = "tab"
+        const val STATE_LINK = "link"
+        const val STATE_LIVE_OPENED = "live_opened"
+        const val LINK_PAIR = "pair"
+        const val LINK_PLACE = "place"
         const val STATE_SECTION = "section"
         val TABS = listOf(
             R.id.nav_drive to R.id.tabDrive,

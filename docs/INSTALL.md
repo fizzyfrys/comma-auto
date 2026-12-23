@@ -132,9 +132,9 @@ Both are off until you run a command on the comma. The app can't turn them on, a
 
 - **Turning on** needs the car off. It stays on, even after a reboot, until you turn it off.
 - **Turning off** works at any time and disconnects anyone watching or listening.
-- **In the app**, **Driver** joins the camera choices, and **Listen to the comma's microphone** appears on the **Device** tab. Both start off each time you open the app.
+- **In the app**, **Driver** joins the camera choices, and **Listen to the comma's microphone** appears on the **Device** tab. Listening stops when you leave the app or lock the phone. The driver camera goes back to Auto once the app has closed.
 - **Use headphones** when listening inside the car. Otherwise the comma hears your phone and it echoes.
-- While you view the driver camera, app recordings and Browser View show it too. Sound is never recorded by the app.
+- While you view the driver camera, app recordings and Browser View show it too, but Browser View can't switch to it. Sound is never recorded by the app.
 
 Tell your passengers. In many places, listening to or recording people without their knowledge is illegal.
 
@@ -169,7 +169,7 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 
 If you turned autostart on, run `python3 /data/commaauto_stream.py autostart off` first. Then reboot the comma. That's all.
 
-To stop without rebooting, run `python3 /tmp/commaauto_stream.py stop`. The only file left is the access key; remove it with `rm /data/commaauto.key`.
+To stop without rebooting, run `python3 /tmp/commaauto_stream.py stop`. To also remove the access key and any driver camera or microphone permission, run `rm -f /data/commaauto.key /data/commaauto.key.allowed`.
 
 ## Which versions work
 

@@ -2,6 +2,7 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.R
 import ai.comma.auto.model.OpenpilotUiSnapshot
+import ai.comma.auto.service.ConnectProblem
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.ReadinessReport
 import ai.comma.auto.service.ReadinessStatus
@@ -81,7 +82,8 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
     }
 
     fun refresh(snap: OpenpilotUiSnapshot, settings: CommaSettings) {
-        val welcome = !snap.canCapture && orchestrator.knownHost() == null && !orchestrator.settingsRepo.isWelcomeDismissed()
+        val welcome = !snap.canCapture && orchestrator.knownHost() == null &&
+            orchestrator.connectProblem != ConnectProblem.ACCESS_KEY && !orchestrator.settingsRepo.isWelcomeDismissed()
         welcomeCard.isVisible = welcome
         captureControls.isVisible = !welcome || snap.isRecording
 

@@ -3,8 +3,10 @@ package ai.comma.auto.ui
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
 import ai.comma.auto.device.DeviceStatus
+import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.CommaSettings
+import ai.comma.auto.service.ConnectProblem
 import android.content.Intent
 import android.view.View
 import android.widget.TextView
@@ -35,16 +37,35 @@ internal class DeviceTab(shell: PhoneShell) {
         }
     }
 
-    fun refresh(snap: OpenpilotUiSnapshot, settings: CommaSettings) = connection.refresh(snap, settings)
+    /** What the card was last checked for, so that finding or connecting to a comma updates it once. */
+    private var checkedFor: Pair<String?, Boolean>? = null
+
+    fun refresh(snap: OpenpilotUiSnapshot, settings: CommaSettings) {
+        connection.refresh(snap, settings)
+        val now = orchestrator.knownHost() to (snap.phase == ConnectionPhase.CONNECTED)
+        if (checkedFor != null && checkedFor != now) check()
+        if (now.first == null) showSearch(snap)
+    }
+
+    private fun showSearch(snap: OpenpilotUiSnapshot) = txtState.setTextIfChanged(
+        when {
+            orchestrator.connectProblem == ConnectProblem.ACCESS_KEY -> activity.getString(R.string.device_found_needs_key)
+            snap.phase == ConnectionPhase.DISCOVERING || snap.phase == ConnectionPhase.CONNECTING ->
+                activity.getString(R.string.device_searching)
+            else -> activity.getString(R.string.device_no_address)
+        },
+    )
 
     /** Looks once at the address the app already knows. Runs when the tab opens and when asked, never in a loop. */
     fun check() {
         checking?.cancel()
         show(null)
+        val snap = orchestrator.uiState.snapshot()
         val host = orchestrator.knownHost()
+        checkedFor = host to (snap.phase == ConnectionPhase.CONNECTED)
         btnCheck.isEnabled = host != null
         if (host == null) {
-            txtState.setText(R.string.device_no_address)
+            showSearch(snap)
             return
         }
         txtState.text = activity.getString(R.string.device_checking_fmt, host)

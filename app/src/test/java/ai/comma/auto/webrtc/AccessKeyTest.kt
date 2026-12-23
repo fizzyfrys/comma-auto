@@ -54,6 +54,12 @@ class AccessKeyTest {
         assertTrue(error?.message.orEmpty().contains("did not prove"))
     }
 
+    @Test
+    fun unreachableCommaIsNotMistakenForOneThatForbids() {
+        val closed = ServerSocket(0).use { it.localPort }
+        assertEquals(null, WebrtcdApiClient(accessKey = { "ABCDEFGHJKMNPQRS" }).fetchPermissions("127.0.0.1", closed))
+    }
+
     /** The real script and the real client, including a new session after the comma's service restarts. */
     @Test
     fun worksWithTheScriptOnTheComma() {
@@ -77,7 +83,7 @@ class AccessKeyTest {
                 val error = runCatching { api.postStream("127.0.0.1", port, "offer") }.exceptionOrNull()
                 assertTrue(error?.message, error?.message.orEmpty().contains("still starting"))
                 val permissions = api.fetchPermissions("127.0.0.1", port)
-                assertTrue(permissions.microphone)
+                assertTrue(permissions!!.microphone)
                 assertFalse(permissions.driverCamera)
                 assertEquals(WebrtcdApiClient.DevicePermissions(), WebrtcdApiClient().fetchPermissions("127.0.0.1", port))
                 val stranger = WebrtcdApiClient(accessKey = { "WRONGWRONGWRONGW" })

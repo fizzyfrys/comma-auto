@@ -55,15 +55,26 @@ class WebrtcdApiClient(
 
     data class DevicePermissions(val driverCamera: Boolean = false, val microphone: Boolean = false)
 
-    /** What the owner allowed with a command on the comma. Devices without our script allow nothing extra. */
-    fun fetchPermissions(host: String, port: Int): DevicePermissions = runCatching {
-        if (RequestSigner.normalizeKey(accessKey()).isEmpty()) return DevicePermissions()
-        val request = Request.Builder().url("http://${formatHostForUrl(host)}:$port/commaauto").get().build()
-        val reply = send(httpClient, request)
-        if (!reply.isSuccessful) return DevicePermissions()
-        val json = JSONObject(reply.body)
-        DevicePermissions(json.optBoolean("driverCamera", false), json.optBoolean("microphone", false))
-    }.getOrDefault(DevicePermissions())
+    /**
+     * What the owner allowed with a command on the comma. Devices without our script allow nothing extra.
+     * Null when the device could not be reached, which says nothing about its rules.
+     */
+    fun fetchPermissions(host: String, port: Int): DevicePermissions? {
+        val nothing = DevicePermissions()
+        if (RequestSigner.normalizeKey(accessKey()).isEmpty()) return nothing
+        val quickClient = httpClient.newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+        return try {
+            val request = Request.Builder().url("http://${formatHostForUrl(host)}:$port/commaauto").get().build()
+            val reply = send(quickClient, request)
+            if (!reply.isSuccessful) return nothing
+            val json = JSONObject(reply.body)
+            DevicePermissions(json.optBoolean("driverCamera", false), json.optBoolean("microphone", false))
+        } catch (_: IOException) {
+            null
+        } catch (_: Exception) {
+            nothing
+        }
+    }
 
     private class Reply(val code: Int, val body: String, val session: String?, val trusted: Boolean) {
         val keyRequired: Boolean get() = session != null
@@ -72,7 +83,11 @@ class WebrtcdApiClient(
 
     private class SignedCall(val request: Request, val key: String, val nonce: String) {
         fun read(response: Response): Reply {
-            val bytes = response.body?.bytes() ?: ByteArray(0)
+            val bytes = response.body?.source()?.let { source ->
+                // Read before the sender is verified, so a stranger must not be able to fill the memory.
+                if (source.request(MAX_REPLY_BYTES + 1)) throw IOException("Reply is too large")
+                source.readByteArray()
+            } ?: ByteArray(0)
             val auth = response.header(RequestSigner.HEADER)
             return Reply(
                 code = response.code,
@@ -303,6 +318,7 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
+        private const val MAX_REPLY_BYTES = 1024L * 1024L
         private const val UNTRUSTED_DEVICE =
             "This device did not prove it has your access key, so CommaAuto will not use it. " +
                 "If it is your comma and needs no key, clear the key on the Device tab."

@@ -122,6 +122,7 @@ class LiveViewActivity : AppCompatActivity() {
                 }
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!orchestrator.uiState.snapshot().canCapture) return true
                     orchestrator.bookmarkMoment()
                     toast(R.string.msg_marked)
                     refreshOverlayLabels()
@@ -380,6 +381,10 @@ class LiveViewActivity : AppCompatActivity() {
         btnLiveDetails.text = getString(
             if (detailsMode) R.string.action_hud_view else R.string.action_details,
         )
+        btnLiveRecord.isEnabled = snap.canCapture || snap.isRecording
+        btnLiveBookmark.isEnabled = snap.canCapture
+        btnLiveSnapshot.isEnabled = snap.canCapture
+        btnLiveSaveLoop.isEnabled = snap.canCapture
         btnLiveRecord.text = if (snap.isRecording) {
             getString(R.string.action_rec_sec_fmt, snap.recordingDurationSec)
         } else {

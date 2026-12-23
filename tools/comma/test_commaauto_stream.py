@@ -287,6 +287,21 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(self.lines("encoded"), [])
     self.assertEqual((self.run / "commaauto_stream.log").read_text().count("memory"), 1)
 
+  def test_starting_the_car_during_the_check_changes_nothing(self):
+    self.onroad(False)
+    self.command("start")
+    self.command("stop")
+    startup = Path(self.tmp.name) / "continue.sh"
+    startup.write_text("#!/usr/bin/env bash\ncd /data/openpilot\nexec ./launch_openpilot.sh\n")
+    before = startup.read_text()
+    webrtcd = self.root / "openpilot/system/webrtc/webrtcd.py"
+    webrtcd.write_text(WEBRTCD + f"open({str(self.params / 'IsOffroad')!r}, 'w').write('0')\n")
+    for command in (("autostart", "on"), ("start",)):
+      self.onroad(False)
+      self.assertEqual(self.command(*command).returncode, 1)
+    self.assertEqual(startup.read_text(), before)
+    self.assertIn("Not streaming", self.command("status").stdout)
+
   def test_refuses_to_start_when_the_car_state_is_unknown(self):
     self.assertEqual(self.command("start").returncode, 1)
     self.assertEqual(self.command("autostart", "on").returncode, 1)
@@ -327,13 +342,26 @@ class StreamTest(unittest.TestCase):
     self.wait(lambda: len(self.lines("served")) == 2)
     self.assertEqual(told(), '{"driverCamera": true, "microphone": true}')
 
-    # switching off works while driving, and restarts the stream so nobody stays connected
+    # switching off works while driving, and drops whoever is connected without touching the encoder
+    encoders = len(self.lines("encoded"))
     self.command("driver-camera", "off")
     self.wait(lambda: len(self.lines("served")) == 3)
+    self.assertEqual(len(self.lines("encoded")), encoders)
     self.assertEqual(told(), '{"driverCamera": false, "microphone": true}')
     self.command("microphone", "off")
     self.assertEqual(reachable(), "[] [] []")
     self.assertFalse((Path(self.tmp.name) / "key.allowed").exists())
+
+    # a full disk must not keep a permission on
+    self.onroad(False)
+    self.command("driver-camera", "on")
+    self.command("microphone", "on")
+    full = subprocess.run(
+      [sys.executable, "-c", "import resource, runpy, signal, sys; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); "
+       f"resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)); sys.argv = [{str(SCRIPT)!r}, 'microphone', 'off']; "
+       f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')"], env=self.env, capture_output=True, text=True, timeout=60)
+    self.assertIn("both were turned off", full.stdout, full.stderr)
+    self.assertEqual(reachable(), "[] [] []")
 
   def test_refuses_to_start_while_the_car_is_on(self):
     self.onroad(True)

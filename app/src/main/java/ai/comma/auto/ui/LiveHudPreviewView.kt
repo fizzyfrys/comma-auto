@@ -53,7 +53,7 @@ class LiveHudPreviewView @JvmOverloads constructor(
     }
 
     private fun scheduleSnapshotCallback() {
-        if (onSnapshotUpdated == null || visibility != View.VISIBLE) return
+        if (onSnapshotUpdated == null) return
         if (!pendingCallback.compareAndSet(false, true)) return
         val now = android.os.SystemClock.uptimeMillis()
         val elapsed = now - lastCallbackMs
@@ -68,10 +68,8 @@ class LiveHudPreviewView @JvmOverloads constructor(
     }
 
     private val stateListener: () -> Unit = {
-        if (visibility == View.VISIBLE) {
-            postInvalidateOnAnimation()
-            scheduleSnapshotCallback()
-        }
+        if (visibility == View.VISIBLE) postInvalidateOnAnimation()
+        scheduleSnapshotCallback() // also while Details covers this view: the labels around it still change
     }
 
     fun bind(
