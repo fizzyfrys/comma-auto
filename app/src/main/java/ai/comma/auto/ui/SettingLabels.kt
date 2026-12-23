@@ -1,10 +1,13 @@
 package ai.comma.auto.ui
 
 import ai.comma.auto.R
+import ai.comma.auto.discovery.LinkReason
+import ai.comma.auto.discovery.LinkStatus
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
@@ -30,6 +33,28 @@ internal val CameraMode.labelRes: Int
         CameraMode.WIDE_ROAD -> R.string.camera_wide
         CameraMode.DRIVER -> R.string.camera_driver
     }
+
+@get:StringRes
+internal val ConnectivityMode.labelRes: Int
+    get() = when (this) {
+        ConnectivityMode.AUTO_LAN -> R.string.connect_by_wifi
+        ConnectivityMode.WIFI_DIRECT_AP -> R.string.connect_by_phone
+        ConnectivityMode.COMMA_AP_SCOPED -> R.string.connect_by_comma
+    }
+
+internal fun LinkStatus.describe(context: Context): String = context.getString(
+    when {
+        link?.mode == ConnectivityMode.COMMA_AP_SCOPED -> R.string.link_state_on_network
+        link != null && occupied -> R.string.link_state_joined
+        link != null -> R.string.link_state_waiting
+        starting -> R.string.link_starting
+        else -> (reason ?: LinkReason.MODE_OFF).label
+    },
+)
+
+/** For the setup screen, where how the setup ended matters more than why there is no link now. */
+internal fun LinkStatus.setupText(context: Context): String =
+    setupResult?.takeIf { link == null && !starting }?.let(context::getString) ?: describe(context)
 
 @get:StringRes
 internal val PathColorTheme.labelRes: Int

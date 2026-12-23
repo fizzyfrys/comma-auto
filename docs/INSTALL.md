@@ -1,6 +1,6 @@
 # Install CommaAuto
 
-You need about 20 minutes, parked, with the car **off**.
+You need about 20 minutes, parked. Leave the car **off** until a step tells you to turn it on.
 
 - A comma 3, 3X or 4 running openpilot or sunnypilot
 - An Android phone on Android 10 or newer
@@ -50,7 +50,7 @@ If the download is a `.zip`, open it and use the APK inside. Runs older than 30 
 
 If it prints **Not started**, your version isn't supported and nothing was changed. Please open an issue with the message.
 
-The comma now streams whenever the car is on, until it reboots. The key stays the same, so you don't need to pair again.
+The comma now streams whenever the car is on, until it reboots. After a reboot, repeat number 2 above, unless you turn on autostart below. The key stays the same, so you don't need to pair again.
 
 **Optional: start automatically.** Once you've done the parked test above and all is well, run this with the car off:
 
@@ -58,7 +58,7 @@ The comma now streams whenever the car is on, until it reboots. The key stays th
 python3 /tmp/commaauto_stream.py autostart on
 ```
 
-You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
+You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
 
 ### Beta: do step 2 from the app
 
@@ -71,15 +71,66 @@ The app can do this over SSH, without a computer. Turn on SSH on the comma as ab
 3. Tap **Connect**. The app shows the comma's fingerprint. Only accept it on your own Wi-Fi or hotspot.
 4. Tap **Start streaming**. The app pairs itself, so there is no code to scan. After the parked test you can also **Turn on autostart**.
 
-The same screen shows the comma's software, storage and temperature, and can check for updates, reboot it, or switch it between miles and kilometres. The comma refuses every change unless it reports that the car is off.
+The same screen shows the comma's software, storage and temperature, and can check for updates, reboot it, set up its [private network](#connect-without-the-phones-hotspot), or change between miles and kilometres. The comma refuses every change unless it reports that the car is off.
+
+This screen, and downloading drives, need a Wi-Fi network that the phone and the comma **share**. If you use the private network, wait about 5 minutes after parking: the comma is then back on your home Wi-Fi. Connect the phone to it too.
 
 The key gives full access to your comma. If you lose the phone, remove the key from GitHub, then enter your username on the comma again.
 
 ## 3. Put the phone and comma on the same network
 
-Turn on your phone's **hotspot** (5 GHz if offered) and join it from the comma's Wi-Fi settings. This works for both wired and wireless Android Auto.
+Turn on your phone's **hotspot** (5 GHz if offered) and join it from the comma's Wi-Fi settings. This works for both wired and wireless Android Auto, on phones that can use both at once.
 
-With **wireless** Android Auto, don't join the phone to the comma's hotspot instead: the two connections compete for the phone's Wi-Fi. Other setups are in [networking options](ANDROID_AUTO_SETUP.md#5-wired-vs-wireless-android-auto-networking).
+Done? Go on with [step 4](#4-show-the-app-in-android-auto). Want to leave the hotspot off? Then do the next section instead.
+
+### Connect without the phone's hotspot
+
+> Experimental: not yet tested on a real comma or in a car. Try it parked first.
+
+The comma can make its own private Wi-Fi network, and the phone joins it for CommaAuto only. The phone stays on mobile data for everything else, and the comma needs no internet. The comma's built-in hotspot isn't used or changed.
+
+You need **wired** Android Auto and Android 13 or newer. Do step 2 first. It works on every version [listed below](#which-versions-work) except openpilot `release3` and `master`.
+
+**Set up once, from a computer**
+
+1. With the car **off**, connect to the comma as in step 2. Copy the newest script and turn on the automatic network. It then comes on with the car:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/fizzyfrys/comma-auto/main/tools/comma/commaauto_stream.py -o /tmp/commaauto_stream.py
+   python3 /tmp/commaauto_stream.py stop
+   python3 /tmp/commaauto_stream.py start
+   python3 /tmp/commaauto_stream.py network auto on
+   ```
+
+   Leave the window with the last QR code open. If you use autostart, also run `python3 /tmp/commaauto_stream.py autostart on`, so that it uses the new script too. Then scroll back up to the code.
+2. Turn the car on and stay parked. The comma's network should come on within a minute. Your SSH connection drops, which is normal.
+3. On the phone, leave Wi-Fi on but disconnect from any network it uses.
+4. Scan the last QR code with the camera app and tap **Pair**. This saves the access key, the network name and the password, and changes how the phone connects.
+5. Accept Android's question about joining `CommaAuto-` and four characters. It normally asks only once. If the question doesn't come or runs out, tap **Connect** to try again.
+6. Wait until the app says **It works!** The link then turns off by itself, so that it can't get in the way of Android Auto.
+
+**Set up once, from the app** (beta)
+
+1. Do [step 2 from the app](#beta-do-step-2-from-the-app) first, up to **Start streaming**.
+2. On the same screen, tap **Automatic network** and confirm. The app fills in the name and password itself.
+3. Turn the car on, stay parked, and disconnect the phone from other Wi-Fi networks. Leave Wi-Fi on.
+4. Open **Device → Set up the direct link**, tap **Connect** and accept Android's question.
+5. Wait until the app says **It works!** The link then turns off by itself.
+
+**Either way:** to have this after every reboot of the comma, also [turn on autostart](#2-start-streaming-on-the-comma) once the parked test went well. Then go on with [step 4](#4-show-the-app-in-android-auto).
+
+**Before each drive:** nothing to switch on. The network comes on with the car. Leave the phone's Wi-Fi on, but not connected to a network. Plug in the phone and open CommaAuto on the car screen. The app joins by itself, usually after about 30 seconds. If it can't find the network, it tries a few times and then waits for the next time Android Auto starts.
+
+**Limits**
+
+- The comma has one Wi-Fi radio, so it can't use your home Wi-Fi while its network is on. The network goes off once the car has been off for 5 minutes, and the comma then goes back to home Wi-Fi.
+- The app can only manage the comma and download drives over a Wi-Fi network both share. Wait those 5 minutes, then connect the phone to your home Wi-Fi as well.
+- It uses 2.4 GHz, which is slower and more easily disturbed than 5 GHz.
+- It doesn't work with **wireless** Android Auto, which needs the phone's Wi-Fi itself. The app then leaves the Wi-Fi alone. Try [Phone makes a private link](LOW_DATA_CONNECTIVITY.md#phone-makes-a-private-link) instead.
+
+**Undo it:** park, wait until the comma is back on home Wi-Fi, and run `python3 /tmp/commaauto_stream.py network auto off`, then `python3 /tmp/commaauto_stream.py network off`. In the app, set **How to connect** back to **Same Wi-Fi**.
+
+**What used your hotspot data?** Not the video: it goes directly from the comma to the phone and never used hotspot data. The comma's own uploads did, because it used the hotspot as its internet connection. If you go back to the hotspot, [you can reduce them](LOW_DATA_CONNECTIVITY.md#keep-hotspot-data-use-low).
 
 ## 4. Show the app in Android Auto
 
@@ -95,7 +146,9 @@ This lets any app you install yourself appear in Android Auto, so only install a
 
 ## 5. Check it before you drive
 
-Stay parked and start the car:
+Stay parked and start the car.
+
+> **Using the private network?** Skip the scan below: outside setup, the phone joins only while Android Auto runs. Plug the phone in, open **CommaAuto** on the car screen and wait about 30 seconds for the road camera. The app's **Device** tab says what it is waiting for.
 
 1. Open CommaAuto on the phone, go to **Device** and tap **Find my comma**.
 2. The road camera should appear within a few seconds. If the scan finds nothing, look up the comma's IP address again (it changes when it joins your hotspot), type it in and tap **Connect**.
@@ -108,7 +161,7 @@ Stay parked and start the car:
 | **Video and data from the comma** | Only paired phones. Encrypted. The key itself is never sent over the network. |
 | **Driver camera** | Off. Only you can [turn it on](#driver-camera-and-microphone), on the comma. |
 | **Microphone** | Off. Only you can [turn it on](#driver-camera-and-microphone), on the comma. |
-| **Control of the car** | None. The app can only choose the camera and picture quality. If you set up the [beta SSH option](#beta-do-step-2-from-the-app), it can also reboot the comma and make a few other changes listed there, but only while the car is off. |
+| **Control of the car** | None. The app can only choose the camera and picture quality. If you set up the [beta SSH option](#beta-do-step-2-from-the-app), it can also reboot the comma, turn its private network off or on with the car, and make a few other changes listed there, but only while the car is off. |
 | **Browser View** | Off until you turn it on. It needs the key in its address, but plain web pages aren't encrypted, so use it only on your own hotspot. |
 
 These limits cover CommaAuto's stream. Three other things on the comma are worth checking in its own Settings:
@@ -154,11 +207,16 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 
 | What you see | What to do |
 |---|---|
-| Scan finds nothing | The car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Connect**. |
+| Scan finds nothing | Using the private network? Don't scan: do [step 5](#5-check-it-before-you-drive) instead. Otherwise, the car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Connect**. |
 | It worked yesterday | The comma probably rebooted. Repeat step 2 with the car off, or turn on autostart. |
 | "Needs an access key" or "access key is wrong" | Pair again: run `start` on the comma and scan the code. |
 | "Did not prove it has your access key" | The app reached something that isn't your paired comma. Check the IP address. |
 | Data but no picture | Turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |
+| "Direct link turned off" | Android Auto stopped soon after the direct link started, so the app went back to **Same Wi-Fi**. If you unplugged the phone yourself, choose the link again. |
+| The direct link doesn't start | The **Device** tab says why, under **How to connect**. Usually the phone's Wi-Fi is in use. |
+| The phone can't find or join the comma's network | It is on only with the car, and until about 5 minutes after. Streaming must be running too: after a reboot of the comma, repeat step 2 or use autostart. With the car off, `network status` shows whether **Automatic network** is on. |
+| "Not set up on this phone, or Android has to ask again" | Android's question was declined, or came back, on two drives. While parked with the car on, open **Device → Set up the direct link** and tap **Connect**. |
+| **Set up and manage** or drives can't connect | They need a shared Wi-Fi network. With the private network, wait about 5 minutes after parking and connect the phone to your home Wi-Fi. |
 | "Another device" or "Another viewer" | Close the other phone. The app retries after 15 seconds. |
 | A short gap every five minutes | Normal: newer openpilot versions end a stream after five minutes and the app reconnects. |
 | The road camera never switches to wide | Normal on openpilot `release3` and sunnypilot 0.11 while connected. Pick the camera yourself and the app reconnects with it. |
@@ -167,18 +225,36 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 
 ## Stop or remove everything
 
-If you turned autostart on, run `python3 /data/commaauto_stream.py autostart off` first. Then reboot the comma. That's all.
+Do this parked, with the car **off**. **Only want to stop streaming for now?** Run `python3 /tmp/commaauto_stream.py stop`.
 
-To stop without rebooting, run `python3 /tmp/commaauto_stream.py stop`. To also remove the access key and any driver camera or microphone permission, run `rm -f /data/commaauto.key /data/commaauto.key.allowed`.
+To remove everything, connect to the comma as in step 2 and go through these in order. Use `/data/commaauto_stream.py` if autostart is on. If the comma has rebooted without autostart, download the script again first.
+
+1. **If you ever used the private network,** wait until the comma is back on home Wi-Fi, about 5 minutes after parking. Then run:
+
+   ```bash
+   python3 /tmp/commaauto_stream.py network auto off
+   python3 /tmp/commaauto_stream.py network off
+   ```
+
+   This also deletes the copy of that network which openpilot saved on the comma, so do it before you delete any files.
+2. **If you turned autostart on,** run `python3 /data/commaauto_stream.py autostart off`. This also deletes the script in `/data`.
+3. **To remove the access key and every permission** (driver camera, microphone, private network), run:
+
+   ```bash
+   rm -f /data/commaauto.key /data/commaauto.key.allowed /data/commaauto.key.network /data/commaauto.key.network-auto
+   ```
+
+   The private network's name and password are in `/data/commaauto.key.network`. Whether it may come on by itself is in `/data/commaauto.key.network-auto`.
+4. Reboot the comma. In the app, set **How to connect** to **Same Wi-Fi**.
 
 ## Which versions work
 
-Checked against the streaming service in these branches on 22 December 2026. That confirms the script can load it with the limits above, not that each version was run on a comma.
+Checked against the source code of these branches on 22 December 2026. That confirms the script can load the streaming service with the limits above, not that each version was run on a comma.
 
-| | Branches |
-|---|---|
-| openpilot | `release3`, `release-tizi`, `release-mici`, `nightly`, `master` |
-| sunnypilot | `release-tizi`, `release-mici`, `staging`, `dev`, `master` |
+| | Streaming | [Private network](#connect-without-the-phones-hotspot) |
+|---|---|---|
+| openpilot | `release3`, `release-tizi`, `release-mici`, `nightly`, `master` | All but `release3` and `master` |
+| sunnypilot | `release-tizi`, `release-mici`, `staging`, `dev`, `master` | All |
 
 ## Keep the same signature between builds
 

@@ -21,6 +21,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 class DriveFilesException(val problem: Problem, detail: String? = null, cause: Throwable? = null) :
     IOException(detail ?: problem.name, cause) {
@@ -71,8 +72,10 @@ class CopypartyClient(
     private val port: Int = DEFAULT_PORT,
     timeoutMs: Int = 8000,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    sockets: SocketFactory = SocketFactory.getDefault(),
 ) {
     private val http = OkHttpClient.Builder()
+        .socketFactory(sockets)
         .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
         .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
         .followRedirects(false)

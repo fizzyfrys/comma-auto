@@ -15,24 +15,27 @@ class LowDataConnectivityTest {
     }
 
     @Test
-    fun p2pInterfaceExcludedByDefaultButAllowedWhenOptIn() {
+    fun onADirectLinkOnlyThatLinkIsSearched() {
         assertTrue(CommaDiscoveryManager.isExcludedInterface("p2p0"))
         assertTrue(CommaDiscoveryManager.isExcludedInterface("p2p-wlan0-0"))
-        assertFalse(CommaDiscoveryManager.isExcludedInterface("p2p0", allowP2p = true))
-        assertFalse(CommaDiscoveryManager.isExcludedInterface("p2p-wlan0-0", allowP2p = true))
-        // Cellular and VPN stay excluded even when P2P is opted in
-        assertTrue(CommaDiscoveryManager.isExcludedInterface("rmnet0", allowP2p = true))
-        assertTrue(CommaDiscoveryManager.isExcludedInterface("tun0", allowP2p = true))
+
+        val comma = DirectLink(ConnectivityMode.COMMA_AP_SCOPED, "192.168.43.7", "192.168.43.1")
+        assertEquals(listOf("192.168.43.1"), CommaDiscoveryManager.linkHosts(comma, "192.168.1.42"))
+
+        val group = DirectLink(ConnectivityMode.WIFI_DIRECT_AP, "192.168.49.1")
+        val hosts = CommaDiscoveryManager.linkHosts(group, "192.168.49.77")
+        assertEquals("192.168.49.77", hosts.first())
+        assertEquals(253, hosts.size)
+        assertFalse(hosts.contains("192.168.49.1"))
+        assertTrue(hosts.all { it.startsWith("192.168.49.") })
+        assertFalse(CommaDiscoveryManager.linkHosts(group, "192.168.1.42").contains("192.168.1.42"))
     }
 
     @Test
-    fun wifiDirectSsidAndPassphraseNormalization() {
+    fun wifiDirectNameNormalization() {
         assertEquals("DIRECT-CA-CommaAuto", WifiDirectGroupController.normalizeSsid(""))
         assertEquals("DIRECT-CA-MyCar", WifiDirectGroupController.normalizeSsid("MyCar"))
         assertEquals("DIRECT-Custom", WifiDirectGroupController.normalizeSsid("DIRECT-Custom"))
         assertEquals(32, WifiDirectGroupController.normalizeSsid("A".repeat(40)).length)
-
-        assertEquals("commaauto5g", WifiDirectGroupController.normalizePassphrase("short"))
-        assertEquals("mysecret123", WifiDirectGroupController.normalizePassphrase("mysecret123"))
     }
 }

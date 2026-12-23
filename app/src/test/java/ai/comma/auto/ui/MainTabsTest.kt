@@ -2,6 +2,7 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.service.ConnectProblem
 import ai.comma.auto.service.SavedCommaHost
@@ -203,6 +204,61 @@ class MainTabsTest {
         assertEquals("ABCDEFGHJKMNPQRS", orchestrator.currentSettings().accessKey)
         linked.findViewById<BottomNavigationView>(R.id.bottomNav).selectedItemId = R.id.nav_device
         assertEquals("ABCDEFGHJKMNPQRS", linked.findViewById<TextView>(R.id.editAccessKey).text.toString())
+    }
+
+    private val networkLink = "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=CommaAuto-AB23&p=QRSTUVWXYZ234567"
+
+    @Test
+    fun oneScanAlsoAddsThePrivateNetworkAndOpensItsSetup() {
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse(networkLink))).create()
+        val state = android.os.Bundle()
+        first.saveInstanceState(state)
+        first.destroy()
+        ShadowDialog.reset()
+        controller.create(state) // the phone was turned
+        val question = ShadowDialog.getLatestDialog() as AlertDialog
+        val message = question.findViewById<TextView>(android.R.id.message)!!.text
+        assertTrue(message.contains("private network") && message.contains("How to connect"))
+        assertEquals("", orchestrator.currentSettings().commaApSsid)
+
+        question.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        val settings = orchestrator.currentSettings()
+        assertEquals(listOf("ABCDEFGHJKMNPQRS", "CommaAuto-AB23", "QRSTUVWXYZ234567"), listOf(settings.accessKey, settings.commaApSsid, settings.commaApPassphrase))
+        assertEquals(ConnectivityMode.COMMA_AP_SCOPED, settings.connectivityMode)
+        val next = shadowOf(activity).nextStartedActivity
+        assertEquals(DirectLinkActivity::class.java.name, next.component?.className)
+        assertTrue(next.getBooleanExtra("connect", false))
+        assertFalse("other apps could read it", next.extras.toString().contains("QRSTUVWX"))
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun olderAndroidGetsOnlyTheKey() {
+        val linked = Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse(networkLink))).create().get()
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        assertEquals("ABCDEFGHJKMNPQRS", orchestrator.currentSettings().accessKey)
+        assertEquals(ConnectivityMode.AUTO_LAN, orchestrator.currentSettings().connectivityMode)
+        assertNull(shadowOf(linked).nextStartedActivity)
+    }
+
+    @Test
+    fun pairingLinksAreCheckedStrictly() {
+        assertNull(PairingLink.parse(Uri.parse("commaauto://pair?k=ABCDEFGHJKMNPQRS"))!!.network)
+        assertEquals("CommaAuto-AB23", PairingLink.parse(Uri.parse(networkLink))!!.network!!.name)
+        for (bad in listOf(
+            "commaauto:x",
+            "commaauto://other?k=ABCDEFGHJKMNPQRS",
+            "commaauto://pair?k=short",
+            "commaauto://pair?n=CommaAuto-AB23&p=QRSTUVWXYZ234567",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=CommaAuto-AB23",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&p=QRSTUVWXYZ234567",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=&p=",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=weedle-1234&p=QRSTUVWXYZ234567",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=CommaAuto-AB23%0A&p=QRSTUVWXYZ234567",
+            "commaauto://pair?k=ABCDEFGHJKMNPQRS&n=CommaAuto-AB23&p=qrstuvwxyz234567",
+        )) assertNull(bad, PairingLink.parse(Uri.parse(bad)))
     }
 
     @Test

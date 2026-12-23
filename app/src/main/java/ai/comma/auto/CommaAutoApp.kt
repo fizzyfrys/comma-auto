@@ -62,7 +62,7 @@ class CommaAutoApp : Application() {
         /** Phone screens only. The car screens never manage the comma. */
         fun deviceTools(context: Context): DeviceTools = synchronized(this) {
             val app = context.applicationContext as CommaAutoApp
-            app.tools ?: DeviceTools.create(app) { app.orchestrator.currentSettings().accessKey }.also { app.tools = it }
+            app.tools ?: DeviceTools.create(app, app.orchestrator.sockets) { app.orchestrator.currentSettings().accessKey }.also { app.tools = it }
         }
 
         @VisibleForTesting

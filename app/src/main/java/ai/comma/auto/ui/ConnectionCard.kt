@@ -1,10 +1,13 @@
 package ai.comma.auto.ui
 
 import ai.comma.auto.R
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.SavedCommaHost
 import ai.comma.auto.webrtc.WebrtcdApiClient
+import android.content.Intent
+import android.os.Build
 import android.text.InputType
 import android.view.View
 import android.widget.EditText
@@ -31,6 +34,9 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
     private val btnMore: MaterialButton = activity.findViewById(R.id.btnConnectionMore)
     private val moreOptions: View = activity.findViewById(R.id.connectionMore)
     private val listenView: View = activity.findViewById(R.id.switchListen)
+    private val btnConnectBy: MaterialButton = activity.findViewById(R.id.btnConnectBy)
+    private val txtConnectBy: TextView = activity.findViewById(R.id.txtConnectBy)
+    private val btnLinkSetup: View = activity.findViewById(R.id.btnLinkSetup)
     private val txtTopology: TextView = activity.findViewById(R.id.txtTopologySummary)
 
     private val listen = SettingSwitch(activity.findViewById(R.id.switchListen)) { orchestrator.setListening(it) }
@@ -55,6 +61,8 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
             }
             changed()
         }
+        btnConnectBy.setOnClickListener { chooseConnection() }
+        btnLinkSetup.setOnClickListener { openLinkSetup() }
         btnTest.setOnClickListener { test() }
         btnSavedHosts.setOnClickListener { showSavedHosts() }
         activity.findViewById<View>(R.id.btnSaveCurrentHost).setOnClickListener { saveCurrentHost() }
@@ -70,6 +78,12 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
             editPort.setText(portText(settings.port))
             editAccessKey.setText(settings.accessKey)
         }
+        val direct = settings.connectivityMode != ConnectivityMode.AUTO_LAN
+        btnConnectBy.showSetting(R.string.connect_by, activity.getString(settings.connectivityMode.labelRes))
+        txtConnectBy.setTextIfChanged(
+            if (direct) orchestrator.linkStatus().describe(activity) else activity.getString(R.string.connect_by_wifi_help),
+        )
+        btnLinkSetup.isVisible = direct
         autoDiscover.show(settings.autoDiscover)
         fallback.show(settings.fallbackToSavedHosts)
         // Shown only while the comma allows it; the comma can withdraw it at any moment.
@@ -80,6 +94,21 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
         )
         txtTopology.setTextIfChanged(snap.topologySummary.ifEmpty { activity.getString(R.string.topology_checking) })
     }
+
+    private fun chooseConnection() {
+        val current = orchestrator.currentSettings().connectivityMode
+        activity.showChoices(R.string.connect_by, CONNECTIONS, current, { activity.getString(it.labelRes) }) { mode ->
+            if (mode == ConnectivityMode.COMMA_AP_SCOPED && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                activity.toast(R.string.link_android_too_old)
+                return@showChoices
+            }
+            orchestrator.chooseConnection(mode)
+            shell.refresh()
+            if (mode != ConnectivityMode.AUTO_LAN) openLinkSetup()
+        }
+    }
+
+    private fun openLinkSetup() = activity.startActivity(Intent(activity, DirectLinkActivity::class.java))
 
     private fun showMoreOptions(show: Boolean) {
         moreOptions.isVisible = show
@@ -188,5 +217,10 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
             }
             .setNegativeButton(R.string.action_cancel, null)
             .show()
+    }
+
+    private companion object {
+        /** The recommended direct link comes first. */
+        val CONNECTIONS = listOf(ConnectivityMode.AUTO_LAN, ConnectivityMode.COMMA_AP_SCOPED, ConnectivityMode.WIFI_DIRECT_AP)
     }
 }

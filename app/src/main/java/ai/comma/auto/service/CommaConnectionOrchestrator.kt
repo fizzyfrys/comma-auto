@@ -1,7 +1,16 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.R
+import ai.comma.auto.discovery.CommaApConnector
 import ai.comma.auto.discovery.CommaDiscoveryManager
+import ai.comma.auto.discovery.CommaSockets
+import ai.comma.auto.discovery.DirectLink
+import ai.comma.auto.discovery.DirectLinkManager
+import ai.comma.auto.discovery.LinkService
+import ai.comma.auto.discovery.LinkStatus
+import ai.comma.auto.discovery.PrivateNetwork
 import ai.comma.auto.discovery.WifiDirectGroupController
+import ai.comma.auto.discovery.linkPermissions
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.CameraStreamType
@@ -33,11 +42,16 @@ import ai.comma.auto.webrtc.WebRtcStreamClient
 import ai.comma.auto.webrtc.WebrtcdApiClient
 import ai.comma.auto.webrtc.WebrtcdException
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
+import android.os.SystemClock
+import androidx.car.app.connection.CarConnection
+import androidx.lifecycle.Observer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,13 +97,15 @@ class CommaConnectionOrchestrator(
     val rollingClipBuffer = RollingClipBuffer()
 
     private val discoveryManager by lazy { CommaDiscoveryManager(appContext, apiClient) }
-    private val wifiDirectController = WifiDirectGroupController(appContext) { msg -> logStatus(msg) }
     private val simulator = DemoTelemetrySimulator(uiState)
     private val watchdog = DataWatchdog()
     private val eventDetector = DriveEventDetector()
     private val safetyAudio = SafetyAudioEngine(appContext)
     private val navSpeechEngine = NavSpeechEngine(appContext)
-    private val apiClient = WebrtcdApiClient(accessKey = { activeSettings.accessKey })
+
+    /** For everything that talks to the comma, so that it follows the direct link. */
+    val sockets = CommaSockets()
+    private val apiClient = WebrtcdApiClient(WebrtcdApiClient.httpClient(sockets)) { activeSettings.accessKey }
     private val probeClient get() = apiClient
     private val latestVideoBitmap = AtomicReference<Bitmap?>(null)
 
@@ -261,6 +277,7 @@ class CommaConnectionOrchestrator(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (activeSettings.connectivityMode == ConnectivityMode.COMMA_AP_SCOPED && network.isOnlyForThisApp()) return
             refreshTopologySummary()
             val snap = uiState.snapshot()
             val healthy = snap.isConnected && !snap.telemetryStale && webRtcClient.isDataChannelOpen()
@@ -280,6 +297,21 @@ class CommaConnectionOrchestrator(
         }
     }
 
+    /** The link that is up now. */
+    @Volatile
+    private var directLink: DirectLink? = null
+
+    /** Where the comma was last found on [directLink]. */
+    @Volatile
+    private var linkHost: String? = null
+
+    @Volatile
+    var needsLinkService = false
+        private set
+
+    private val linkManager by lazy(LazyThreadSafetyMode.NONE) { createLinkManager() }
+    private var linkJob: Job? = null
+
     init {
         applySettingsToState(activeSettings)
         refreshTopologySummary()
@@ -291,7 +323,9 @@ class CommaConnectionOrchestrator(
     fun knownHost(): String? {
         val snap = uiState.snapshot()
         val settings = activeSettings
+        val link = directLink
         return listOfNotNull(
+            link?.commaHost ?: linkHost.takeIf { link != null },
             snap.activeHost.takeIf { snap.phase == ConnectionPhase.CONNECTED },
             settings.manualHost,
             settings.lastKnownHost,
@@ -353,6 +387,7 @@ class CommaConnectionOrchestrator(
 
     private fun applySettingsSideEffects(prev: CommaSettings, updated: CommaSettings) {
         applySettingsToState(updated)
+        followLinks()
         if (!updated.vehicleLocationEnabled) {
             tripRouteStore.clearAll()
         }
@@ -815,7 +850,12 @@ class CommaConnectionOrchestrator(
     }
 
     private fun refreshTopologySummary() {
-        uiState.setTopologySummary(discoveryManager.detectNetworkTopologySummary())
+        val summary = when (directLink?.mode) {
+            ConnectivityMode.WIFI_DIRECT_AP -> "Direct link made by this phone"
+            ConnectivityMode.COMMA_AP_SCOPED -> "Direct link over the comma's private network"
+            else -> discoveryManager.detectNetworkTopologySummary()
+        }
+        uiState.setTopologySummary(summary)
     }
 
     private fun handleBrowserAction(cmd: String): String? = when (cmd) {
@@ -880,6 +920,8 @@ class CommaConnectionOrchestrator(
     fun acquireClient() {
         synchronized(lifecycleLock) {
             val count = clientRefCount.incrementAndGet()
+            onMain { linkManager.start() }
+            followLinks()
             if (count == 1) {
                 refreshTopologySummary()
                 registerNetworkCallback()
@@ -1166,9 +1208,12 @@ class CommaConnectionOrchestrator(
                         camera = streamType.wireName,
                         includeVideo = includeVideo,
                         includeMicrophone = listening,
+                        overWifiDirect = directLink?.mode == ConnectivityMode.WIFI_DIRECT_AP,
                     )
-                    synchronized(settingsLock) {
-                        activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
+                    if (targetHost != linkHost) {
+                        synchronized(settingsLock) {
+                            activeSettings = settingsRepo.update { it.copy(lastKnownHost = targetHost) }
+                        }
                     }
                     watchdog.connected()
                     connectProblem = null
@@ -1229,6 +1274,17 @@ class CommaConnectionOrchestrator(
     }
 
     private suspend fun resolveTargetHost(settings: CommaSettings): Pair<String, Int>? {
+        directLink?.let { link ->
+            uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = settings.port)
+            logStatus("Looking for the comma on the direct link")
+            val found = discoveryManager.discoverOnLink(link, settings.port, linkHost)
+            if (found != null) {
+                linkHost = found.host
+                return found.host to settings.port
+            }
+            // On the comma's private network nothing else can be reached. Next to the phone-made link everything still can.
+            if (link.network != null) return null
+        }
         val manual = settings.manualHost.trim()
         if (manual.isNotEmpty()) {
             logStatus("Using configured host $manual:${settings.port}")
@@ -1239,20 +1295,11 @@ class CommaConnectionOrchestrator(
             if (last.isNotEmpty()) return last to settings.port
         }
 
-        val allowP2p = settings.connectivityMode == ConnectivityMode.WIFI_DIRECT_AP
-        if (allowP2p && !wifiDirectController.isActive()) {
-            wifiDirectController.startGroup(
-                ssid = settings.wifiDirectSsid,
-                passphrase = settings.wifiDirectPassphrase,
-            )
-        }
-
         uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = settings.port)
         val cached = settings.lastKnownHost.takeIf { it.isNotBlank() }
         val discovered = discoveryManager.discover(
             port = settings.port,
             cachedHost = cached,
-            allowP2pSubnet = allowP2p,
             onProgress = { msg -> logStatus(msg) },
         )
         val locked = discovered?.takeIf { it.source == "locked" }
@@ -1383,7 +1430,7 @@ class CommaConnectionOrchestrator(
         driveEndJob = null
         endDrive()
         scheduleDriveEnd() // opening another screen is not a new drive, so "stopped" stays stopped for a while
-        wifiDirectController.stopGroup()
+        onMain { linkManager.stop() }
         safetyAudio.release()
         if (videoRecorder.isRecording()) {
             finishRecordingAsync()
@@ -1396,6 +1443,178 @@ class CommaConnectionOrchestrator(
         adapter.reset()
         watchdog.reset()
         uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
+    }
+
+    // --- Direct link ---
+
+    private fun onMain(action: () -> Unit) {
+        scope.launch(Dispatchers.Main) { action() }
+    }
+
+    private fun createLinkManager() = DirectLinkManager(
+        host = object : DirectLinkManager.Host {
+            override fun config(): DirectLinkManager.Config {
+                val settings = activeSettings
+                val mode = settings.connectivityMode.takeUnless { settings.demoMode } ?: ConnectivityMode.AUTO_LAN
+                val fromComma = mode == ConnectivityMode.COMMA_AP_SCOPED
+                val network = PrivateNetwork.of(settings.commaApSsid, settings.commaApPassphrase)
+                return DirectLinkManager.Config(
+                    mode = mode,
+                    name = if (fromComma) network?.name.orEmpty() else WifiDirectGroupController.normalizeSsid(settings.wifiDirectSsid),
+                    password = if (fromComma) network?.password.orEmpty() else settings.wifiDirectPassphrase,
+                    permissionGranted = linkPermissions(mode).all {
+                        appContext.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+                    },
+                    sdk = Build.VERSION.SDK_INT,
+                )
+            }
+
+            /** Reaching the comma over the internet does not count: that would use mobile data for the whole drive. */
+            override fun isConnected(): Boolean {
+                val snap = uiState.snapshot()
+                return snap.isConnected && !snap.telemetryStale && snap.activeHost?.let { discoveryManager.isSameSubnet24(it) } == true
+            }
+
+            override fun isStreaming(): Boolean = isStreamingOverLink()
+
+            override fun isMoving(): Boolean = isCarMoving()
+
+            override var wirelessTestPassed by settingsRepo::wirelessLinkTestPassed
+            override var approvedNetwork by settingsRepo::approvedCommaAp
+            override var declinedSessions by settingsRepo::commaApDeclines
+            private var logged = 0
+
+            override fun onStatus(status: LinkStatus) {
+                val text = when {
+                    status.link != null -> R.string.link_ready
+                    status.starting -> R.string.link_starting
+                    else -> status.reason?.label ?: return
+                }
+                if (text == logged) return // something else about the link changed
+                logged = text
+                logStatus(appContext.getString(R.string.link_log_fmt, appContext.getString(text)))
+            }
+
+            override fun onLink(link: DirectLink?) {
+                directLink = link
+                linkHost = null
+                sockets.network = link?.network
+                apiClient.dropConnections()
+                scope.launch { refreshTopologySummary() }
+                reconnectNow()
+            }
+
+            override fun onUndo() {
+                settingsRepo.linkUndoPending = true
+                synchronized(settingsLock) {
+                    activeSettings = settingsRepo.update { it.copy(connectivityMode = ConnectivityMode.AUTO_LAN) }
+                }
+                logStatus(appContext.getString(R.string.link_undo_title))
+            }
+        },
+        makers = mapOf(
+            ConnectivityMode.WIFI_DIRECT_AP to WifiDirectGroupController(appContext),
+            ConnectivityMode.COMMA_AP_SCOPED to CommaApConnector(appContext),
+        ),
+        service = object : LinkService {
+            override val running: Boolean get() = CommaForegroundService.holdsLink
+
+            override fun start(): Boolean {
+                needsLinkService = true
+                return CommaForegroundService.startForLink(appContext).also { if (!it) needsLinkService = false }
+            }
+
+            override fun stop() {
+                needsLinkService = false
+                CommaForegroundService.sync(appContext, videoRecorder.isRecording(), browserViewServer.currentUrl())
+            }
+        },
+        clock = SystemClock::elapsedRealtime,
+    )
+
+    /** Watches Android Auto and the phone's network for as long as a direct link is chosen, and tidies up after it. */
+    private fun followLinks() {
+        if (activeSettings.connectivityMode == ConnectivityMode.AUTO_LAN && directLink == null) return
+        onMain {
+            if (linkJob?.isActive == true) return@onMain
+            linkJob = scope.launch(Dispatchers.Main) {
+                val car = CarConnection(appContext).type
+                val observer = Observer<Int> { linkManager.onProjection(it == CarConnection.CONNECTION_TYPE_PROJECTION) }
+                linkManager.forgetCar()
+                car.observeForever(observer)
+                try {
+                    while (!linkManager.idle) {
+                        linkManager.tick(withContext(Dispatchers.IO) { discoveryManager.interfacesInUse() })
+                        delay(LINK_TICK_MS)
+                    }
+                } finally {
+                    car.removeObserver(observer)
+                }
+            }
+        }
+    }
+
+    fun linkStatus(): LinkStatus = linkManager.status
+
+    /** Data arrives from the comma over the direct link, not over another network both share. */
+    fun isStreamingOverLink(): Boolean {
+        val snap = uiState.snapshot()
+        val host = linkHost ?: return false
+        return snap.phase == ConnectionPhase.CONNECTED && !snap.telemetryStale && snap.activeHost == host
+    }
+
+    /** Only known while the comma is connected. */
+    fun isCarMoving(): Boolean {
+        val snap = uiState.snapshot()
+        return snap.phase == ConnectionPhase.CONNECTED && snap.vEgo > WALKING_MS
+    }
+
+    /** Only the setup screen calls this, and only after the user asked for the link. */
+    fun setLinkSetup(on: Boolean) {
+        linkManager.setSetup(on)
+        followLinks()
+    }
+
+    fun startWirelessLinkTest() = linkManager.startWirelessTest()
+
+    fun finishWirelessLinkTest(smooth: Boolean) = linkManager.finishWirelessTest(smooth)
+
+    /** The first time, the phone-made link gets a name and password no other phone has. */
+    fun chooseConnection(mode: ConnectivityMode) {
+        updateSettings {
+            val chosen = it.copy(connectivityMode = mode)
+            if (mode != ConnectivityMode.WIFI_DIRECT_AP || it.wifiDirectPassphrase.isNotBlank()) return@updateSettings chosen
+            chosen.copy(
+                wifiDirectSsid = CommaSettings.DEFAULT_WIFI_DIRECT_SSID + "-" + CommaSettingsRepository.randomText(4),
+                wifiDirectPassphrase = CommaSettingsRepository.randomText(LINK_PASSWORD_LENGTH),
+            )
+        }
+    }
+
+    /**
+     * Saves what the comma said or its code held, and connects that way from now on. Joining is left to the setup
+     * screen. Phones that cannot join it keep their way to connect. Returns false for those.
+     */
+    fun usePrivateNetwork(network: PrivateNetwork): Boolean {
+        val canJoin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (canJoin) {
+            updateSettings {
+                it.copy(
+                    commaApSsid = network.name,
+                    commaApPassphrase = network.password,
+                    connectivityMode = ConnectivityMode.COMMA_AP_SCOPED,
+                )
+            }
+        }
+        return canJoin
+    }
+
+    /** The comma's private network joined by [CommaApConnector]; [DirectLinkManager] reconnects for that one itself. */
+    private fun Network.isOnlyForThisApp(): Boolean {
+        val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val capabilities = manager?.getNetworkCapabilities(this) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun registerNetworkCallback() {
@@ -1434,6 +1653,9 @@ class CommaConnectionOrchestrator(
     companion object {
         private const val WIDE_CAM_MAX_SPEED_MS = 10.0
         private const val ROAD_CAM_MIN_SPEED_MS = 15.0
+        private const val WALKING_MS = 1.0
+        private const val LINK_TICK_MS = 1_000L
+        private const val LINK_PASSWORD_LENGTH = 12
         private const val TAKEOVER_PAUSE_MS = 15_000L
         private const val CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000L
         private const val DRIVE_END_GRACE_MS = 2L * 60L * 1000L

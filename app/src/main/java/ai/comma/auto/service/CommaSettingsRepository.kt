@@ -80,7 +80,8 @@ data class CommaSettings(
     val connectivityMode: ConnectivityMode = ConnectivityMode.AUTO_LAN,
     val telemetryOnly: Boolean = false,
     val wifiDirectSsid: String = DEFAULT_WIFI_DIRECT_SSID,
-    val wifiDirectPassphrase: String = DEFAULT_WIFI_DIRECT_PASS,
+    /** Blank until the user chooses the phone-made link, which gives this phone a random one. */
+    val wifiDirectPassphrase: String = "",
     val commaApSsid: String = "",
     val commaApPassphrase: String = "",
     val accessKey: String = "",
@@ -161,7 +162,9 @@ data class CommaSettings(
         const val DISPLAY_WIDESCREEN_1280X720 = "1280x720 Widescreen"
         const val DISPLAY_COOLWALK_TILE = "720x688 Coolwalk Tile"
         const val DEFAULT_WIFI_DIRECT_SSID = "DIRECT-CA-CommaAuto"
-        const val DEFAULT_WIFI_DIRECT_PASS = "commaauto5g"
+
+        /** Used by earlier versions on every phone, so it counts as no password. */
+        internal const val PUBLIC_WIFI_DIRECT_PASS = "commaauto5g"
     }
 }
 
@@ -254,8 +257,8 @@ class CommaSettingsRepository(context: Context) {
             telemetryOnly = prefs.getBoolean(KEY_TELEMETRY_ONLY, false),
             wifiDirectSsid = prefs.getString(KEY_WIFI_DIRECT_SSID, CommaSettings.DEFAULT_WIFI_DIRECT_SSID)
                 ?.ifBlank { CommaSettings.DEFAULT_WIFI_DIRECT_SSID } ?: CommaSettings.DEFAULT_WIFI_DIRECT_SSID,
-            wifiDirectPassphrase = prefs.getString(KEY_WIFI_DIRECT_PASS, CommaSettings.DEFAULT_WIFI_DIRECT_PASS)
-                ?.ifBlank { CommaSettings.DEFAULT_WIFI_DIRECT_PASS } ?: CommaSettings.DEFAULT_WIFI_DIRECT_PASS,
+            wifiDirectPassphrase = prefs.getString(KEY_WIFI_DIRECT_PASS, "").orEmpty()
+                .takeUnless { it == CommaSettings.PUBLIC_WIFI_DIRECT_PASS }.orEmpty(),
             commaApSsid = prefs.getString(KEY_COMMA_AP_SSID, "").orEmpty(),
             commaApPassphrase = prefs.getString(KEY_COMMA_AP_PASS, "").orEmpty(),
             accessKey = prefs.getString(KEY_ACCESS_KEY, "").orEmpty(),
@@ -336,7 +339,7 @@ class CommaSettingsRepository(context: Context) {
             .putString(KEY_CONNECTIVITY_MODE, next.connectivityMode.name)
             .putBoolean(KEY_TELEMETRY_ONLY, next.telemetryOnly)
             .putString(KEY_WIFI_DIRECT_SSID, next.wifiDirectSsid.trim().ifEmpty { CommaSettings.DEFAULT_WIFI_DIRECT_SSID })
-            .putString(KEY_WIFI_DIRECT_PASS, next.wifiDirectPassphrase.trim().ifEmpty { CommaSettings.DEFAULT_WIFI_DIRECT_PASS })
+            .putString(KEY_WIFI_DIRECT_PASS, next.wifiDirectPassphrase.trim())
             .putString(KEY_COMMA_AP_SSID, next.commaApSsid.trim())
             .putString(KEY_COMMA_AP_PASS, next.commaApPassphrase)
             .putString(KEY_ACCESS_KEY, next.accessKey)
@@ -367,6 +370,28 @@ class CommaSettingsRepository(context: Context) {
     fun setNotificationPermissionAsked() {
         prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
     }
+
+    // --- Direct link (this phone only, so not part of settings backups) ---
+
+    /** The user found wireless Android Auto smooth next to the phone-made link. */
+    var wirelessLinkTestPassed: Boolean
+        get() = prefs.getBoolean(KEY_WIRELESS_LINK_PASSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_WIRELESS_LINK_PASSED, value).apply()
+
+    /** Name of the comma's private network that this phone has joined before. */
+    var approvedCommaAp: String
+        get() = prefs.getString(KEY_COMMA_AP_APPROVED, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_COMMA_AP_APPROVED, value).apply()
+
+    /** How often in a row Android or the user may have declined joining that network during a drive. */
+    var commaApDeclines: Int
+        get() = prefs.getInt(KEY_COMMA_AP_DECLINES, 0)
+        set(value) = prefs.edit().putInt(KEY_COMMA_AP_DECLINES, value).apply()
+
+    /** The direct link was turned off to protect Android Auto and the user has not been told yet. */
+    var linkUndoPending: Boolean
+        get() = prefs.getBoolean(KEY_LINK_UNDO_PENDING, false)
+        set(value) = prefs.edit().putBoolean(KEY_LINK_UNDO_PENDING, value).apply()
 
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
@@ -569,6 +594,12 @@ class CommaSettingsRepository(context: Context) {
     }
 
     companion object {
+        /** For the name and password of the phone-made link. */
+        fun randomText(length: Int): String {
+            val random = java.security.SecureRandom()
+            return String(CharArray(length) { LINK_ALPHABET[random.nextInt(LINK_ALPHABET.length)] })
+        }
+
         private const val MAX_RECENT_PLACES = 10
 
         private const val KEY_MANUAL_HOST = "manual_host"
@@ -620,11 +651,16 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_TELEMETRY_ONLY = "telemetry_only_mode"
         private const val KEY_WIFI_DIRECT_SSID = "wifi_direct_ssid"
         private const val KEY_WIFI_DIRECT_PASS = "wifi_direct_passphrase"
+        private const val KEY_WIRELESS_LINK_PASSED = "wireless_link_test_passed"
+        private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
+        private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
+        private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"
         private const val KEY_COMMA_AP_PASS = "comma_ap_passphrase"
         private const val KEY_ACCESS_KEY = "access_key"
         private const val KEY_BROWSER_KEY = "browser_view_key"
         private const val BROWSER_KEY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789" // no 0/O or 1/I/L
+        private const val LINK_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789" // lower case is quicker to type on the comma
         private const val KEY_SAVED_HOSTS = "saved_comma_hosts"
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"

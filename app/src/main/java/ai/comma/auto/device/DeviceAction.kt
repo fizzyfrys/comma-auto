@@ -31,11 +31,29 @@ sealed class DeviceAction(
 
     /** Only looks for an update. It does not download or install one. */
     data object CheckForUpdate : DeviceAction(R.string.device_action_update, true)
+
+    /** The comma's private network. */
+    data object NetworkStatus : DeviceAction(R.string.device_action_network_status, false)
+
+    /**
+     * Moves the comma to another network, which can cut the connection. There is no "on": the parked phone could
+     * not reach the comma any more to turn it off. [SetAutoNetwork] covers every use.
+     */
+    data object NetworkOff : DeviceAction(R.string.device_action_network_off, true)
+
+    /** Only reads the name and password, but the comma makes them up the first time. */
+    data object NetworkLogin : DeviceAction(R.string.device_action_network_login, true)
+
+    /** Lets the streaming script switch the network on and off with the car. */
+    data class SetAutoNetwork(val on: Boolean) :
+        DeviceAction(if (on) R.string.device_action_network_auto_on else R.string.device_action_network_auto_off, true)
+
     data class ChangeSetting(val setting: DeviceSetting, val on: Boolean) : DeviceAction(setting.label, true)
 
     companion object {
         val all: List<DeviceAction> by lazy {
             listOf(ReadInfo, StreamerStatus, StartStreamer, StopStreamer, SetAutostart(true), SetAutostart(false), NewKey, Reboot, CheckForUpdate) +
+                listOf(NetworkStatus, NetworkOff, NetworkLogin, SetAutoNetwork(true), SetAutoNetwork(false)) +
                 DeviceSetting.entries.flatMap { listOf(ChangeSetting(it, true), ChangeSetting(it, false)) }
         }
     }

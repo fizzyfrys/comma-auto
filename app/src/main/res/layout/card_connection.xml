@@ -17,6 +17,27 @@
             android:layout_height="wrap_content"
             android:text="@string/section_connection" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnConnectBy"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/txtConnectBy"
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLinkSetup"
+            style="@style/Widget.CommaAuto.Row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/link_setup"
+            android:visibility="gone" />
+
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

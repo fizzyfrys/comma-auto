@@ -1,5 +1,6 @@
 package ai.comma.auto.device
 
+import ai.comma.auto.discovery.PrivateNetwork
 import android.content.Context
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -138,12 +139,55 @@ class DeviceControlTest {
         assertTrue(started.info.driverViewAllowed)
         assertFalse(started.info.soundAllowed)
         assertFalse(started.info.matchesApp)
+        assertEquals(NetworkInfo(NetworkState.OFF, "CommaAuto-AB23", automatic = false), started.network)
         assertFalse((run(DeviceAction.StopStreamer) as DeviceOutcome.Streamer).info.running)
         assertEquals(
             DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, "Not changed: a reason"),
             run(DeviceAction.SetAutostart(true)),
         )
         assertEquals(1, comma.commands.count { "start" in it && "mktemp /tmp" !in it && "\nr=" in it && " start\n" in it })
+    }
+
+    private val login = PrivateNetwork.of("CommaAuto-AB23", "QRSTUVWXYZ234567")!!
+    private val key = AccessKey("ABCDEFGHJKMNPQRS")
+
+    @Test
+    fun switchesAndReadsThePrivateNetwork() {
+        comma.script.writeText(WORKING_STREAMER)
+        val off = NetworkInfo(NetworkState.OFF, "CommaAuto-AB23", automatic = false)
+        assertEquals(DeviceOutcome.Network(off), run(DeviceAction.NetworkStatus))
+        assertEquals(off, (run(DeviceAction.ReadInfo) as DeviceOutcome.Info).info.network)
+        assertEquals("nothing had to change", DeviceOutcome.Network(off), run(DeviceAction.NetworkOff))
+        File(temp.root, "tmp/running.network").createNewFile()
+        assertEquals(DeviceOutcome.NetworkSwitching, run(DeviceAction.NetworkOff))
+        File(temp.root, "tmp/running.network").delete()
+        val shown = run(DeviceAction.NetworkLogin)
+        assertEquals(DeviceOutcome.Network(off, login, key), shown)
+        for (secret in listOf("QRSTUVWX", "ABCDEFGH")) assertFalse(shown.toString().contains(secret))
+        assertEquals(DeviceOutcome.Network(off.copy(automatic = true), login, key), run(DeviceAction.SetAutoNetwork(true)))
+        // Another answer than the one asked for is not a success
+        assertEquals(DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED), run(DeviceAction.SetAutoNetwork(false)))
+    }
+
+    @Test
+    fun aNetworkThatRefusesOrIsMissingIsReported() {
+        assertEquals(DeviceOutcome.Network(NetworkInfo(null)), run(DeviceAction.NetworkStatus))
+        assertFalse(comma.script.exists())
+        val refusal = "The private network cannot be used on this comma: this version of openpilot is not supported."
+        comma.script.writeText("print('$refusal')\nprint('Network password: QRSTUVWXYZ234567')\nraise SystemExit(1)")
+        assertEquals(DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, refusal), run(DeviceAction.SetAutoNetwork(true)))
+        comma.script.writeText("print('Network: unavailable')\nprint('Automatic network: off')")
+        assertEquals(DeviceOutcome.Network(NetworkInfo(NetworkState.UNAVAILABLE, null, false)), run(DeviceAction.NetworkStatus))
+    }
+
+    @Test
+    fun losingTheConnectionIsExpectedOnlyWhenTheNetworkSwitches() {
+        val host = HostKey("t", byteArrayOf(1)).also { keys.trustComma(it) }
+        for (problem in listOf(SshException.Problem.TIMEOUT, SshException.Problem.CONNECTION_LOST)) {
+            val lost = FakeTransport(host) { throw SshException(problem) }
+            assertEquals(DeviceOutcome.NetworkSwitching, run(DeviceAction.NetworkOff, lost))
+            assertEquals(DeviceOutcome.Failed(DeviceProblem.INTERRUPTED), run(DeviceAction.SetAutoNetwork(true), lost))
+        }
     }
 
     /** The real script from tools/comma, as far as it goes without openpilot. */
@@ -163,6 +207,13 @@ class DeviceControlTest {
         assertTrue(refused.detail.orEmpty().startsWith("Not started: this openpilot version is not supported"))
         assertFalse((run(DeviceAction.StopStreamer) as DeviceOutcome.Streamer).info.running)
         assertEquals(Autostart.OFF, (run(DeviceAction.SetAutostart(false)) as DeviceOutcome.Streamer).info.autostart)
+
+        // Only reads what the comma saved, so no network service is involved
+        val shown = run(DeviceAction.NetworkLogin) as DeviceOutcome.Network
+        assertEquals(File(temp.root, "data/commaauto.key.network").readText().trim(), shown.networkLogin!!.let { "${it.name}\n${it.password}" })
+        assertEquals(made.accessKey, shown.accessKey)
+        assertEquals(shown.networkLogin!!.name, shown.info.name)
+        assertEquals(false, shown.info.automatic)
     }
 
     @Test

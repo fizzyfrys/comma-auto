@@ -10,6 +10,7 @@ import kotlinx.coroutines.runInterruptible
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import javax.net.SocketFactory
 
 /** Checks the one address it is given. It never searches the network and changes nothing on the comma. */
 class DeviceProbe(
@@ -19,6 +20,7 @@ class DeviceProbe(
     private val sshPort: Int = SshTransport.DEFAULT_PORT,
     private val timeoutMs: Int = 1500,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val sockets: SocketFactory = SocketFactory.getDefault(),
 ) {
     private enum class Port { OPEN, REFUSED, SILENT }
 
@@ -46,7 +48,7 @@ class DeviceProbe(
         val port = connect(host, streamPort) {}
         if (port != Port.OPEN) return port to null
         // A client of its own, so that lockedHost can only be about this check
-        val api = WebrtcdApiClient(accessKey = accessKey)
+        val api = WebrtcdApiClient(WebrtcdApiClient.httpClient(sockets), accessKey)
         val accepted = api.probeWebrtcdAsync(host, streamPort, timeoutMs)
         val keyMissing = RequestSigner.normalizeKey(accessKey()).isEmpty()
         return port to when {
@@ -58,7 +60,7 @@ class DeviceProbe(
 
     private suspend fun checkFiles(host: String): Pair<Port, Boolean> {
         val port = connect(host, filesPort) {}
-        val open = port == Port.OPEN && CopypartyClient(filesPort, timeoutMs, io).isOpen(host)
+        val open = port == Port.OPEN && CopypartyClient(filesPort, timeoutMs, io, sockets).isOpen(host)
         return port to open
     }
 
@@ -78,7 +80,7 @@ class DeviceProbe(
     }
 
     private suspend fun connect(host: String, port: Int, use: (Socket) -> Unit): Port = runInterruptible(io) {
-        Socket().use { socket ->
+        sockets.createSocket().use { socket ->
             try {
                 socket.connect(InetSocketAddress(host.removeSurrounding("[", "]"), port), timeoutMs)
             } catch (e: IOException) {

@@ -50,6 +50,15 @@ class LocalCommaTransport(private val root: File) : SshTransport {
 internal val WORKING_STREAMER = """
     import os, sys
     flag = os.environ["COMMAAUTO_RUN"] + "/running"
+    def network():
+      print("Network: " + ("on" if os.path.exists(flag + ".network") else "off"))
+      print("Network name: CommaAuto-AB23")
+      print("Automatic network: " + ("on" if os.path.exists(flag + ".auto") else "off"))
+    def login():
+      print("Access key: ABCD-EFGH-JKMN-PQRS")
+      print("Network name: CommaAuto-AB23")
+      print("Network password: QRSTUVWXYZ234567")
+      print("Treat it like a password.")
     command = " ".join(sys.argv[1:])
     if command == "start":
       open(flag, "w").close()
@@ -64,6 +73,19 @@ internal val WORKING_STREAMER = """
       print("Streaming is ready." if os.path.exists(flag) else "Not streaming.")
       print("Driver camera: ON - paired phones can use it")
       print("Microphone: off")
+      network()
+    elif command == "network status":
+      network()
+    elif command == "network show":
+      login()
+    elif command == "network off":
+      print("The private network turns off in a few seconds." if os.path.exists(flag + ".network") else "The private network is already off.")
+    elif command == "network auto on":
+      open(flag + ".auto", "w").close()
+      login()
+      print("Automatic network: on")
+    elif command == "network auto off":
+      print("Automatic network: off")
     else:
       print("Not changed: a reason")
       sys.exit(1)

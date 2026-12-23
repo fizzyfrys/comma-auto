@@ -16,6 +16,8 @@ import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
+import org.webrtc.NetworkMonitor
+import org.webrtc.NetworkMonitorAutoDetect
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsReport
@@ -169,15 +171,23 @@ class WebRtcStreamClient(
         camera: String = "road",
         includeVideo: Boolean = true,
         includeMicrophone: Boolean = false,
+        overWifiDirect: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         val gen = connectGeneration.incrementAndGet()
         closeInternal()
         if (gen != connectGeneration.get()) return@withContext
 
+        // Read when the first connection starts watching the networks. Without it WebRTC ignores a Wi-Fi Direct group.
+        NetworkMonitorAutoDetect.setIncludeWifiDirect(overWifiDirect)
         val pcFactory = ensureFactory()
         val rtcConfig = PeerConnection.RTCConfiguration(emptyList()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            // Android reports the group a moment after WebRTC asks, which would be too late for a single look
+            continualGatheringPolicy = if (overWifiDirect) {
+                PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            } else {
+                PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            }
         }
 
         val pc = pcFactory.createPeerConnection(
@@ -498,6 +508,7 @@ class WebRtcStreamClient(
                         .setEnableInternalTracer(false)
                         .createInitializationOptions(),
                 )
+                NetworkMonitor.getInstance().setNetworkChangeDetectorFactory(::quietNetworkMonitor)
             }
         }
     }

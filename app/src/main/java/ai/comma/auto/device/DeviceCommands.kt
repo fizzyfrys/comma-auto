@@ -22,6 +22,10 @@ internal object DeviceCommands {
         DeviceAction.StopStreamer -> streamer("stop")
         is DeviceAction.SetAutostart -> streamer(if (action.on) "autostart on" else "autostart off")
         DeviceAction.NewKey -> streamer("newkey")
+        DeviceAction.NetworkStatus -> script(NETWORK_STATUS)
+        DeviceAction.NetworkOff -> streamer("network off")
+        DeviceAction.NetworkLogin -> streamer("network show")
+        is DeviceAction.SetAutoNetwork -> streamer(if (action.on) "network auto on" else "network auto off")
         DeviceAction.Reboot -> put("DoReboot", true)
         DeviceAction.CheckForUpdate -> script(CHECK_FOR_UPDATE)
         is DeviceAction.ChangeSetting -> put(action.setting.param, action.on)
@@ -122,6 +126,16 @@ internal object DeviceCommands {
           [ "${'$'}temp" -gt "${'$'}{hottest:--1000000}" ] && hottest=${'$'}temp
         done
         say temperature "${'$'}hottest"
+    """.trimIndent()
+
+    private val NETWORK_STATUS = """
+        find_streamer
+        [ -n "${'$'}f" ] || { say installed no; exit; }
+        say status begin
+        python3 "${'$'}f" network status
+        r=${'$'}?
+        say status end
+        say result "${'$'}r"
     """.trimIndent()
 
     // The brackets stop pkill from finding, and ending, the shell that runs this very line

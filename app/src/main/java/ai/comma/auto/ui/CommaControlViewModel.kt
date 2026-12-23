@@ -7,6 +7,7 @@ import ai.comma.auto.device.DeviceOutcome
 import ai.comma.auto.device.DeviceProblem
 import ai.comma.auto.device.HostKey
 import ai.comma.auto.device.DeviceTools
+import ai.comma.auto.device.NetworkInfo
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.webrtc.RequestSigner
 import androidx.lifecycle.ViewModel
@@ -35,9 +36,13 @@ data class CommaControlState(
     val running: DeviceAction? = null,
     /** What the comma last said. Forgotten as soon as it may no longer be true. */
     val info: DeviceInfo? = null,
+    /** Null until asked. Forgotten together with [info]. */
+    val network: NetworkInfo? = null,
     /** The last finished action with its result, until the screen has dealt with it. */
     val finished: Pair<DeviceAction, DeviceOutcome>? = null,
     val pairing: Pairing? = null,
+    /** The last action also made this phone use the comma's private network. */
+    val usesNetwork: Boolean = false,
 ) {
     enum class Pairing { PAIRED, ALREADY_PAIRED, ASK }
 
@@ -73,7 +78,7 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
     }
 
     /** The car may drive off while nobody looks, so nothing read before counts afterwards. */
-    fun onHidden() = mutableState.update { if (it.running == null) it.copy(info = null) else it }
+    fun onHidden() = mutableState.update { if (it.running == null) it.copy(info = null, network = null) else it }
 
     fun createKey() {
         if (keyJob?.isActive == true) return
@@ -110,18 +115,33 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
         val now = state.value
         val host = now.host ?: return
         if (now.running != null || (action.changesDevice && !now.canChange)) return
-        mutableState.update { it.copy(running = action, finished = null, pairing = null) }
+        mutableState.update { it.copy(running = action, finished = null, pairing = null, usesNetwork = false) }
         job = viewModelScope.launch {
             try {
                 val outcome = tools.control.run(host, action)
-                val pairing = (outcome as? DeviceOutcome.Streamer)?.accessKey?.let { pair(action, it.value) }
+                val pairing = outcome.accessKey?.let { pair(action, it.value) }
+                val joins = outcome.networkLogin?.let(orchestrator::usePrivateNetwork) == true
                 mutableState.update {
-                    it.copy(running = null, info = infoAfter(it.info, outcome), finished = action to outcome, pairing = pairing)
+                    val info = infoAfter(it.info, outcome)
+                    val network = when (outcome) {
+                        is DeviceOutcome.Info -> outcome.info.network
+                        is DeviceOutcome.Network -> outcome.info
+                        is DeviceOutcome.Streamer -> outcome.network ?: it.network
+                        else -> it.network
+                    }
+                    it.copy(
+                        running = null,
+                        info = info,
+                        network = network.takeIf { info != null },
+                        finished = action to outcome,
+                        pairing = pairing,
+                        usesNetwork = joins,
+                    )
                 }
             } catch (e: CancellationException) {
                 // The comma may still finish what it was told
                 val unsure = action to DeviceOutcome.Failed(DeviceProblem.INTERRUPTED)
-                mutableState.update { it.copy(running = null, info = null, finished = unsure.takeIf { action.changesDevice }) }
+                mutableState.update { it.copy(running = null, info = null, network = null, finished = unsure.takeIf { action.changesDevice }) }
                 throw e
             }
         }
@@ -155,18 +175,19 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
         is DeviceOutcome.Streamer -> old?.copy(streamer = outcome.info)
         is DeviceOutcome.SettingChanged -> old?.copy(settings = old.settings + (outcome.setting to outcome.on))
         is DeviceOutcome.Update -> old?.copy(update = outcome.info)
+        is DeviceOutcome.Network -> old
         is DeviceOutcome.NotParked -> old?.copy(car = outcome.car)
         is DeviceOutcome.Failed -> old.takeIf {
             outcome.problem == DeviceProblem.STREAMER_REFUSED || outcome.problem == DeviceProblem.UPDATER_OFF
         }
-        // After these the comma is restarting, or not known to be the right one
-        DeviceOutcome.Rebooting, is DeviceOutcome.ConfirmComma, is DeviceOutcome.DifferentComma -> null
+        // After these the comma is restarting or changing networks, or not known to be the right one
+        DeviceOutcome.NetworkSwitching, DeviceOutcome.Rebooting, is DeviceOutcome.ConfirmComma, is DeviceOutcome.DifferentComma -> null
     }
 
     private fun changeKeys(change: () -> Unit) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { change() }
-            mutableState.update { it.copy(info = null) }
+            mutableState.update { it.copy(info = null, network = null) }
             loadKeys()
         }
     }

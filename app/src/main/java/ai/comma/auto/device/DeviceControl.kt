@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.Locale
+import javax.net.SocketFactory
 
 /**
  * Runs one [DeviceAction] at a time over SSH. The comma itself checks that it is parked, in the same command
@@ -54,7 +55,8 @@ class DeviceControl(
                 }
             } catch (e: SshException) {
                 ensureActive() // cancelling closes the connection, which is not a failure to report
-                outcomeOf(e)
+                val cut = e.problem == SshException.Problem.TIMEOUT || e.problem == SshException.Problem.CONNECTION_LOST
+                if (action == DeviceAction.NetworkOff && cut) DeviceOutcome.NetworkSwitching else outcomeOf(e)
             }
         }
     }
@@ -86,11 +88,17 @@ class DeviceControl(
         val unconfirmed = DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
         return when (action) {
             DeviceAction.ReadInfo -> DeviceOutcome.Info(reply.info(sha256))
-            DeviceAction.StreamerStatus -> reply.streamer(sha256)?.let { DeviceOutcome.Streamer(it) } ?: unconfirmed
+            DeviceAction.StreamerStatus -> reply.streamer(sha256)?.let { DeviceOutcome.Streamer(it, network = reply.network()) } ?: unconfirmed
             DeviceAction.StartStreamer -> streamer(reply, sha256) { it.running }
             DeviceAction.StopStreamer -> streamer(reply, sha256) { !it.running }
             is DeviceAction.SetAutostart -> streamer(reply, sha256) { (it.autostart == Autostart.ON) == action.on }
             DeviceAction.NewKey -> streamer(reply, sha256) { !it.running && reply.accessKey != null }
+            DeviceAction.NetworkStatus ->
+                if (reply["installed"] == "no") DeviceOutcome.Network(NetworkInfo(null)) else network(reply) { true }
+            DeviceAction.NetworkOff -> networkOff(reply)
+            DeviceAction.NetworkLogin -> network(reply) { reply.networkLogin != null }
+            is DeviceAction.SetAutoNetwork ->
+                network(reply) { it.automatic == action.on && (!action.on || reply.networkLogin != null) }
             DeviceAction.Reboot -> if (reply["DoReboot"] == "1") DeviceOutcome.Rebooting else unconfirmed
             DeviceAction.CheckForUpdate -> DeviceOutcome.Update(reply.update())
             is DeviceAction.ChangeSetting ->
@@ -105,7 +113,20 @@ class DeviceControl(
     private fun streamer(reply: DeviceReply, sha256: String, asExpected: (StreamerInfo) -> Boolean): DeviceOutcome {
         if (reply.streamerResult != 0) return DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, reply.streamerMessage)
         val info = reply.streamer(sha256)?.takeIf(asExpected) ?: return DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
-        return DeviceOutcome.Streamer(info, reply.accessKey)
+        return DeviceOutcome.Streamer(info, reply.accessKey, reply.network())
+    }
+
+    /** The switch comes a few seconds later, so "off" right away means that nothing had to change. */
+    private fun networkOff(reply: DeviceReply): DeviceOutcome {
+        val now = network(reply) { true }
+        return if (now is DeviceOutcome.Network && now.info.state != NetworkState.OFF) DeviceOutcome.NetworkSwitching else now
+    }
+
+    private fun network(reply: DeviceReply, asExpected: (NetworkInfo) -> Boolean): DeviceOutcome = when (reply.streamerResult) {
+        0 -> reply.network()?.takeIf(asExpected)?.let { DeviceOutcome.Network(it, reply.networkLogin, reply.accessKey) }
+            ?: DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
+        null -> DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
+        else -> DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, reply.streamerMessage)
     }
 
     private fun outcomeOf(e: SshException): DeviceOutcome {
@@ -131,9 +152,9 @@ class DeviceControl(
         private const val UPLOAD_TIMEOUT_MS = 30_000
         private const val STREAMER_ASSET = "commaauto_stream.py"
 
-        fun create(context: Context, keys: SshKeyStore = SshKeyStore(context)): DeviceControl {
+        fun create(context: Context, keys: SshKeyStore, sockets: SocketFactory): DeviceControl {
             val assets = context.applicationContext.assets
-            return DeviceControl(keys, { assets.open(STREAMER_ASSET).use { it.readBytes() } })
+            return DeviceControl(keys, { assets.open(STREAMER_ASSET).use { it.readBytes() } }, JschTransport(sockets = sockets))
         }
     }
 }
