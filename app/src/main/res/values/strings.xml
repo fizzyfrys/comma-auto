@@ -935,11 +935,12 @@
     <string name="check_works_stats">It works! Stats arrive from your comma. You chose to leave out the video.</string>
     <string name="check_no_picture">Stats arrive, but no picture yet. Wait a few seconds. If it stays away, turn the car off and on.</string>
     <string name="check_link_ready">This phone is set up. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.</string>
+    <string name="check_link_ready_cable">This phone is set up for Android Auto over a cable. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.\n\nIt does not work with wireless Android Auto.</string>
     <string name="check_link_not_yet">The app can\'t tell yet whether the link works. Look again to open its setup. If it said that it works before, you are done.</string>
     <string name="check_wireless_test">Not finished. The app starts this link next to wireless Android Auto only after the wireless test went well. Go back one step and run it.</string>
     <string name="check_wireless_test_or_cable">Not finished. With wireless Android Auto, go back one step and run the test: the link stays off without it.\n\nWith a cable you don\'t need the test. Tap \"All ways to connect\", then \"Help me choose\", and answer that you use a cable.</string>
     <string name="check_not_over_cable">Your comma answers, but not over the cable. Check that USB tethering is on and that it is a data cable. Turn this phone\'s Wi-Fi off for this check, then look again.</string>
-    <string name="check_not_over_wifi">Your comma answers, but not over a shared Wi-Fi. If a cable connects it to this phone, unplug it. Then look again.</string>
+    <string name="check_not_over_wifi">Your comma answers, but not over a shared Wi-Fi. Unplug any cable between them, turn off any VPN on this phone, then look again.</string>
     <string name="check_other_way">Another way to connect is chosen now. Look again to go back to this one.</string>
     <string name="check_key">Found your comma, but the access key is missing or wrong. Go back to \"Pair this phone\".</string>
     <string name="check_no_answer">Found the address, but nothing streams there. Is the car on, and was streaming started on the comma?</string>

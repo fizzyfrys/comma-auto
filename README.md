@@ -46,6 +46,8 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 - **Browser View Cockpit v3** — Local LAN HTTP/MJPEG dashboard (port `8088`) with sunnypilot/Comfort cards, Model Showdown, offline `<canvas>` GPS route trace, `/api/models`, `/api/routes`, `/api/trip.gpx`, and 13 remote quick actions.
 
 ### Android Auto & Phone Companion
+- **Fits every car screen**: the picture keeps its shape on ultra-wide, ordinary, square and portrait screens, and speed, limits, alerts and status move around it. HUD size and driver side can be set.
+- **Stats only, no video**: a switch for less data and a cooler phone. The app draws the road from the comma's data.
 - **Four tabs on the phone** (*Beta: not yet tested on a real comma*):
   - **Drive**: live preview, one status line, `Record`, `Mark` and `Save last 20 s`.
   - **Library**: clips, snapshots, trips and events.

@@ -129,7 +129,9 @@ data class HudLayoutPlan(
         private const val COLUMN_MAX = 340f
         private const val CARD = 88f
         private const val ALERT_TITLE = 34f
+        private const val TIGHT_ALERT_TITLE = 30f
         private const val SCALE_STEP = 0.94f
+        private const val ALERT_SCALE = 0.8f
 
         private val ESSENTIALS = HudZone.entries.filter { it <= HudZone.NAVIGATION }.toSet()
 
@@ -164,24 +166,34 @@ data class HudLayoutPlan(
             if (content.alertSize == OpenpilotUiState.ALERT_SIZE_FULL) return bare()
 
             val alerting = content.alertSize != OpenpilotUiState.ALERT_SIZE_NONE
-            val needed = content.zones intersect (if (alerting) BESIDE_ALERT else ESSENTIALS)
+            val needed = content.zones intersect ESSENTIALS
+            val leastNeeded = if (alerting) needed intersect BESIDE_ALERT else needed
             // Compares plans by the most important zone that only one of them has.
             fun score(plan: HudLayoutPlan) = needed.sumOf { if (it in plan.zones) 1 shl (HudZone.entries.size - it.ordinal) else 0 }
-            val complete = needed.sumOf { 1 shl (HudZone.entries.size - it.ordinal) }
             val gaugeAndBar = setOf(HudZone.ACCEL, HudZone.BOTTOM_BAR)
             val sacrifices = listOfNotNull(emptySet(), gaugeAndBar, (gaugeAndBar + HudZone.NOTICE).takeIf { alerting })
             val scales = generateSequence(largest) { it * SCALE_STEP }.takeWhile { it > floor }.toList() + floor
             var best: HudLayoutPlan? = null
-            for (beside in if (aspect >= 1.25f) listOf(true, false) else listOf(true)) for (u in scales) {
-                for (alertOnRoad in if (alerting) listOf(true, false) else listOf(true)) for (without in sacrifices) {
-                    val plan = Builder(surface, area, d, content, u, beside, alertOnRoad, without).build()
-                    if (score(plan) == complete) return plan
-                    if (best == null || score(plan) > score(best)) best = plan
+            /** The first plan with every essential, or else the best one so far if that has at least [enough]. */
+            fun search(scales: List<Float>, enough: Set<HudZone>, tightAlert: Boolean = false): HudLayoutPlan? {
+                for (beside in if (aspect >= 1.25f) listOf(true, false) else listOf(true)) for (u in scales) {
+                    for (alertOnRoad in if (alerting) listOf(true, false) else listOf(true)) for (without in sacrifices) {
+                        val plan = Builder(surface, area, d, content, u, beside, alertOnRoad, without, tightAlert).build()
+                        if (plan.zones.keys.containsAll(needed)) return plan
+                        if (best.let { it == null || score(plan) > score(it) }) best = plan
+                    }
                 }
+                return best?.takeIf { it.zones.keys.containsAll(enough) }
             }
-            val usable = best!!
-            val cramped = listOf(HudZone.ALERT, HudZone.MESSAGE, HudZone.SPEED).any { it in needed && it !in usable.zones }
-            return if (alerting && cramped || content.stale && HudZone.MESSAGE !in usable.zones) bare() else usable
+            if (!alerting) {
+                val usable = search(scales, needed) ?: best!!
+                return if (content.stale && HudZone.MESSAGE !in usable.zones) bare() else usable
+            }
+            // Next to an alert, everything may get a little smaller to keep the status, monitoring and navigation too.
+            val (large, small) = scales.partition { it >= largest * ALERT_SCALE }
+            val must = needed intersect setOf(HudZone.ALERT, HudZone.MESSAGE, HudZone.SPEED)
+            return search(large, leastNeeded) ?: search(small, leastNeeded) ?: best?.takeIf { it.zones.keys.containsAll(must) }
+                ?: search(listOf(floor), must, tightAlert = true) ?: bare()
         }
 
         /** What a plain picture without zones needs, as in picture-in-picture. */
@@ -209,11 +221,13 @@ data class HudLayoutPlan(
         }
 
         /** Room for an alert at a comfortable size, assuming wide letters, so the real text always fits. */
-        internal fun alertHeight(content: HudContent, width: Float, u: Float): Float {
+        internal fun alertHeight(content: HudContent, width: Float, u: Float, tight: Boolean = false): Float {
+            val titleSize = if (tight) TIGHT_ALERT_TITLE else ALERT_TITLE
+            val textSize = if (tight) TIGHT_ALERT_TITLE * 0.75f else SUPPORT_TEXT
             val inner = (width - 32f * u).coerceAtLeast(u)
             fun lines(length: Int, size: Float) = ceil(length * size * u * 0.62f / inner)
-            return (lines(content.alertTitleLength, ALERT_TITLE) * ALERT_TITLE * 1.2f +
-                lines(content.alertTextLength, SUPPORT_TEXT) * SUPPORT_TEXT * 1.2f + 28f) * u
+            return (lines(content.alertTitleLength, titleSize) * titleSize * 1.2f +
+                lines(content.alertTextLength, textSize) * textSize * 1.2f + 28f) * u
         }
     }
 
@@ -249,6 +263,8 @@ data class HudLayoutPlan(
         private val alertOnRoad: Boolean = true,
         /** Left out because it would take space from something more important. */
         without: Set<HudZone> = emptySet(),
+        /** Whether the alert has to do with its smallest readable text. */
+        private val tightAlert: Boolean = false,
     ) {
         private val aspect = area.width / area.height
         private val shape = when {
@@ -318,7 +334,7 @@ data class HudLayoutPlan(
         /** Cuts a band for the alert off the bottom of [rect], if at least [keep] is left above it. */
         private fun takeAlert(rect: HudRect, keep: Float): HudRect {
             if (!alerting) return rect
-            val need = max(alertHeight(content, rect.width, u), 84f * u)
+            val need = max(alertHeight(content, rect.width, u, tightAlert), 84f * u)
             // In a narrower place words wrap so often that the estimate no longer holds.
             if (rect.width < 260f * u || need + gap + keep > rect.height + 0.5f) return rect
             zones[HudZone.ALERT] = HudRect(rect.left, rect.bottom - need, rect.right, rect.bottom)

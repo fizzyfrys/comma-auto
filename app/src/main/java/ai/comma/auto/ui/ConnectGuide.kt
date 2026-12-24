@@ -184,6 +184,8 @@ internal fun checkConnection(
         // Without it the app never starts this link next to wireless Android Auto
         way == ConnectWay.PHONE_LINK && car != AndroidAuto.CABLE && !wirelessTestPassed ->
             GuideCheck(if (car == null) R.string.check_wireless_test_or_cable else R.string.check_wireless_test)
+        // Not asked about the car: this way never starts next to wireless Android Auto
+        way == ConnectWay.COMMA_NETWORK && car == null && !proven && worked -> GuideCheck(R.string.check_link_ready_cable, works = true)
         direct && !proven -> if (worked) GuideCheck(R.string.check_link_ready, works = true) else GuideCheck(R.string.check_link_not_yet)
         arrives && !proven -> GuideCheck(if (way == ConnectWay.USB_CABLE) R.string.check_not_over_cable else R.string.check_not_over_wifi)
         proven && statsOnly -> GuideCheck(R.string.check_works_stats, works = true)

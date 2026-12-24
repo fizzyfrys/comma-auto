@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -27,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.net.NetworkInterface
 
 /** Activities are only created, never started, because starting one scans the real network. */
 @RunWith(RobolectricTestRunner::class)
@@ -129,6 +131,11 @@ class ConnectGuideScreenTest {
         assertTrue(orchestrator.currentSettings().telemetryOnly)
         asked.click(R.id.btnGuideNext)
         assertFalse(orchestrator.currentSettings().telemetryOnly)
+        // Leaving the question for the list keeps the answer too
+        val left = open(old.copy(page = GuidePage.PICTURE))
+        left.answer(1)
+        left.click(R.id.btnGuideOther)
+        assertTrue(orchestrator.currentSettings().telemetryOnly)
     }
 
     @Test
@@ -168,8 +175,14 @@ class ConnectGuideScreenTest {
         val last = GuideState(GuidePage.STEPS, AndroidAuto.NONE, true, false, ConnectWay.SHARED_WIFI, 5)
         val waiting = open(last)
         assertEquals("Look again", waiting.text(R.id.btnGuideNext))
+        // Found through a saved address that is on no network of this phone, such as a VPN
         orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
         orchestrator.uiState.updateFps(telemetryFps = 20, videoFps = 20)
+        assertTrue(open(last).text(R.id.txtGuideCheck).startsWith("Your comma answers, but"))
+        val near = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }.mapNotNull { it.hostAddress }.firstOrNull(orchestrator::isOnSharedNetwork)
+        assumeTrue("this computer has no network", near != null)
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = near)
         val cable = open(last.copy(way = ConnectWay.USB_CABLE, step = 6))
         assertTrue(cable.text(R.id.txtGuideCheck), cable.text(R.id.txtGuideCheck).startsWith("Your comma answers, but not over the cable"))
         assertEquals("Look again", cable.text(R.id.btnGuideNext))

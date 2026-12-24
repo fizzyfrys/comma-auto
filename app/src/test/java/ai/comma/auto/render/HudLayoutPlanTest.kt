@@ -144,10 +144,14 @@ class HudLayoutPlanTest {
     @Test
     fun speedBlinkersAndWarningsStayNextToAnAlert() = realScreens { w, h, density ->
         for (size in HudSize.entries) for (video in listOf(true, false)) {
-            for ((alert, text) in listOf(OpenpilotUiState.ALERT_SIZE_SMALL to 0, OpenpilotUiState.ALERT_SIZE_MID to 30)) {
+            for ((alert, title, text) in listOf(
+                Triple(OpenpilotUiState.ALERT_SIZE_SMALL, 26, 0), Triple(OpenpilotUiState.ALERT_SIZE_MID, 20, 30),
+                // "Be ready to take over at any time", "Always keep hands on wheel and eyes on road"
+                Triple(OpenpilotUiState.ALERT_SIZE_MID, 33, 43),
+            )) {
                 val content = calm.copy(
                     zones = calm.zones + HudZone.ALERT, size = size, hasVideo = video,
-                    alertSize = alert, alertTitleLength = if (text == 0) 26 else 20, alertTextLength = text,
+                    alertSize = alert, alertTitleLength = title, alertTextLength = text,
                 )
                 val plan = plan(w, h, content, density)
                 for (zone in listOf(HudZone.ALERT, HudZone.SPEED, HudZone.MESSAGE, HudZone.BLINKER_LEFT, HudZone.BLINKER_RIGHT)) {
@@ -155,6 +159,22 @@ class HudLayoutPlanTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun statusAndMonitoringStayNextToAnAlertWhereTheyFit() {
+        val zones = calm.zones - HudZone.NOTICE
+        fun alert(w: Int, h: Int, density: Float, shown: Set<HudZone>) = plan(
+            w, h,
+            calm.copy(zones = shown + HudZone.ALERT, alertSize = OpenpilotUiState.ALERT_SIZE_MID, alertTitleLength = 20, alertTextLength = 30),
+            density,
+        )
+        for ((w, h) in listOf(720 to 688, 480 to 480)) {
+            val plan = alert(w, h, 1f, zones - HudZone.NAVIGATION)
+            for (zone in listOf(HudZone.STATUS, HudZone.MONITOR)) assertNotNull("$zone at $w x $h: $plan", plan[zone])
+        }
+        assertNotNull(alert(1280, 720, 2f, zones)[HudZone.NAVIGATION])
+        assertNotNull(alert(800, 480, 1.5f, zones)[HudZone.MONITOR])
     }
 
     @Test

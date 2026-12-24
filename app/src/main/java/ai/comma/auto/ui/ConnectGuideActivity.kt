@@ -157,7 +157,12 @@ class ConnectGuideActivity : AppCompatActivity() {
             GuidePage.WAYS -> showWays()
             GuidePage.STEPS -> showStep(state.way ?: return)
         }
-        if (question) other(R.string.guide_all_ways) { go(state.copy(page = GuidePage.WAYS)) }
+        if (question) {
+            other(R.string.guide_all_ways) {
+                if (state.page == GuidePage.PICTURE) state.video?.let { orchestrator.setStatsOnly(!it) }
+                go(state.copy(page = GuidePage.WAYS))
+            }
+        }
         ViewCompat.setAccessibilityPaneTitle(scroll, txtTitle.text) // a screen reader says it when the page changes
     }
 
@@ -325,8 +330,8 @@ class ConnectGuideActivity : AppCompatActivity() {
         return when {
             orchestrator.isStreamingOverLink() -> ConnectWay.inUse(settings, null)
             orchestrator.isOnUsbCable(host) -> ConnectWay.USB_CABLE
-            // The search finds only what is near, but a typed address can be anywhere, such as behind a VPN
-            host == settings.manualHost && !orchestrator.isOnSharedNetwork(host) -> null
+            // A typed or saved address can be anywhere, such as behind a VPN
+            !orchestrator.isOnSharedNetwork(host) -> null
             else -> ConnectWay.SHARED_WIFI
         }
     }

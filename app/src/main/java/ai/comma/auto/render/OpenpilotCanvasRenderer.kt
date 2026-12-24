@@ -166,7 +166,7 @@ class OpenpilotCanvasRenderer {
         val u = plan.unit
         val alertOnly = plan[HudZone.ALERT] != null && plan[HudZone.SPEED] == null
         if (!alertOnly) {
-            drawRoad(canvas, plan.video, plan.frame, plan.clearView, u, snapshot, picture, hasVideo, night, isPipMode = false)
+            drawRoad(canvas, plan.video, plan.frame, plan.clearView, plan.labelBelowRoad, u, snapshot, picture, hasVideo, night, isPipMode = false)
             val edge = plan.video.intersect(plan.area).toRectF(borderRect)
             drawBlindspotGlow(canvas, edge, u, snapshot)
             drawEngagementBorder(canvas, edge, u, snapshot)
@@ -286,7 +286,7 @@ class OpenpilotCanvasRenderer {
         val whole = HudRect(0f, 0f, width.toFloat(), height.toFloat())
         val (video, frame) = if (hasVideo) HudLayoutPlan.fitVideo(whole, aspect, snapshot.videoScaleMode) else whole to whole
         val u = min(width / 480f, height / 270f)
-        drawRoad(canvas, video, frame, video, u, snapshot, picture, hasVideo, night, isPipMode = true)
+        drawRoad(canvas, video, frame, video, false, u, snapshot, picture, hasVideo, night, isPipMode = true)
         drawEngagementBorder(canvas, video.toRectF(borderRect), u, snapshot)
         if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
             fillPaint.shader = null
@@ -316,6 +316,7 @@ class OpenpilotCanvasRenderer {
         video: HudRect,
         frame: HudRect,
         clearView: HudRect,
+        labelBelow: Boolean,
         u: Float,
         snapshot: OpenpilotUiSnapshot,
         picture: Bitmap?,
@@ -343,7 +344,7 @@ class OpenpilotCanvasRenderer {
         val isDriverCam = hasVideo && snapshot.streamType == CameraStreamType.DRIVER
         if (!isDriverCam && snapshot.pathX.isNotEmpty() && (snapshot.rpyCalib.isNotEmpty() || !hasVideo)) {
             val transform = if (hasVideo) CameraProjector.frameMatrix(whole, snapshot) else CameraProjector.drawnRoadMatrix(target)
-            drawModelOverlays(canvas, transform, target, clearView, u, snapshot, isPipMode)
+            drawModelOverlays(canvas, transform, target, clearView, labelBelow, u, snapshot, isPipMode)
         }
         canvas.restore()
     }
@@ -419,6 +420,7 @@ class OpenpilotCanvasRenderer {
         transform: Array<DoubleArray>,
         contentRect: RectF,
         clearView: HudRect,
+        labelBelow: Boolean,
         scale: Float,
         snapshot: OpenpilotUiSnapshot,
         isPipMode: Boolean,
@@ -527,8 +529,8 @@ class OpenpilotCanvasRenderer {
         } else {
             null
         }
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, null, snapshot.leadIndicatorStyle, null)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, null, snapshot.leadIndicatorStyle, null)
     }
 
     private fun drawBlendfulRibbon(
@@ -784,6 +786,7 @@ class OpenpilotCanvasRenderer {
         clipRegion: RectF,
         contentRect: RectF,
         clearView: HudRect,
+        labelBelow: Boolean,
         scale: Float,
         pathX: DoubleArray,
         pathOffsetZ: Double,
@@ -851,8 +854,8 @@ class OpenpilotCanvasRenderer {
         }
 
         val tip = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height()).chevron.maxOf { it.y } - pt.y
-        // A label below the road stays clear of the arrow; a car hidden by an alert keeps its true place.
-        if (pt.y <= clearView.bottom) pt.y = min(pt.y, clearView.bottom - tip)
+        // Holds the arrow above a label at the bottom of the road. Without one, or with an alert there, it keeps its true place.
+        if (labelBelow) pt.y = min(pt.y, clearView.bottom - tip)
         val proj = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height())
         drawPolygon(canvas, proj.glow, LEAD_GLOW_COLOR)
         val chevronColor = Color.argb(proj.fillAlpha, 201, 34, 49)
@@ -906,6 +909,7 @@ class OpenpilotCanvasRenderer {
         )
     }
 
+    private val HudLayoutPlan.labelBelowRoad: Boolean get() = HudZone.NOTICE in zones && HudZone.ALERT !in zones
     private val HudLayoutPlan.minSupport: Float get() = HudLayoutPlan.MIN_SUPPORT_DP * density
     private val HudLayoutPlan.minDetail: Float get() = HudLayoutPlan.MIN_DETAIL_DP * density
 

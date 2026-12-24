@@ -134,6 +134,7 @@ class ConnectGuideTest {
         assertFalse("the test alone does not prove the link", check(phone, car = AndroidAuto.WIRELESS, tested = true).works)
         assertEquals(GuideCheck(R.string.link_setup_timeout), check(ConnectWay.PHONE_LINK, link = LinkStatus(setupResult = R.string.link_setup_timeout)))
         assertTrue(check(ConnectWay.COMMA_NETWORK, link = worked).works)
+        assertEquals(GuideCheck(R.string.check_link_ready_cable, works = true), check(ConnectWay.COMMA_NETWORK, link = worked, car = null))
         assertFalse(check(ConnectWay.COMMA_NETWORK, link = worked, car = AndroidAuto.WIRELESS).works)
         assertEquals(
             GuideCheck(R.string.link_setup_no_picture),
