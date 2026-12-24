@@ -36,11 +36,11 @@ enum class HudShape { ULTRA_WIDE, WIDE, STANDARD, TILE, PORTRAIT }
 enum class HudZone {
     ALERT,
     SPEED,
-    LIMITS,
-    NOTICE,
     MESSAGE,
     BLINKER_LEFT,
     BLINKER_RIGHT,
+    NOTICE,
+    LIMITS,
     STATUS,
     MONITOR,
     NAVIGATION,
@@ -56,7 +56,10 @@ enum class HudZone {
     LINK,
 }
 
-/** What there is to show. Only changes that need a different layout belong here. */
+/**
+ * What there is to show. Only changes that need a different layout belong here: a lead car or a note that comes and goes
+ * must not move the picture, so their zones are asked for whenever the layout can show them.
+ */
 data class HudContent(
     val zones: Set<HudZone>,
     /** False when only driving data arrives: the plan then gives the space to a drawn road of any shape. */
@@ -68,11 +71,11 @@ data class HudContent(
     /** Keeps room on both sides of the video on very wide screens. */
     val twoColumns: Boolean = true,
     val limitCards: Int = 2,
-    val leadRows: Int = 3,
     /** Whether the details of the lead car are worth covering part of the video. */
     val leadOverVideo: Boolean = true,
-    val noteCount: Int = 0,
     val navLanes: Boolean = false,
+    /** The data has stopped, which [HudZone.MESSAGE] has to say even next to a full alert. */
+    val stale: Boolean = false,
     val alertSize: Int = OpenpilotUiState.ALERT_SIZE_NONE,
     val alertTitleLength: Int = 0,
     val alertTextLength: Int = 0,
@@ -86,7 +89,8 @@ data class HudContent(
  * Decides where the video and every piece of information go, for any screen.
  *
  * Everything is measured in [unit]: a design dp that grows with the screen but never drops below the size at which
- * [SUPPORT_TEXT] is [MIN_SUPPORT_DP] dp high on the real screen. What does not fit at that size is left out.
+ * [SUPPORT_TEXT] is [MIN_SUPPORT_DP] dp high on the real screen. To keep the essentials, details go first, then the
+ * picture gets smaller, then everything gets smaller down to that size. What still does not fit is left out.
  */
 data class HudLayoutPlan(
     val shape: HudShape,
@@ -116,17 +120,21 @@ data class HudLayoutPlan(
         /** How much of the picture's width or height "Automatic" may cut off to use the space better. */
         const val MAX_CROP = 0.12f
 
+        /** Height from which navigation has room for its row of lane arrows. */
+        const val NAV_LANES_H = 122f
+
         private const val GAP = 8f
         private const val MARGIN = 12f
         private const val COLUMN_MIN = 184f
         private const val COLUMN_MAX = 340f
         private const val CARD = 88f
         private const val ALERT_TITLE = 34f
+        private const val SCALE_STEP = 0.94f
 
-        private val ESSENTIALS = setOf(
-            HudZone.ALERT, HudZone.SPEED, HudZone.LIMITS, HudZone.NOTICE, HudZone.MESSAGE, HudZone.BLINKER_LEFT,
-            HudZone.BLINKER_RIGHT, HudZone.STATUS, HudZone.MONITOR, HudZone.NAVIGATION,
-        )
+        private val ESSENTIALS = HudZone.entries.filter { it <= HudZone.NAVIGATION }.toSet()
+
+        /** What an alert may shrink the text for. The rest stays only if there is room. */
+        private val BESIDE_ALERT = HudZone.entries.filter { it <= HudZone.LIMITS }.toSet()
 
         /**
          * [stable] is preferred over [visible] because it does not change when Android Auto shows or hides its buttons.
@@ -143,7 +151,37 @@ data class HudLayoutPlan(
             val surface = HudRect(0f, 0f, max(1, width).toFloat(), max(1, height).toFloat())
             val area = usableArea(surface, visible, stable)
             val d = density?.takeIf { it.isFinite() && it > 0f } ?: (min(surface.width, surface.height) / 480f)
-            return Builder(surface, area, d, content).build()
+            val aspect = area.width / area.height
+            val natural = when {
+                aspect >= 1.85f -> area.height / 480f
+                aspect >= 1.25f -> min(area.width / 800f, area.height / 480f)
+                aspect >= 0.8f -> min(area.width, area.height) / 400f
+                else -> min(area.width / 480f, area.height / 800f)
+            }
+            val floor = d * MIN_SUPPORT_DP / SUPPORT_TEXT
+            val largest = max(max(natural, floor) * content.size.factor, floor)
+            fun bare() = Builder(surface, area, d, content, largest).bare()
+            if (content.alertSize == OpenpilotUiState.ALERT_SIZE_FULL) return bare()
+
+            val alerting = content.alertSize != OpenpilotUiState.ALERT_SIZE_NONE
+            val needed = content.zones intersect (if (alerting) BESIDE_ALERT else ESSENTIALS)
+            // Compares plans by the most important zone that only one of them has.
+            fun score(plan: HudLayoutPlan) = needed.sumOf { if (it in plan.zones) 1 shl (HudZone.entries.size - it.ordinal) else 0 }
+            val complete = needed.sumOf { 1 shl (HudZone.entries.size - it.ordinal) }
+            val gaugeAndBar = setOf(HudZone.ACCEL, HudZone.BOTTOM_BAR)
+            val sacrifices = listOfNotNull(emptySet(), gaugeAndBar, (gaugeAndBar + HudZone.NOTICE).takeIf { alerting })
+            val scales = generateSequence(largest) { it * SCALE_STEP }.takeWhile { it > floor }.toList() + floor
+            var best: HudLayoutPlan? = null
+            for (beside in if (aspect >= 1.25f) listOf(true, false) else listOf(true)) for (u in scales) {
+                for (alertOnRoad in if (alerting) listOf(true, false) else listOf(true)) for (without in sacrifices) {
+                    val plan = Builder(surface, area, d, content, u, beside, alertOnRoad, without).build()
+                    if (score(plan) == complete) return plan
+                    if (best == null || score(plan) > score(best)) best = plan
+                }
+            }
+            val usable = best!!
+            val cramped = listOf(HudZone.ALERT, HudZone.MESSAGE, HudZone.SPEED).any { it in needed && it !in usable.zones }
+            return if (alerting && cramped || content.stale && HudZone.MESSAGE !in usable.zones) bare() else usable
         }
 
         /** What a plain picture without zones needs, as in picture-in-picture. */
@@ -181,9 +219,20 @@ data class HudLayoutPlan(
 
     private class Cell(val zone: HudZone, val weight: Float = 1f, val fixed: Float? = null)
 
-    /** One row of a stack. Heights are in pixels. */
-    private class Item(val min: Float, val max: Float, val cells: List<Cell>, val spacer: Boolean = false) {
+    /**
+     * One row of a stack. Heights are in pixels. A spacer gives up space down to [floor] before an essential row is left
+     * out, and [want] is what a row gets before any other row grows.
+     */
+    private class Item(
+        var min: Float,
+        val max: Float,
+        val cells: List<Cell>,
+        val spacer: Boolean = false,
+        val floor: Float = min,
+        val want: Float = min,
+    ) {
         val rank = cells.minOfOrNull { it.zone.ordinal } ?: -1
+        val essential = cells.any { it.zone in ESSENTIALS }
     }
 
     private enum class Align { CENTER, SPREAD }
@@ -193,18 +242,15 @@ data class HudLayoutPlan(
         private val area: HudRect,
         private val density: Float,
         private val content: HudContent,
+        private val u: Float,
+        /** Whether information may go next to the picture instead of on top of it. */
+        private val beside: Boolean = true,
+        /** Whether an alert may cover the picture, or takes its own space from everything. */
+        private val alertOnRoad: Boolean = true,
+        /** Left out because it would take space from something more important. */
+        without: Set<HudZone> = emptySet(),
     ) {
         private val aspect = area.width / area.height
-        private val u = run {
-            val natural = when {
-                aspect >= 1.85f -> area.height / 480f
-                aspect >= 1.25f -> min(area.width / 800f, area.height / 480f)
-                aspect >= 0.8f -> min(area.width, area.height) / 400f
-                else -> min(area.width / 480f, area.height / 800f)
-            }
-            val floor = density * MIN_SUPPORT_DP / SUPPORT_TEXT
-            max(max(natural, floor) * content.size.factor, floor)
-        }
         private val shape = when {
             aspect in 0.8f..1.25f || area.width / density < 360f || area.height / density < 220f -> HudShape.TILE
             aspect >= 2.3f -> HudShape.ULTRA_WIDE
@@ -214,7 +260,10 @@ data class HudLayoutPlan(
         }
         private val gap = GAP * u
         private val inner = area.inset(min(MARGIN * u, min(area.width, area.height) * 0.05f))
-        private val wanted = if (shape == HudShape.TILE) content.zones intersect ESSENTIALS else content.zones
+        private val wanted = when {
+            shape == HudShape.TILE -> content.zones intersect ESSENTIALS
+            else -> content.zones
+        } - without
         private val zones = LinkedHashMap<HudZone, HudRect>()
         private val alerting = content.alertSize != OpenpilotUiState.ALERT_SIZE_NONE
 
@@ -223,7 +272,7 @@ data class HudLayoutPlan(
         private var clear = inner
 
         fun build(): HudLayoutPlan {
-            val roomForColumns = inner.width * MAX_COLUMN_SHARE >= COLUMN_MIN * u
+            val roomForColumns = beside && inner.width * MAX_COLUMN_SHARE >= COLUMN_MIN * u
             when {
                 roomForColumns && (aspect >= 1.85f || !content.hasVideo && aspect >= 1.25f) -> columns()
                 aspect >= 1.25f -> overVideo()
@@ -232,7 +281,20 @@ data class HudLayoutPlan(
             if (content.hasVideo && content.framing == VideoScaleMode.FILL_SCREEN) {
                 fitVideo(surface, content.videoAspect, content.framing).let { video = it.first; frame = it.second }
             }
-            if (alerting && zones[HudZone.ALERT] == null) alertEverywhere()
+            return plan()
+        }
+
+        /** Only the alert, if there is one, on the whole area. Old or simulated data stays marked as such. */
+        fun bare(): HudLayoutPlan {
+            fitVideo(inner, content.videoAspect, VideoScaleMode.AUTOMATIC).let { video = it.first; frame = it.second }
+            val label = HudZone.MESSAGE.takeIf { content.stale } ?: HudZone.NOTICE.takeIf { it in wanted }
+            val top = area.top + if (label != null) NOTICE_H * u + gap else 0f
+            if (alerting) zones[HudZone.ALERT] = HudRect(area.left, top, area.right, area.bottom)
+            label?.let { zones[it] = HudRect(inner.left, area.top + gap / 2, inner.right, area.top + gap / 2 + NOTICE_H * u) }
+            return plan()
+        }
+
+        private fun plan(): HudLayoutPlan {
             val flip = content.driverSide == DriverSide.RIGHT
             fun HudRect.placed() = if (flip) mirror(area.centerX) else this
             fun HudZone.placed() = when {
@@ -253,24 +315,20 @@ data class HudLayoutPlan(
             )
         }
 
-        /** The alert takes the whole area: nothing else matters, except that simulated data stays marked as such. */
-        private fun alertEverywhere() {
-            val notice = if (HudZone.NOTICE in wanted) NOTICE_H * u + gap else 0f
-            zones.clear()
-            zones[HudZone.ALERT] = HudRect(area.left, area.top + notice, area.right, area.bottom)
-            if (notice > 0f) {
-                zones[HudZone.NOTICE] = HudRect(inner.left, area.top + gap / 2, inner.right, area.top + gap / 2 + NOTICE_H * u)
-            }
-        }
-
-        /** Cuts a band for the alert off the bottom of [rect]. Leaves the alert for [alertEverywhere] if it would be cramped. */
-        private fun takeAlert(rect: HudRect): HudRect {
-            if (!alerting || content.alertSize == OpenpilotUiState.ALERT_SIZE_FULL) return rect
+        /** Cuts a band for the alert off the bottom of [rect], if at least [keep] is left above it. */
+        private fun takeAlert(rect: HudRect, keep: Float): HudRect {
+            if (!alerting) return rect
             val need = max(alertHeight(content, rect.width, u), 84f * u)
-            if (need > rect.height * 0.6f || rect.width < 260f * u) return rect
+            // In a narrower place words wrap so often that the estimate no longer holds.
+            if (rect.width < 260f * u || need + gap + keep > rect.height + 0.5f) return rect
             zones[HudZone.ALERT] = HudRect(rect.left, rect.bottom - need, rect.right, rect.bottom)
             return HudRect(rect.left, rect.top, rect.right, rect.bottom - need - gap)
         }
+
+        /** What the messages on the road need at least. */
+        private val roadRows = (if (HudZone.NOTICE in wanted) MESSAGE_H + NOTICE_H + 2 * GAP else MESSAGE_H + GAP) * u
+
+        private fun roadIn(rect: HudRect) = rect.inset(min(ROAD_INSET * u, (rect.height - roadRows) / 2f).coerceAtLeast(0f))
 
         private fun takeBar(rect: HudRect): HudRect {
             if (HudZone.BOTTOM_BAR !in wanted || rect.height < 300f * u || rect.width < 400f * u) return rect
@@ -283,7 +341,7 @@ data class HudLayoutPlan(
             val narrowest = when (zone) {
                 HudZone.SPEED -> SPEED_W
                 HudZone.STATUS -> 140f
-                HudZone.NAVIGATION -> 180f
+                HudZone.NAVIGATION -> NAV_W
                 HudZone.LEAD, HudZone.STEERING -> 150f
                 else -> CARD
             }
@@ -296,10 +354,9 @@ data class HudLayoutPlan(
                 }
                 HudZone.STATUS -> 44f to 56f
                 HudZone.MONITOR -> 56f to 72f
-                HudZone.NAVIGATION -> if (content.navLanes) 122f to 140f else 84f to 104f
-                HudZone.LEAD -> (content.leadRows * ROW + 12f).let { it to it * 1.25f }
-                HudZone.STEERING -> (3 * ROW + 12f).let { it to it * 1.25f }
-                HudZone.NOTES -> 32f to if (content.noteCount > 2) 72f else 32f
+                HudZone.NAVIGATION -> 84f to 140f
+                HudZone.LEAD, HudZone.STEERING -> (3 * ROW + 12f).let { it to it * 1.25f }
+                HudZone.NOTES -> 32f to 72f
                 HudZone.G_METER -> 104f to 140f
                 HudZone.ROAD -> 34f to 40f
                 HudZone.NOTICE -> NOTICE_H to NOTICE_H
@@ -307,22 +364,29 @@ data class HudLayoutPlan(
                 HudZone.TRIP, HudZone.LINK -> 28f to 32f
                 else -> 40f to 44f
             }
-            return Item(min * u, max * u, listOf(Cell(zone)))
+            val want = if (zone == HudZone.NAVIGATION && content.navLanes) NAV_LANES_H else min
+            return Item(min * u, max * u, listOf(Cell(zone)), want = want * u)
         }
 
-        /** Puts [items] below each other, leaving out the least important ones until the rest fits. */
+        /** Puts [items] below each other. Until they fit, details are left out, then spacers shrink, then essentials go. */
         private fun stack(rect: HudRect, items: List<Item?>, align: Align = Align.CENTER) {
             var kept = items.filterNotNull()
             fun needed() = kept.sumOf { it.min.toDouble() }.toFloat() + gap * (kept.size - 1)
-            while (kept.any { !it.spacer } && needed() > rect.height + 0.5f) {
+            while (needed() > rect.height + 0.5f) {
                 val last = kept.filterNot { it.spacer }.maxByOrNull { it.rank } ?: break
-                kept = kept - last
+                val soft = kept.firstOrNull { it.min > it.floor }
+                if (last.essential && soft != null) {
+                    soft.min = max(soft.floor, soft.min - (needed() - rect.height))
+                } else {
+                    kept = kept - last
+                }
             }
             if (kept.isEmpty()) return
             var spare = (rect.height - needed()).coerceAtLeast(0f)
             val heights = kept.map { it.min }.toFloatArray()
-            for (i in kept.indices.sortedBy { kept[it].rank }) {
-                val grow = min(spare, kept[i].max - kept[i].min).coerceAtLeast(0f)
+            val byRank = kept.indices.sortedBy { kept[it].rank }
+            for (target in listOf(Item::want, Item::max)) for (i in byRank) {
+                val grow = min(spare, target(kept[i]) - heights[i]).coerceAtLeast(0f)
                 heights[i] += grow
                 spare -= grow
             }
@@ -356,14 +420,14 @@ data class HudLayoutPlan(
             }
         }
 
-        private fun spacer(min: Float) = Item(min * u, Float.MAX_VALUE, emptyList(), spacer = true)
+        private fun spacer(min: Float) = Item(min * u, Float.MAX_VALUE, emptyList(), spacer = true, floor = 0f)
 
         private fun messageRow(width: Float): Item? {
             if (HudZone.MESSAGE !in wanted) return null
             val blinker = 40f * u
             if (width < 4 * blinker + 2 * gap) return item(HudZone.MESSAGE, width)
             return Item(
-                40f * u, 44f * u,
+                MESSAGE_H * u, 44f * u,
                 listOf(Cell(HudZone.BLINKER_LEFT, fixed = blinker), Cell(HudZone.MESSAGE), Cell(HudZone.BLINKER_RIGHT, fixed = blinker)),
             )
         }
@@ -376,9 +440,10 @@ data class HudLayoutPlan(
                 middle,
                 listOf(
                     if (messages) messageRow(middle.width) else null,
-                    if (messages) item(HudZone.NOTICE, middle.width) else null,
                     spacer(24f),
                     item(HudZone.TORQUE, middle.width).takeIf { !alerting && middle.width > 150f * u },
+                    // At the bottom, because the lead car is drawn around the middle.
+                    if (messages) item(HudZone.NOTICE, middle.width) else null,
                 ),
                 Align.SPREAD,
             )
@@ -393,7 +458,7 @@ data class HudLayoutPlan(
 
         /** Wide screens: the video keeps its shape and the information uses the space beside it. */
         private fun columns() {
-            val body = takeBar(inner)
+            val body = takeBar(inner).let { if (alertOnRoad) it else takeAlert(it, 0f) }
             val side = 12f * u
             val a = content.videoAspect
             val natural = if (content.hasVideo) body.height * a else body.width * 0.46f
@@ -426,7 +491,7 @@ data class HudLayoutPlan(
                 val far = HudRect(video.right + side, body.top, video.right + side + columnW, body.bottom)
                 stack(far, farZones.map { item(it, columnW) })
             }
-            onTheRoad(takeAlert(video.inset(ROAD_INSET * u)), messages = true)
+            onTheRoad(roadIn(video).let { if (alertOnRoad) takeAlert(it, roadRows) else it }, messages = true)
         }
 
         /** Ordinary screens match the camera's shape, so the information sits on the edges of the video. */
@@ -437,13 +502,14 @@ data class HudLayoutPlan(
                 video = area
                 frame = area
             }
-            val body = takeAlert(takeBar(inner))
+            val free = takeBar(inner)
+            val topH = CARD * u * if (free.height < 300f * u) 1f else 1.1f
+            val body = takeAlert(free, topH + (GAP + MESSAGE_H) * u)
             val limitsW = (if (content.limitCards < 2) CARD else LIMITS_W) * u
             val speedW = SPEED_W * u
             val hasLimits = HudZone.LIMITS in wanted && content.limitCards > 0
             val nearW = speedW + if (hasLimits) gap + limitsW else 0f
             val farW = min(body.width - nearW - gap, 300f * u)
-            val topH = CARD * u * 1.1f
             if (body.height < topH) return
             if (HudZone.SPEED in wanted && speedW <= body.width) zones[HudZone.SPEED] = HudRect(body.left, body.top, body.left + speedW, body.top + topH)
             if (hasLimits && nearW <= body.width) {
@@ -453,29 +519,31 @@ data class HudLayoutPlan(
                 val far = HudRect(body.right - farW, body.top, body.right, body.top + topH)
                 stack(far, listOf(item(HudZone.STATUS, farW), item(HudZone.ROAD, farW)), Align.SPREAD)
             }
-            val lower = HudRect(body.left, body.top + topH + gap, body.right, body.bottom)
-            clear = lower
-            if (lower.height < 24f * u) return
-            val rows = listOfNotNull(messageRow(min(lower.width, 460f * u)), item(HudZone.NOTICE, lower.width))
-            var y = lower.top
-            for (row in rows) {
-                if (y + row.min > lower.bottom) break
-                val half = min(lower.width, 460f * u) / 2f
-                cells(HudRect(lower.centerX - half, y, lower.centerX + half, y + row.min), row.cells)
-                y += row.min + gap
+            var middle = HudRect(body.left, body.top + topH + gap, body.right, body.bottom)
+            clear = middle
+            val half = min(middle.width, 460f * u) / 2f
+            messageRow(2 * half)?.takeIf { it.min <= middle.height + 0.5f }?.let { row ->
+                cells(HudRect(middle.centerX - half, middle.top, middle.centerX + half, middle.top + row.min), row.cells)
+                middle = middle.copy(top = middle.top + row.min + gap)
             }
-            var middle = HudRect(body.left, y, body.right, body.bottom)
-            if (HudZone.ACCEL in wanted && middle.height > 80f * u) {
+            // At the bottom, because the lead car is drawn around the middle.
+            item(HudZone.NOTICE, 2 * half)?.takeIf { it.min <= middle.height }?.let { row ->
+                zones[HudZone.NOTICE] = HudRect(middle.centerX - half, middle.bottom - row.min, middle.centerX + half, middle.bottom)
+                middle = middle.copy(bottom = middle.bottom - row.min - gap)
+            }
+            val leftW = 200f * u
+            val rightW = 236f * u
+            val threeParts = leftW + rightW + 160f * u
+            val gauge = 24f * u
+            val roomForGauge = if (middle.width >= threeParts) middle.width - gauge >= threeParts else HudZone.NAVIGATION !in wanted
+            if (HudZone.ACCEL in wanted && roomForGauge && middle.height > 80f * u) {
                 zones[HudZone.ACCEL] = HudRect(middle.right - 16f * u, middle.top, middle.right, middle.bottom)
-                middle = HudRect(middle.left, middle.top, middle.right - 24f * u, middle.bottom)
+                middle = middle.copy(right = middle.right - gauge)
             }
             clear = middle
             if (middle.height < 30f * u) return
-            val leftW = 200f * u
-            val rightW = 236f * u
-            if (middle.width < leftW + rightW + 160f * u) {
-                stack(HudRect(middle.left, middle.top, middle.left + 200f * u, middle.bottom), listOf(spacer(0f), item(HudZone.MONITOR, leftW)))
-                clear = HudRect(middle.left + 208f * u, middle.top, middle.right, middle.bottom)
+            if (middle.width < threeParts) {
+                narrowMiddle(middle, leftW, min(rightW, middle.width - leftW - gap))
                 return
             }
             stack(
@@ -493,9 +561,30 @@ data class HudLayoutPlan(
             onTheRoad(HudRect(middle.left + leftW + gap, middle.top, middle.right - rightW - gap, middle.bottom), messages = false)
         }
 
+        /** Not enough room to keep the road free between two groups, so only the essentials cover it. */
+        private fun narrowMiddle(middle: HudRect, leftW: Float, navW: Float) {
+            fun low(width: Float) = listOf(item(HudZone.STATUS, width).takeIf { HudZone.STATUS !in zones }, item(HudZone.MONITOR, width))
+            val navigating = HudZone.NAVIGATION in wanted
+            if (navigating && navW < NAV_W * u) {
+                val w = min(middle.width, 300f * u)
+                stack(middle.copy(right = middle.left + w), listOf(item(HudZone.NAVIGATION, w), spacer(0f)) + low(w))
+                clear = HudRect(middle.left, clear.top, middle.right, clear.bottom)
+                return
+            }
+            stack(middle.copy(right = middle.left + leftW), listOf(spacer(0f)) + low(leftW))
+            val below = clear.bottom
+            if (navigating) stack(middle.copy(left = middle.right - navW), listOf(item(HudZone.NAVIGATION, navW), spacer(0f)))
+            clear = when {
+                !navigating -> middle.copy(left = middle.left + leftW + gap)
+                middle.width - leftW - navW - 2 * gap >= 100f * u ->
+                    middle.copy(left = middle.left + leftW + gap, right = middle.right - navW - gap)
+                else -> HudRect(middle.left, clear.top, middle.right, max(clear.top, below))
+            }
+        }
+
         /** Tall and square screens: information, then the video at full width, then the rest. */
         private fun stacked() {
-            val body = takeBar(inner)
+            val body = takeBar(inner).let { if (alertOnRoad) it else takeAlert(it, 0f) }
             val w = body.width
             val a = content.videoAspect
             val slim = w < (SPEED_W + GAP + LIMITS_W) * u
@@ -506,11 +595,11 @@ data class HudLayoutPlan(
             } else {
                 listOf(item(HudZone.SPEED, w), item(HudZone.LIMITS, w))
             }
-            fun pair(first: HudZone, second: HudZone): List<Item?> {
-                val one = item(first, w / 2)
-                val two = item(second, w / 2)
-                if (one == null || two == null || w < 380f * u) return listOf(one, two)
-                return listOf(Item(max(one.min, two.min), max(one.max, two.max), listOf(Cell(first), Cell(second))))
+            fun pair(first: HudZone, second: HudZone, secondW: Float? = null): List<Item?> {
+                val one = item(first, w - (secondW ?: (w / 2)) - gap)
+                val two = item(second, secondW ?: (w / 2))
+                if (one == null || two == null || secondW == null && w < 380f * u) return listOf(item(first, w), item(second, w))
+                return listOf(Item(max(one.min, two.min), max(one.max, two.max), listOf(Cell(first), Cell(second, fixed = secondW))))
             }
             val cropped = a * (1f - MAX_CROP)
             val videoH = if (content.hasVideo) w / a else w * 0.62f
@@ -519,10 +608,13 @@ data class HudLayoutPlan(
                 content.framing == VideoScaleMode.FULL_CAMERA -> videoH
                 else -> w / cropped
             }
-            val picture = Item(min(videoH, body.height * 0.36f), videoMax, emptyList(), spacer = true)
+            val comfortable = max(min(videoH, body.height * 0.36f), roadRows)
+            val picture = Item(comfortable, max(videoMax, comfortable), emptyList(), spacer = true, floor = roadRows)
+            // Lane arrows come and go, so here they only get what the picture leaves.
+            val navigation = item(HudZone.NAVIGATION, w)?.let { Item(it.min, it.max, it.cells) }
             stack(
                 body,
-                header + pair(HudZone.STATUS, HudZone.MONITOR) + item(HudZone.ROAD, w) + picture + item(HudZone.NAVIGATION, w) +
+                header + pair(HudZone.STATUS, HudZone.MONITOR, (122f * u).takeIf { w < 380f * u }) + item(HudZone.ROAD, w) + picture + navigation +
                     item(HudZone.NOTES, w) + pair(HudZone.LEAD, HudZone.STEERING) + pair(HudZone.G_METER, HudZone.TRIP) +
                     item(HudZone.LINK, w),
             )
@@ -534,16 +626,19 @@ data class HudLayoutPlan(
                 video = slot
                 frame = slot
             }
-            onTheRoad(takeAlert(HudRect(slot.left, video.top, slot.right, video.bottom).inset(ROAD_INSET * u)), messages = true)
+            val road = roadIn(HudRect(slot.left, video.top, slot.right, video.bottom))
+            onTheRoad(if (alertOnRoad) takeAlert(road, roadRows) else road, messages = true)
         }
 
         private companion object {
             const val LIMITS_W = 2 * CARD + GAP
             const val NOTICE_H = 30f
+            const val MESSAGE_H = 40f
             const val BAR_H = 36f
             const val ROW = 30f
             const val ROAD_INSET = 12f
             const val SPEED_W = 132f
+            const val NAV_W = 180f
             const val MAX_COLUMN_SHARE = 0.45f
         }
     }

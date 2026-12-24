@@ -273,7 +273,7 @@ class PhoneScreensTest {
     private companion object {
         const val BROWSER_VIEW = 3
         val HIDDEN_AT_FIRST = listOf(
-            R.id.tabDrive, R.id.tabLibrary, R.id.tabDevice, R.id.tabSettings, R.id.welcomeCard, R.id.connectionMore, R.id.settingsSection,
+            R.id.tabDrive, R.id.tabLibrary, R.id.tabDevice, R.id.tabSettings, R.id.welcomeCard, R.id.framingCard, R.id.connectionMore, R.id.settingsSection,
             R.id.sectionDisplay, R.id.sectionSounds, R.id.sectionRecording, R.id.sectionUnits, R.id.sectionPrivacy, R.id.sectionBackup,
             R.id.sectionHelp, R.id.previewToolbar, R.id.rowKey,)
     }

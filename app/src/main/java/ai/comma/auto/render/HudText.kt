@@ -1,5 +1,8 @@
 package ai.comma.auto.render
 
+import kotlin.math.max
+import kotlin.math.min
+
 /** One part of an alert, already split into lines that fit. */
 internal data class AlertText(val lines: List<String>, val size: Float)
 
@@ -18,6 +21,16 @@ internal object HudText {
             }
         }
         return lines
+    }
+
+    /**
+     * Top of a label of [height] next to a mark from [markTop] to [markBottom]: on the preferred side if it stays between
+     * [top] and [bottom], else on the other side, else null.
+     */
+    fun beside(markTop: Float, markBottom: Float, height: Float, gap: Float, top: Float, bottom: Float, below: Boolean): Float? {
+        val under = max(markBottom + gap, top).takeIf { it + height <= bottom }
+        val over = min(markTop - gap, bottom).let { it - height }.takeIf { it >= top }
+        return if (below) under ?: over else over ?: under
     }
 
     /**

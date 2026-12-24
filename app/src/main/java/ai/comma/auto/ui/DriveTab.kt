@@ -2,6 +2,7 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.R
 import ai.comma.auto.model.OpenpilotUiSnapshot
+import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.service.ConnectProblem
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.ReadinessReport
@@ -26,6 +27,7 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
     private val orchestrator = shell.orchestrator
 
     private val welcomeCard: View = activity.findViewById(R.id.welcomeCard)
+    private val framingCard: View = activity.findViewById(R.id.framingCard)
     private val txtStatus: TextView = activity.findViewById(R.id.txtDriveStatus)
     private val btnAction: MaterialButton = activity.findViewById(R.id.btnDriveAction)
     private val txtProblem: TextView = activity.findViewById(R.id.txtDriveProblem)
@@ -44,6 +46,14 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
         activity.findViewById<View>(R.id.btnWelcomeAddress).setOnClickListener { shell.openDevice(R.id.editHost) }
         activity.findViewById<View>(R.id.btnWelcomeDismiss).setOnClickListener {
             orchestrator.settingsRepo.setWelcomeDismissed()
+            shell.refresh()
+        }
+        activity.findViewById<View>(R.id.btnFramingSwitch).setOnClickListener {
+            orchestrator.updateSettings { it.copy(videoScaleMode = VideoScaleMode.AUTOMATIC) }
+            shell.refresh()
+        }
+        activity.findViewById<View>(R.id.btnFramingDismiss).setOnClickListener {
+            orchestrator.settingsRepo.setFramingHintDismissed()
             shell.refresh()
         }
         txtStatus.setOnClickListener { showChecks() }
@@ -88,6 +98,9 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
         val welcome = !snap.canCapture && orchestrator.knownHost() == null &&
             orchestrator.connectProblem != ConnectProblem.ACCESS_KEY && !orchestrator.settingsRepo.isWelcomeDismissed()
         welcomeCard.isVisible = welcome
+        // Filling the screen was the default before Automatic, so most people never chose it.
+        framingCard.isVisible = !welcome && settings.videoScaleMode == VideoScaleMode.FILL_SCREEN &&
+            !orchestrator.settingsRepo.isFramingHintDismissed()
         captureControls.isVisible = !welcome || snap.isRecording
 
         val status = currentStatus()

@@ -87,7 +87,7 @@ Follow [INSTALL.md](INSTALL.md) to install the app, enable streaming on the comm
 Check each item:
 
 - [ ] CommaAuto shows up in the Android Auto launcher
-- [ ] The road camera fills the screen (with **Video framing → Fill Screen**) and HUD lines line up with the lanes
+- [ ] The road picture has its normal shape (with **Video framing → Automatic**) and HUD lines line up with the lanes. **Fill the screen** leaves no empty space, but cuts off a lot of the picture on wide or tall screens
 - [ ] The video FPS pill reads about **15–20 fps** (turn it on with **Setup → Display → Extra HUD items → Connection details**)
 - [ ] If the picture is lost, **Reconnect** appears in the side strip and brings it back within about 5 s
 - [ ] Switching to Google Maps or Spotify and back resumes video right away

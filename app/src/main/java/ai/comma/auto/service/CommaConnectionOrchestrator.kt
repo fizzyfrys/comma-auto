@@ -371,6 +371,8 @@ class CommaConnectionOrchestrator(
             cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.telemetryOnly
         }
         applySettingsSideEffects(prev, updated)
+        // Whoever changes the framing has seen the choice.
+        if (prev.videoScaleMode != updated.videoScaleMode) settingsRepo.setFramingHintDismissed()
 
         if (clientRefCount.get() > 0) {
             if (shouldReconnect) {

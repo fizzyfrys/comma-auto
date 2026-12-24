@@ -22,11 +22,11 @@ class HudLayoutPlanTest {
     )
     private val densities = listOf(null, 1f, 1.33f, 1.5f, 2f, 3f)
     private val all = HudZone.entries.toSet() - HudZone.ALERT
-    private val calm = HudContent(zones = all, noteCount = 4, leadRows = 4, navLanes = true)
+    private val calm = HudContent(zones = all, navLanes = true)
     private val contents = listOf(
         calm,
         calm.copy(zones = setOf(HudZone.SPEED, HudZone.STATUS), twoColumns = false),
-        calm.copy(zones = all - HudZone.NOTICE, limitCards = 1, navLanes = false, noteCount = 1),
+        calm.copy(zones = all - HudZone.NOTICE, limitCards = 1, navLanes = false),
     ) + listOf(
         OpenpilotUiState.ALERT_SIZE_SMALL to 0,
         OpenpilotUiState.ALERT_SIZE_MID to 34,
@@ -121,14 +121,77 @@ class HudLayoutPlanTest {
         assertEquals(HudShape.PORTRAIT, plan(1080, 1920).shape)
     }
 
+    private val essentials = listOf(
+        HudZone.SPEED, HudZone.LIMITS, HudZone.MESSAGE, HudZone.BLINKER_LEFT, HudZone.BLINKER_RIGHT, HudZone.NOTICE, HudZone.STATUS,
+        HudZone.MONITOR, HudZone.NAVIGATION,
+    )
+
+    /** Screens and tiles at the densities cars use for them. */
+    private fun realScreens(check: (Int, Int, Float?) -> Unit) {
+        for ((w, h) in sizes.filter { it.second >= 480 && it.first >= 480 }) for (density in densities) {
+            if (min(w, h) / (density ?: 1f) >= 320f) check(w, h, density)
+        }
+    }
+
     @Test
-    fun speedAndLimitsAreAlwaysThereOnRealScreens() {
-        for ((w, h) in sizes.filter { it.second >= 480 && it.first >= 640 }) for (side in DriverSide.entries) for (video in listOf(true, false)) {
-            val plan = plan(w, h, calm.copy(driverSide = side, hasVideo = video))
-            for (zone in listOf(HudZone.SPEED, HudZone.LIMITS, HudZone.STATUS, HudZone.MESSAGE, HudZone.NOTICE)) {
-                assertNotNull("$zone at $w x $h video=$video: $plan", plan[zone])
+    fun everyEssentialIsAlwaysThereOnRealScreens() = realScreens { w, h, density ->
+        for (size in HudSize.entries) for (side in DriverSide.entries) for (video in listOf(true, false)) for (lanes in listOf(true, false)) {
+            val plan = plan(w, h, calm.copy(driverSide = side, hasVideo = video, size = size, navLanes = lanes), density)
+            for (zone in essentials) assertNotNull("$zone at $w x $h density=$density $size video=$video: $plan", plan[zone])
+        }
+    }
+
+    @Test
+    fun speedBlinkersAndWarningsStayNextToAnAlert() = realScreens { w, h, density ->
+        for (size in HudSize.entries) for (video in listOf(true, false)) {
+            for ((alert, text) in listOf(OpenpilotUiState.ALERT_SIZE_SMALL to 0, OpenpilotUiState.ALERT_SIZE_MID to 30)) {
+                val content = calm.copy(
+                    zones = calm.zones + HudZone.ALERT, size = size, hasVideo = video,
+                    alertSize = alert, alertTitleLength = if (text == 0) 26 else 20, alertTextLength = text,
+                )
+                val plan = plan(w, h, content, density)
+                for (zone in listOf(HudZone.ALERT, HudZone.SPEED, HudZone.MESSAGE, HudZone.BLINKER_LEFT, HudZone.BLINKER_RIGHT)) {
+                    assertNotNull("$zone at $w x $h density=$density $size video=$video: $plan", plan[zone])
+                }
             }
         }
+    }
+
+    @Test
+    fun oldDataIsAlwaysMarkedEvenNextToAnAlert() = everyPlan { plan, content, _, what ->
+        val density = plan.density
+        val stale = HudLayoutPlan.compute(
+            plan.area.width.toInt(), plan.area.height.toInt(), null, null, density, content.copy(stale = true, zones = content.zones + HudZone.MESSAGE),
+        )
+        assertNotNull("$what: $stale", stale[HudZone.MESSAGE])
+    }
+
+    @Test
+    fun theSpeedUpGaugeAndLaneArrowsNeverHideNavigationOrTheLeadCar() {
+        for (density in listOf(1f, 1.33f)) for (size in HudSize.entries) for (gauge in listOf(true, false)) {
+            val zones = if (gauge) all else all - HudZone.ACCEL
+            assertNotNull(plan(800, 480, calm.copy(zones = zones, size = size), density)[HudZone.NAVIGATION])
+        }
+        for ((w, h, density) in listOf(Triple(800, 480, 1f), Triple(1280, 720, 1.5f), Triple(1920, 1080, 2f))) {
+            for (lanes in listOf(true, false)) assertNotNull(plan(w, h, calm.copy(zones = all - HudZone.NOTICE, navLanes = lanes), density)[HudZone.LEAD])
+        }
+    }
+
+    @Test
+    fun laneArrowsDoNotMoveThePicture() = everyPlan { plan, content, _, what ->
+        val w = plan.area.width.toInt()
+        val h = plan.area.height.toInt()
+        val (with, without) = listOf(true, false).map { HudLayoutPlan.compute(w, h, null, null, plan.density, content.copy(navLanes = it)) }
+        assertEquals(what, without.video, with.video)
+    }
+
+    @Test
+    fun leadCarLabelKeepsClearOfTheArrowAndTheOtherLabels() {
+        fun label(top: Float, bottom: Float) = HudText.beside(top, bottom, 20f, 4f, 100f, 200f, below = true)
+        assertEquals(154f, label(130f, 150f)!!, 0f) // below the arrow
+        assertEquals(156f, label(180f, 200f)!!, 0f) // no room below
+        assertEquals(100f, label(60f, 80f)!!, 0f) // under the messages
+        assertNull(label(110f, 190f))
     }
 
     @Test

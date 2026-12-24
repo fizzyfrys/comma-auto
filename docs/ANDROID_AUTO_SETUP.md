@@ -72,14 +72,14 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 ## 7. Head Unit & Companion Controls
 
 ### On the Android Auto Head Unit
-Adapts to `800x480`, `1280x720`, widescreen head units, and Coolwalk split-screen tiles:
+Adapts to any screen shape: standard, very wide, tall and square, and Coolwalk split-screen tiles. With **Automatic** framing the picture keeps its shape: at most 12% of one side is cut off, and speed, limits and navigation go around it or on its edges. When space runs out, details are hidden first, then the picture gets smaller. Alerts and warnings come before everything else.
 - **Top buttons**:
   - **Mark** (star): saves the moment in your events, and in the clip if recording.
   - **Save clip**: saves the last 20 seconds. Shown only when **Keep the last 20 s ready to save** is on.
   - **Camera**: switches between automatic, road and wide. Automatic uses `wideRoad` below 22 mph (10 m/s) and goes back to `road` above 34 mph (15 m/s).
   - **Setup**: at most six rows per screen, which is Android Auto's limit while driving.
     - **Status**: connection, address and software, with **Reconnect**.
-    - **Display**: style, layout, path colour and speed limit sign. **Extra HUD items** holds the sunnypilot parts, time to the car ahead and connection details. **More** holds framing, night dimming, openpilot version and lead marker, which can only be changed while parked.
+    - **Display**: style, layout, path colour and speed limit sign. **Extra HUD items** holds the sunnypilot parts, time to the car ahead and connection details. **More** holds framing (**Automatic**, **Fill the screen** or **Whole picture**), HUD size (small, normal or large), driver side (left or right, where speed and limits go), night dimming, openpilot version and lead marker. These can only be changed while parked.
     - **Sound and recording**: alert sounds, keeping the last 20 seconds, and Browser view (parked only).
     - **Use km/h**.
     - **Demo mode** and **Demo drive**, only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked.

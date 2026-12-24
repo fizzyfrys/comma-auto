@@ -378,6 +378,12 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_WELCOME_DISMISSED, true).apply()
     }
 
+    fun isFramingHintDismissed(): Boolean = prefs.getBoolean(KEY_FRAMING_HINT_DISMISSED, false)
+
+    fun setFramingHintDismissed() {
+        prefs.edit().putBoolean(KEY_FRAMING_HINT_DISMISSED, true).apply()
+    }
+
     fun wasNotificationPermissionAsked(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
 
     fun setNotificationPermissionAsked() {
@@ -628,6 +634,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_DEMO_UNLOCKED = "demo_unlocked"
         private const val KEY_NOTIFICATIONS_ASKED = "notification_permission_asked"
         private const val KEY_WELCOME_DISMISSED = "welcome_dismissed"
+        private const val KEY_FRAMING_HINT_DISMISSED = "framing_hint_dismissed"
         private const val KEY_IS_METRIC = "is_metric"
         private const val KEY_CAMERA_MODE = "camera_mode"
         private const val KEY_PATH_THEME = "path_theme"

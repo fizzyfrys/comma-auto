@@ -150,7 +150,7 @@ class OpenpilotCanvasRenderer {
         val notes = if (snapshot.hudLayout == HudLayout.MINIMAL) emptyList() else notes(snapshot)
         val key = PlanKey(
             width, height, visibleArea?.toHudRect(), stableArea?.toHudRect(), density,
-            content(snapshot, showTelemetryBadges, hasVideo, aspect, notes.size),
+            content(snapshot, showTelemetryBadges, hasVideo, aspect),
         )
         val plan = plan?.takeIf { planKey == key }
             ?: HudLayoutPlan.compute(key.width, key.height, key.visible, key.stable, key.density, key.content).also {
@@ -164,7 +164,7 @@ class OpenpilotCanvasRenderer {
         }
 
         val u = plan.unit
-        val alertOnly = plan.zones.size <= 2 && plan[HudZone.ALERT]?.contains(plan.clearView) == true
+        val alertOnly = plan[HudZone.ALERT] != null && plan[HudZone.SPEED] == null
         if (!alertOnly) {
             drawRoad(canvas, plan.video, plan.frame, plan.clearView, u, snapshot, picture, hasVideo, night, isPipMode = false)
             val edge = plan.video.intersect(plan.area).toRectF(borderRect)
@@ -184,7 +184,9 @@ class OpenpilotCanvasRenderer {
                 HudZone.STATUS -> drawStatus(canvas, rect, plan, snapshot)
                 HudZone.MONITOR -> drawMonitor(canvas, rect, plan, snapshot)
                 HudZone.NAVIGATION -> drawNavigation(canvas, rect, plan, snapshot)
-                HudZone.LEAD -> drawRows(canvas, rect, plan, leadRows(snapshot))
+                HudZone.LEAD -> if (snapshot.hudLayout == HudLayout.DETAILED || snapshot.leadOne?.status == true) {
+                    drawRows(canvas, rect, plan, leadRows(snapshot))
+                }
                 HudZone.NOTES -> drawNotes(canvas, rect, plan, snapshot, notes)
                 HudZone.ROAD -> drawRoadName(canvas, rect, plan, snapshot)
                 HudZone.TORQUE -> drawCurvedTorqueArc(canvas, rect, u, snapshot)
@@ -209,12 +211,11 @@ class OpenpilotCanvasRenderer {
         return snapshot.isConnected && now - lastFrameMs > FROZEN_AFTER_MS
     }
 
-    private fun content(
+    internal fun content(
         snapshot: OpenpilotUiSnapshot,
         showBadges: Boolean,
         hasVideo: Boolean,
         aspect: Float,
-        noteCount: Int,
     ): HudContent {
         val sections = snapshot.hudSections
         val minimal = snapshot.hudLayout == HudLayout.MINIMAL
@@ -223,7 +224,6 @@ class OpenpilotCanvasRenderer {
         val showLimit = showsLimit(snapshot)
         val limitCards = (if (snapshot.isCruiseAvailable) 1 else 0) + (if (showLimit) 1 else 0)
         val hasAlert = snapshot.effectiveAlertSize != OpenpilotUiState.ALERT_SIZE_NONE && snapshot.effectiveAlertText1.isNotEmpty()
-        val hasLead = snapshot.leadOne?.status == true
         val zones = EnumSet.of(
             HudZone.SPEED, HudZone.STATUS, HudZone.MESSAGE, HudZone.BLINKER_LEFT, HudZone.BLINKER_RIGHT,
         )
@@ -233,12 +233,13 @@ class OpenpilotCanvasRenderer {
         show(HudZone.ALERT, hasAlert)
         show(HudZone.LIMITS, limitCards > 0)
         show(HudZone.NOTICE, noticeText(snapshot, hasVideo) != null)
-        show(HudZone.LEAD, !minimal && (detailed || hasLead))
         if (!minimal) {
+            // These keep their place while there is nothing to say, so the picture does not jump when that changes.
+            show(HudZone.LEAD, true)
+            show(HudZone.NOTES, true)
+            show(HudZone.ROAD, sections.showRoadName || sections.showCompass)
             show(HudZone.MONITOR, snapshot.dmSeen || sections.showConfidenceBall)
             show(HudZone.NAVIGATION, sections.showNavGuidance && snapshot.navValid)
-            show(HudZone.NOTES, noteCount > 0)
-            show(HudZone.ROAD, roadText(snapshot).let { it.first.isNotEmpty() || it.second.isNotEmpty() })
             show(HudZone.TORQUE, sections.showTorqueBar)
             show(HudZone.ACCEL, snapshot.isEngaged && snapshot.hasOpenpilotLong)
             show(HudZone.LINK, showBadges)
@@ -258,10 +259,9 @@ class OpenpilotCanvasRenderer {
             driverSide = snapshot.driverSide,
             twoColumns = !minimal,
             limitCards = limitCards,
-            leadRows = leadRows(snapshot).size,
             leadOverVideo = detailed,
-            noteCount = noteCount,
             navLanes = snapshot.navLanes.isNotEmpty(),
+            stale = snapshot.telemetryStale,
             alertSize = if (hasAlert) snapshot.effectiveAlertSize else OpenpilotUiState.ALERT_SIZE_NONE,
             alertTitleLength = if (hasAlert) snapshot.effectiveAlertText1.length else 0,
             alertTextLength = if (hasAlert) snapshot.effectiveAlertText2.length else 0,
@@ -359,9 +359,8 @@ class OpenpilotCanvasRenderer {
     }
 
     private fun drawNotice(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
-        val text = if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) "DEMO \u00B7 NOT LIVE" else "NO VIDEO"
-        textPaint.typeface = typefaceBold
-        drawText(canvas, text, rect.centerX(), rect.centerY(), 22f * plan.unit, plan.minDetail, rect.width(), 0xB3FFFFFF.toInt())
+        val texts = if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) listOf("DEMO \u00B7 NOT LIVE", "DEMO") else listOf("NO VIDEO")
+        drawPill(canvas, rect, texts, 20f * plan.unit, plan.minDetail, 0xE6FFFFFF.toInt(), outline = 0)
     }
 
     private fun isNightDimActive(mode: NightMode, systemNightMode: Boolean?): Boolean = when (mode) {
@@ -801,7 +800,7 @@ class OpenpilotCanvasRenderer {
 
         val showTtc = closingTtcSec != null && closingTtcSec <= 6.0
         val ttcUrgent = closingTtcSec != null && closingTtcSec <= 2.5
-        val distLabel = buildString {
+        val fullLabel = buildString {
             append("${lead.dRel.roundToInt()}m")
             if (timeGapSec != null) {
                 append(" \u00B7 ${String.format(Locale.US, "%.1f", timeGapSec)}s")
@@ -812,6 +811,7 @@ class OpenpilotCanvasRenderer {
                 append(" \u00B7 R")
             }
         }
+        val labels = listOf(fullLabel, if (showTtc) "TTC ${String.format(Locale.US, "%.1f", closingTtcSec)}s" else "${lead.dRel.roundToInt()}m")
 
         if (style == LeadIndicatorStyle.BOX) {
             val box = CameraProjector.buildLeadBox(lead.dRel, pt, contentRect.height())
@@ -832,10 +832,13 @@ class OpenpilotCanvasRenderer {
             textPaint.textSize = 22f * scale
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.typeface = typefaceBold
+            val distLabel = pickText(labels, textPaint.textSize, clearView.width - 16f * scale)
             val pillW = textPaint.measureText(distLabel) + 16f * scale
             val pillH = 30f * scale
-            val labelX = labelCenter(box.centerX(), pillW, clearView)
-            val labelTop = max(box.top - pillH - 4f * scale, min(clearView.top, box.bottom))
+            val labelX = labelCenter(box.centerX(), pillW, clearView) ?: return
+            val labelTop = HudText.beside(box.top, box.bottom, pillH, 4f * scale, clearView.top, clearView.bottom, below = false)
+                // A close car fills the picture, and then its distance matters most.
+                ?: clearView.top.takeIf { it + pillH <= clearView.bottom } ?: return
             pillRect.set(labelX - pillW / 2f, labelTop, labelX + pillW / 2f, labelTop + pillH)
             fillPaint.color = 0xCC0D1118.toInt()
             canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, fillPaint)
@@ -847,6 +850,9 @@ class OpenpilotCanvasRenderer {
             return
         }
 
+        val tip = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height()).chevron.maxOf { it.y } - pt.y
+        // A label below the road stays clear of the arrow; a car hidden by an alert keeps its true place.
+        if (pt.y <= clearView.bottom) pt.y = min(pt.y, clearView.bottom - tip)
         val proj = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height())
         drawPolygon(canvas, proj.glow, LEAD_GLOW_COLOR)
         val chevronColor = Color.argb(proj.fillAlpha, 201, 34, 49)
@@ -861,13 +867,17 @@ class OpenpilotCanvasRenderer {
         textPaint.textSize = 22f * scale
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = typefaceBold
-        val yOffset = max(proj.chevron.maxOf { it.y } + textPaint.textSize * 1.15f, clearView.top + textPaint.textSize)
-        canvas.drawText(distLabel, labelCenter(pt.x, textPaint.measureText(distLabel), clearView), yOffset, textPaint)
+        val distLabel = pickText(labels, textPaint.textSize, clearView.width)
+        val x = labelCenter(pt.x, textPaint.measureText(distLabel), clearView) ?: return
+        val top = HudText.beside(
+            proj.chevron.minOf { it.y }, proj.chevron.maxOf { it.y }, textPaint.textSize, 3f * scale, clearView.top, clearView.bottom, below = true,
+        ) ?: return
+        canvas.drawText(distLabel, x, top + textPaint.textSize * 0.87f, textPaint)
     }
 
-    /** Keeps a label of the lead car clear of the information next to it. */
-    private fun labelCenter(x: Float, width: Float, clearView: HudRect): Float =
-        if (width >= clearView.width) clearView.centerX else x.coerceIn(clearView.left + width / 2f, clearView.right - width / 2f)
+    /** Keeps a label of the lead car clear of the information next to it, or returns null if there is no room. */
+    private fun labelCenter(x: Float, width: Float, clearView: HudRect): Float? =
+        if (width > clearView.width) null else x.coerceIn(clearView.left + width / 2f, clearView.right - width / 2f)
 
     private fun drawEngagementBorder(
         canvas: Canvas,
@@ -1240,7 +1250,7 @@ class OpenpilotCanvasRenderer {
     private fun drawNavigation(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
         val u = plan.unit
         drawCard(canvas, rect, u, outline = 0x9900E5FF.toInt())
-        val lanesH = if (snapshot.navLanes.isNotEmpty()) 36f * u else 0f
+        val lanesH = if (snapshot.navLanes.isNotEmpty() && rect.height() >= HudLayoutPlan.NAV_LANES_H * u - 0.5f) 36f * u else 0f
         val mainH = rect.height() - lanesH
         val r = min(mainH * 0.34f, 30f * u)
         val glyphX = rect.left + 14f * u + r
@@ -1401,13 +1411,13 @@ class OpenpilotCanvasRenderer {
         drawArrow(canvas, rect.centerX(), rect.centerY(), min(rect.width(), rect.height()) / 2f, pointLeft)
     }
 
-    private class Message(val text: String, val color: Int, val urgent: Boolean = false)
+    private class Message(val text: String, val color: Int, val urgent: Boolean = false, val shorter: List<String> = emptyList())
 
     /** One line about what is happening right now, in order of importance. */
     private fun message(snapshot: OpenpilotUiSnapshot): Message? {
         val ttc = snapshot.leadTtcSec
         return when {
-            snapshot.telemetryStale -> Message("TELEMETRY PAUSED", 0xFFFFA000.toInt(), urgent = true)
+            snapshot.telemetryStale -> Message("TELEMETRY PAUSED", 0xFFFFA000.toInt(), urgent = true, shorter = listOf("DATA PAUSED", "PAUSED"))
             snapshot.isCalibrating -> Message("CALIBRATING ${snapshot.calPerc}%", 0xFFFFA000.toInt())
             snapshot.isBlindspotDangerLeft -> Message("\u25C0 BLIND SPOT", 0xFFFF4040.toInt(), urgent = true)
             snapshot.isBlindspotDangerRight -> Message("BLIND SPOT \u25B6", 0xFFFF4040.toInt(), urgent = true)
@@ -1438,12 +1448,21 @@ class OpenpilotCanvasRenderer {
     }
 
     private fun drawMessage(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        if (plan[HudZone.NOTICE] == null && snapshot.phase == ConnectionPhase.DEMO_SIMULATION) {
+            // Too cramped for both, and simulated speeds must not look real.
+            drawNotice(canvas, rect, plan, snapshot)
+            return
+        }
         val message = message(snapshot)
         val toast = snapshot.hudToast
         // The answer to a tap may briefly cover ordinary messages, never a warning.
         val showToast = message?.urgent != true && toast.text.isNotEmpty() && timeProvider() < toast.expiresAtMs
-        val (text, color) = if (showToast) toast.text to toast.accentColor else (message ?: return).let { it.text to it.color }
-        drawPill(canvas, rect, listOf(text), 24f * plan.unit, plan.minDetail, color)
+        val (texts, color) = if (showToast) {
+            listOf(toast.text) to toast.accentColor
+        } else {
+            (message ?: return).let { listOf(it.text) + it.shorter to it.color }
+        }
+        drawPill(canvas, rect, texts, 24f * plan.unit, plan.minDetail, color)
     }
 
     private fun drawManeuverGlyph(
@@ -2007,15 +2026,6 @@ class OpenpilotCanvasRenderer {
             val dim = 0xFF8A949E.toInt()
             return listOf(Row("GAP", "– –", dim), Row("REL", "– –", dim), Row("LEAD", "– –", dim))
         }
-        val rows = ArrayList<Row>(4)
-        snapshot.leadTtcSec?.takeIf { snapshot.hudSections.showClosingTtc }?.let { ttc ->
-            val color = when {
-                ttc <= 2.5 -> 0xFFFF5A5A.toInt()
-                ttc <= 4.5 -> 0xFFFF9A3C.toInt()
-                else -> COLOR_LAT_CYAN
-            }
-            rows += Row("TTC", "${String.format(Locale.US, "%.1f", ttc)} s", color)
-        }
         val gap = snapshot.leadTimeGapSec
         val gapColor = when {
             gap != null && gap < 0.8 -> 0xFFFF5A5A.toInt()
@@ -2025,10 +2035,20 @@ class OpenpilotCanvasRenderer {
         val unit = if (snapshot.isMetric) "km/h" else "mph"
         val relative = (lead.vRel * snapshot.speedConv).roundToInt()
         val speed = max(0.0, (snapshot.vEgo + lead.vRel) * snapshot.speedConv).roundToInt()
-        rows += Row("GAP", if (gap != null) "${String.format(Locale.US, "%.1f", gap)} s" else "–", gapColor)
-        rows += Row("REL", "${if (relative > 0) "+" else ""}$relative $unit", Color.WHITE)
-        rows += Row("LEAD", "$speed $unit", Color.WHITE)
-        return rows
+        // Takes the place of the relative speed, because an extra row would push other information off the screen.
+        val closing = snapshot.leadTtcSec?.takeIf { snapshot.hudSections.showClosingTtc }?.let { ttc ->
+            val color = when {
+                ttc <= 2.5 -> 0xFFFF5A5A.toInt()
+                ttc <= 4.5 -> 0xFFFF9A3C.toInt()
+                else -> COLOR_LAT_CYAN
+            }
+            Row("TTC", "${String.format(Locale.US, "%.1f", ttc)} s", color)
+        }
+        return listOf(
+            Row("GAP", if (gap != null) "${String.format(Locale.US, "%.1f", gap)} s" else "–", gapColor),
+            closing ?: Row("REL", "${if (relative > 0) "+" else ""}$relative $unit", Color.WHITE),
+            Row("LEAD", "$speed $unit", Color.WHITE),
+        )
     }
 
     /** A small table: names on the left, values on the right. */
