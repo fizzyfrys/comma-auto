@@ -259,6 +259,44 @@ class CommaScreensTest {
     }
 
     @Test
+    fun theCableIsAllowedOnlyWhileStreamingAndShowsWhatTheScriptSays() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        comma.script.writeText("$WORKING_STREAMER\n# older")
+        val activity = openControls()
+        waitFor("info") { activity.view(R.id.btnNetworkOff).isEnabled }
+        assertFalse(activity.view(R.id.btnCable).isEnabled)
+        assertTrue("an older script is named as the reason", activity.text(R.id.txtNetwork).contains("another version of the streaming script"))
+        assertTrue(activity.text(R.id.txtNetwork).startsWith("Network: Off"))
+
+        val allowed = File(temp.root, "tmp/running.cable")
+        comma.script.writeText(
+            WORKING_STREAMER
+                .replace("def login():", "  print(\"USB cable: \" + (\"on\" if os.path.exists(flag + \".cable\") else \"off\"))\ndef login():")
+                .replace("else:\n  print(\"Not", "elif command == \"cable on\":\n  open(flag + \".cable\", \"w\").close()\n  print(\"Run stop, then start\")\nelse:\n  print(\"Not"),
+        )
+        fun refresh() {
+            activity.view(R.id.btnRefresh).performClick()
+            waitFor("refresh") { activity.view(R.id.btnRefresh).isEnabled }
+        }
+        refresh()
+        assertEquals("Allow the USB cable: Off", activity.text(R.id.btnCable))
+        assertFalse("nothing would block the comma's uploads", activity.view(R.id.btnCable).isEnabled)
+        allowed.createNewFile()
+        refresh()
+        assertTrue("it can always be turned off", activity.view(R.id.btnCable).isEnabled)
+        allowed.delete()
+        File(temp.root, "tmp/running").createNewFile()
+        refresh()
+        activity.view(R.id.btnCable).performClick()
+        confirm()
+        waitFor("cable") { activity.text(R.id.btnCable) == "Allow the USB cable: On" }
+        assertTrue(activity.text(R.id.txtResult), activity.text(R.id.txtResult).contains("Run stop, then start"))
+    }
+
+    @Test
     fun deviceTabChecksOnlyTheKnownAddress() {
         val files = serveDrives()
         useTools(files.port)

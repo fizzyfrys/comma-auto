@@ -12,7 +12,7 @@ CommaAuto only needs the phone and the comma to reach each other. The video stay
 | **Connect straight to the comma** (experimental) | Yes, recommended without a hotspot | No | No | None | Android 13+. Not for openpilot `release3` and `master` | Nothing |
 | **Phone makes a private link** (experimental) | Yes | Only after you pass a test | No | None | A one-time setup | Nothing |
 | **USB cable** (experimental) | No, the car needs the phone's USB port | Yes | Yes | None, while the script runs | A data cable and the comma's spare USB port | Plug in, turn on USB tethering |
-| **Bluetooth** | No | No | No | | [Why not](#not-possible) | |
+| **Bluetooth** | Not supported | Not supported | Not supported | | [Why not](#not-possible-or-not-supported) | |
 
 Every way can show **video and stats** or [only stats](#stats-only).
 
@@ -74,15 +74,16 @@ With autostart on, use `/data/commaauto_stream.py`. In the app, **Set up and man
 
 ## Phone makes a private link
 
-The alternative to try with **wireless** Android Auto. The phone makes a small Wi-Fi network (a Wi-Fi Direct group) and the comma joins it like any other. It isn't your hotspot, so it needs no hotspot plan and shares no mobile data.
+An alternative to try if a [USB cable](#usb-cable) doesn't suit you with **wireless** Android Auto. The phone makes a small Wi-Fi network (a Wi-Fi Direct group) and the comma joins it like any other. It isn't your hotspot, so it needs no hotspot plan and shares no mobile data.
 
 **Set up once, parked:**
 
 1. Turn the car on, so that the comma streams. It must be [set up for that](INSTALL.md#2-start-streaming-on-the-comma).
 2. On the **Device** tab, tap **How to connect** and choose **Phone makes a private link**. At the step **Turn on the link once**, tap **Set up the direct link** and allow the permission.
-3. Tap **Turn on the link**. It stays on for up to 10 minutes.
-4. On the comma, open the Wi-Fi settings, choose the name shown in the app and type the password.
-5. Wait until the app says **It works!** The link then turns off by itself.
+3. With wireless Android Auto, stop it first, for example by turning off the phone's Bluetooth. Leave Wi-Fi on. The link can't start next to it before the test below.
+4. Tap **Turn on the link**. It stays on for up to 10 minutes.
+5. On the comma, open the Wi-Fi settings, choose the name shown in the app and type the password.
+6. Wait until the app says **It works!** The link then turns off by itself.
 
 Each phone gets its own random password. The comma remembers it and should join by itself on later drives. Leaving home Wi-Fi can take it a minute.
 
@@ -91,7 +92,7 @@ Each phone gets its own random password. The comma remembers it and should join 
 - While joined, the comma may lose its own mobile internet, so comma connect and uploads can pause.
 - On Android 10 to 12, Android asks for the location permission and Location has to be on. The app doesn't use your location for this.
 
-**With wireless Android Auto,** run the wireless test on the same screen. Do it parked, with music playing. It takes two minutes and then asks whether everything stayed smooth. Another car or phone can behave differently.
+**With wireless Android Auto,** start it again and run the wireless test on the same screen. Do it parked, with music playing. It takes two minutes and then asks whether everything stayed smooth. Another car or phone can behave differently.
 
 ## USB cable
 
@@ -117,9 +118,9 @@ It uses the phone's **USB tethering**. Tethering normally shares the phone's int
 - We don't know yet whether every phone and comma agree on who is the USB host and who charges whom.
 - To stop, run `cable off`, or turn it off in the app, and unplug the phone.
 
-## Not possible
+## Not possible, or not supported
 
-- **Bluetooth.** openpilot's current system has Bluetooth switched off, and neither an app nor a script can change that. A USB Bluetooth stick doesn't help, because the driver is missing too. Newer sunnypilot versions (`master`, `staging` and `dev`) have it on the comma 3X and four. It could carry a few stats there, never video, but CommaAuto doesn't support it.
+- **Bluetooth.** Impossible on openpilot and on sunnypilot's release versions: their system has Bluetooth switched off, and neither an app nor a script can change that. A USB Bluetooth stick doesn't help, because the driver is missing too. Newer sunnypilot versions (`master`, `staging` and `dev`) include Bluetooth on the comma 3X and four. It could carry stats there, but never video, and CommaAuto doesn't support it yet.
 - **USB cable next to wired Android Auto.** The phone has one USB port, and the car uses it.
 - **True Wi-Fi Direct from the comma.** openpilot doesn't use it, and its newest version turns it off. The private network is ordinary Wi-Fi, which does the same job here.
 - **Turning on your phone's hotspot from the app.** Android doesn't let apps do that.

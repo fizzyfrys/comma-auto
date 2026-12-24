@@ -98,6 +98,8 @@ sealed interface DeviceOutcome {
         val info: NetworkInfo,
         override val networkLogin: PrivateNetwork? = null,
         override val accessKey: AccessKey? = null,
+        /** The script's own remarks about the change, for example that streaming has to be started again first. */
+        val notes: String? = null,
     ) : DeviceOutcome
 
     /**

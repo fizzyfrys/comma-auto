@@ -4,6 +4,7 @@ import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
 import ai.comma.auto.discovery.PrivateNetwork
 import ai.comma.auto.model.ConnectivityMode
+import ai.comma.auto.service.CommaSettings
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -69,7 +70,10 @@ class ConnectGuideActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback { back() }
 
         state = GuideState.load(orchestrator.settingsRepo.connectGuide)
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_ALL, false)) state = state.copy(page = GuidePage.WAYS)
+        if (savedInstanceState == null) {
+            if (intent.getBooleanExtra(EXTRA_ALL, false)) state = state.copy(page = GuidePage.WAYS)
+            state = withCurrentPicture(state)
+        }
         show()
 
         lifecycleScope.launch {
@@ -92,9 +96,13 @@ class ConnectGuideActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    /** Stats only can also be changed on the Device tab and in the car, so an earlier answer may be out of date. */
+    private fun withCurrentPicture(next: GuideState) =
+        if (next.page == GuidePage.PICTURE) next.copy(video = !orchestrator.currentSettings().telemetryOnly) else next
+
     private fun go(next: GuideState) {
-        state = next
-        orchestrator.settingsRepo.connectGuide = next.save()
+        state = withCurrentPicture(next)
+        orchestrator.settingsRepo.connectGuide = state.save()
         show()
         scroll.scrollTo(0, 0)
     }
@@ -130,11 +138,17 @@ class ConnectGuideActivity : AppCompatActivity() {
                 ),
                 { it.car }, { s, car -> s.copy(car = car) }, GuidePage.PICTURE,
             )
-            GuidePage.PICTURE -> ask(
-                R.string.guide_ask_picture, R.string.guide_ask_picture_text,
-                listOf(true to R.string.guide_picture_video, false to R.string.guide_picture_stats),
-                { it.video }, { s, video -> s.copy(video = video) }, GuidePage.HOTSPOT,
-            )
+            GuidePage.PICTURE -> {
+                ask(
+                    R.string.guide_ask_picture, R.string.guide_ask_picture_text,
+                    listOf(true to R.string.guide_picture_video, false to R.string.guide_picture_stats),
+                    { it.video }, { s, video -> s.copy(video = video) }, GuidePage.HOTSPOT,
+                )
+                next(R.string.guide_next, enabled = state.video != null) {
+                    orchestrator.setStatsOnly(state.video == false)
+                    go(state.copy(page = GuidePage.HOTSPOT))
+                }
+            }
             GuidePage.HOTSPOT -> ask(
                 R.string.guide_ask_hotspot, R.string.guide_ask_hotspot_text,
                 listOf(true to R.string.guide_hotspot_ok, false to R.string.guide_hotspot_no),
@@ -150,6 +164,7 @@ class ConnectGuideActivity : AppCompatActivity() {
     private fun title(@StringRes title: Int, @StringRes text: Int) {
         txtTitle.setText(title)
         txtText.setText(text)
+        txtText.isVisible = true
     }
 
     private fun next(@StringRes label: Int, enabled: Boolean = true, action: () -> Unit) {
@@ -246,8 +261,9 @@ class ConnectGuideActivity : AppCompatActivity() {
             return
         }
         orchestrator.chooseConnection(way.mode)
-        state.video?.let { video -> orchestrator.updateSettings { it.copy(telemetryOnly = !video) } }
-        go(state.copy(page = GuidePage.STEPS, way = way, step = if (way == state.way) state.step else 0))
+        // Another answer about the car can make the list of steps shorter
+        val step = if (way == state.way) state.step.coerceAtMost(way.steps(state.car).lastIndex) else 0
+        go(state.copy(page = GuidePage.STEPS, way = way, step = step))
     }
 
     private fun showStep(way: ConnectWay) {
@@ -271,21 +287,22 @@ class ConnectGuideActivity : AppCompatActivity() {
         val way = state.way ?: return
         val settings = orchestrator.currentSettings()
         when (way.steps(state.car)[state.step]) {
-            GuideStep.PAIR -> {
-                txtCheck.isVisible = settings.accessKey.isNotBlank()
-                txtCheck.setTextIfChanged(getString(R.string.step_pair_done))
-                txtCheck.setTextColor(getColor(R.color.comma_green_muted))
+            GuideStep.PAIR -> showPaired(settings.accessKey, R.string.step_pair_done, done = true)
+            GuideStep.PAIR_NETWORK -> {
+                val hasNetwork = PrivateNetwork.of(settings.commaApSsid, settings.commaApPassphrase) != null
+                showPaired(settings.accessKey, if (hasNetwork) R.string.step_pair_network_done else R.string.step_pair_network_missing, hasNetwork)
             }
             GuideStep.CHECK -> {
-                val network = PrivateNetwork.of(settings.commaApSsid, settings.commaApPassphrase)
                 val check = checkConnection(
                     way = way,
+                    car = state.car,
+                    mode = settings.connectivityMode,
                     snap = orchestrator.uiState.snapshot(),
                     statsOnly = settings.telemetryOnly,
                     problem = orchestrator.connectProblem,
                     link = orchestrator.linkStatus(),
-                    linkStreams = orchestrator.isStreamingOverLink(),
-                    linkApproved = way == ConnectWay.COMMA_NETWORK && network != null && orchestrator.settingsRepo.approvedCommaAp == network.name,
+                    over = arrivesOver(settings),
+                    wirelessTestPassed = orchestrator.settingsRepo.wirelessLinkTestPassed,
                 )
                 txtCheck.isVisible = true
                 txtCheck.setTextIfChanged(getString(check.text))
@@ -293,6 +310,24 @@ class ConnectGuideActivity : AppCompatActivity() {
                 if (check.works) next(R.string.guide_finish) { finishGuide() } else next(R.string.guide_look_again) { lookAgain(way) }
             }
             else -> Unit
+        }
+    }
+
+    private fun showPaired(accessKey: String, @StringRes text: Int, done: Boolean) {
+        txtCheck.isVisible = accessKey.isNotBlank()
+        txtCheck.setTextIfChanged(getString(text))
+        txtCheck.setTextColor(getColor(if (done) R.color.comma_green_muted else R.color.comma_text_primary))
+    }
+
+    /** The way the comma is reached now, or null when the app can't tell. */
+    private fun arrivesOver(settings: CommaSettings): ConnectWay? {
+        val host = orchestrator.uiState.snapshot().activeHost ?: return null
+        return when {
+            orchestrator.isStreamingOverLink() -> ConnectWay.inUse(settings, null)
+            orchestrator.isOnUsbCable(host) -> ConnectWay.USB_CABLE
+            // The search finds only what is near, but a typed address can be anywhere, such as behind a VPN
+            host == settings.manualHost && !orchestrator.isOnSharedNetwork(host) -> null
+            else -> ConnectWay.SHARED_WIFI
         }
     }
 
@@ -307,7 +342,9 @@ class ConnectGuideActivity : AppCompatActivity() {
         if (way.mode != ConnectivityMode.AUTO_LAN) {
             open(GuideAction.DIRECT_LINK)
         } else {
-            orchestrator.updateSettings(forceReconnect = true) { it.copy(manualHost = "", autoDiscover = true, demoMode = false) }
+            orchestrator.updateSettings(forceReconnect = true) {
+                it.copy(connectivityMode = way.mode, manualHost = "", autoDiscover = true, demoMode = false)
+            }
         }
     }
 

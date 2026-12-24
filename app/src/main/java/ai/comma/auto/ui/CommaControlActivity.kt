@@ -247,7 +247,10 @@ class CommaControlActivity : AppCompatActivity() {
         is DeviceOutcome.SettingChanged ->
             getString(R.string.setting_value_fmt, getString(outcome.setting.label), onOff(outcome.on))
         is DeviceOutcome.Update -> updateText(outcome.info.available, outcome.info.downloaded, outcome.info.state)
-        is DeviceOutcome.Network -> getString(if (usesNetwork) R.string.result_network_used else R.string.result_network)
+        is DeviceOutcome.Network -> when {
+            outcome.notes != null -> getString(R.string.result_cable_fmt, outcome.notes)
+            else -> getString(if (usesNetwork) R.string.result_network_used else R.string.result_network)
+        }
         DeviceOutcome.NetworkSwitching -> getString(R.string.result_network_switching)
         DeviceOutcome.Rebooting -> getString(R.string.result_rebooting)
         is DeviceOutcome.NotParked ->
@@ -302,12 +305,12 @@ class CommaControlActivity : AppCompatActivity() {
             getString(R.string.network_state_fmt, getString(switchedOn)),
             name?.let { getString(R.string.network_name_fmt, it) },
         )
-        val outdated = network == null && state.info?.streamer?.installed == true && !state.info.streamer.matchesApp
+        val outdated = network?.cable == null && state.info?.streamer?.installed == true && !state.info.streamer.matchesApp
         setText(
             R.id.txtNetwork,
             when {
-                outdated -> getString(R.string.info_other_script)
-                network == null -> getString(R.string.network_not_checked)
+                network == null -> getString(if (outdated) R.string.info_other_script else R.string.network_not_checked)
+                outdated -> (lines + getString(R.string.info_other_script)).joinToString("\n")
                 else -> lines.joinToString("\n")
             },
         )
@@ -318,7 +321,8 @@ class CommaControlActivity : AppCompatActivity() {
         btnNetworkAuto.isEnabled = usable || (state.canChange && network?.automatic == true)
         changeRows.getValue(DeviceAction.NetworkLogin).isEnabled = usable
         changeRows.getValue(DeviceAction.NetworkOff).isEnabled = state.canChange && network?.automatic != null
-        btnCable.isEnabled = state.canChange && network?.cable != null
+        // The block on the comma's uploads works only while streaming runs
+        btnCable.isEnabled = state.canChange && (network?.cable == true || (network?.cable == false && state.info?.streamer?.running == true))
         btnCable.showSetting(R.string.cable_setting, onOff(network?.cable))
         btnNetworkAuto.showSetting(R.string.network_auto, onOff(network?.automatic))
     }

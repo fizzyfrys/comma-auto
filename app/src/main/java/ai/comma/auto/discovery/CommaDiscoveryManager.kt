@@ -135,6 +135,8 @@ class CommaDiscoveryManager(
         return localIps.any { subnetPrefix24(it) == prefix }
     }
 
+    fun isOnUsbCable(host: String): Boolean = isOnUsbCable(host, collectInterfaceIpv4Pairs())
+
     private suspend fun discoverViaMdns(timeoutMs: Long): DiscoveredCommaDevice? {
         val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
         val result = CompletableDeferred<DiscoveredCommaDevice?>()
@@ -409,6 +411,8 @@ class CommaDiscoveryManager(
             "10.0.0.1",
         )
 
+        private val USB_INTERFACES = listOf("rndis", "usb", "ncm")
+
         internal fun isExcludedInterface(name: String): Boolean {
             val n = name.lowercase()
             return n == "lo" ||
@@ -423,6 +427,13 @@ class CommaDiscoveryManager(
                 n.startsWith("wg") ||
                 n.startsWith("tap") ||
                 n.startsWith("p2p")
+        }
+
+        /** False also when another network of this phone has the same addresses, because then nobody can tell. */
+        internal fun isOnUsbCable(host: String, interfaces: List<Pair<String, String>>): Boolean {
+            val prefix = subnetPrefix24(host) ?: return false
+            val near = interfaces.filter { (_, ip) -> subnetPrefix24(ip) == prefix }
+            return near.isNotEmpty() && near.all { (name, _) -> USB_INTERFACES.any { name.lowercase().startsWith(it) } }
         }
 
         internal fun interfacePriority(name: String): Int {

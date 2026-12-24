@@ -128,7 +128,7 @@ You need **wired** Android Auto and Android 13 or newer. Do step 2 first. It wor
 - The comma has one Wi-Fi radio, so it can't use your home Wi-Fi while its network is on. The network goes off once the car has been off for 5 minutes, and the comma then goes back to home Wi-Fi.
 - The app can only manage the comma and download drives over a Wi-Fi network both share. Wait those 5 minutes, then connect the phone to your home Wi-Fi as well.
 - It uses 2.4 GHz, which is slower and more easily disturbed than 5 GHz.
-- It doesn't work with **wireless** Android Auto, which needs the phone's Wi-Fi itself. The app then leaves the Wi-Fi alone. Try [Phone makes a private link](LOW_DATA_CONNECTIVITY.md#phone-makes-a-private-link) instead.
+- It doesn't work with **wireless** Android Auto, which needs the phone's Wi-Fi itself. The app then leaves the Wi-Fi alone. Use a [USB cable](#connect-with-a-usb-cable) instead.
 
 **Undo it:** park, wait until the comma is back on home Wi-Fi, and run `python3 /tmp/commaauto_stream.py network auto off`, then `python3 /tmp/commaauto_stream.py network off`. In the app, choose **Same Wi-Fi** under **How to connect**.
 

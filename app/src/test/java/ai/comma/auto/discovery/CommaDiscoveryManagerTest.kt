@@ -46,6 +46,13 @@ class CommaDiscoveryManagerTest {
         assertEquals("192.168.43.1", CommaDiscoveryManager.selectBestLanIpv4(ifaces))
         assertEquals(0, CommaDiscoveryManager.interfacePriority("swlan0"))
         assertEquals(0, CommaDiscoveryManager.interfacePriority("rndis0"))
+
+        val both = listOf("wlan0" to "192.168.1.20", "rndis0" to "192.168.204.1")
+        assertTrue(CommaDiscoveryManager.isOnUsbCable("192.168.204.50", both))
+        assertFalse("over Wi-Fi", CommaDiscoveryManager.isOnUsbCable("192.168.1.5", both))
+        assertFalse("elsewhere", CommaDiscoveryManager.isOnUsbCable("100.64.0.2", both))
+        assertFalse("can't tell", CommaDiscoveryManager.isOnUsbCable("192.168.1.5", both + ("usb0" to "192.168.1.1")))
+        for (odd in listOf("", "fd00::5", "comma")) assertFalse(CommaDiscoveryManager.isOnUsbCable(odd, both))
         assertEquals(1, CommaDiscoveryManager.interfacePriority("wlan0"))
     }
 
