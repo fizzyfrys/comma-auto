@@ -5,9 +5,11 @@ import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -119,6 +121,8 @@ object SettingsBackupCodec {
                 nightMode = enumOrDefault(sObj.optString("nightMode"), NightMode.AUTO),
                 generation = enumOrDefault(sObj.optString("generation"), OpenpilotGeneration.V1_AUTOSPEED),
                 videoScaleMode = enumOrDefault(sObj.optString("videoScaleMode"), VideoScaleMode.FILL_SCREEN),
+                hudSize = enumOrDefault(sObj.optString("hudSize"), current.hudSize),
+                driverSide = enumOrDefault(sObj.optString("driverSide"), current.driverSide),
                 speedLimitStyle = enumOrDefault(sObj.optString("speedLimitStyle"), SpeedLimitStyle.AUTO),
                 leadIndicatorStyle = enumOrDefault(sObj.optString("leadIndicatorStyle"), LeadIndicatorStyle.CHEVRON),
                 clockMode = enumOrDefault(sObj.optString("clockMode"), ClockMode.HOUR_12),
@@ -198,6 +202,8 @@ object SettingsBackupCodec {
             put("nightMode", s.nightMode.name)
             put("generation", s.generation.name)
             put("videoScaleMode", s.videoScaleMode.name)
+            put("hudSize", s.hudSize.name)
+            put("driverSide", s.driverSide.name)
             put("speedLimitStyle", s.speedLimitStyle.name)
             put("leadIndicatorStyle", s.leadIndicatorStyle.name)
             put("clockMode", s.clockMode.name)

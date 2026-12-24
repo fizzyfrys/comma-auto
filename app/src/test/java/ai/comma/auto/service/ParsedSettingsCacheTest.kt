@@ -1,5 +1,10 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.DriverSide
+import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.HudSize
+import ai.comma.auto.model.VideoScaleMode
+import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -53,5 +58,27 @@ class ParsedSettingsCacheTest {
         assertEquals(5L, repo.getParkedLocation()?.timestampMs)
         repo.update { it.copy(vehicleLocationEnabled = false) }
         assertNull(repo.getParkedLocation())
+    }
+
+    /** Automatic framing is for new installs; whoever already had settings keeps what they saw. */
+    @Test
+    fun framingStaysAsStoredAndIsAutomaticOnNewInstalls() {
+        val app = RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
+        val repo = CommaSettingsRepository(app)
+        assertEquals(VideoScaleMode.AUTOMATIC, repo.load().videoScaleMode)
+
+        repo.update { it.copy(videoScaleMode = VideoScaleMode.FULL_CAMERA, hudSize = HudSize.LARGE, driverSide = DriverSide.RIGHT) }
+        val stored = CommaSettingsRepository(app).load()
+        assertEquals(VideoScaleMode.FULL_CAMERA, stored.videoScaleMode)
+        assertEquals(HudSize.LARGE, stored.hudSize)
+        assertEquals(DriverSide.RIGHT, stored.driverSide)
+
+        prefs.edit().remove("video_scale_mode").commit()
+        assertEquals(VideoScaleMode.FILL_SCREEN, repo.load().videoScaleMode)
+        for (preset in HudPreset.entries) {
+            assertEquals(VideoScaleMode.AUTOMATIC, stored.applyPreset(preset).videoScaleMode)
+            assertEquals(HudSize.LARGE, stored.applyPreset(preset).hudSize)
+        }
     }
 }

@@ -35,6 +35,15 @@ class LiveHudPreviewView @JvmOverloads constructor(
             }
         }
 
+    /** Shows the whole HUD of a car screen in miniature, instead of a HUD sized for reading on the phone. */
+    var previewMiniature: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var previewNightOverride: Boolean? = null
         set(value) {
             if (field != value) {
@@ -136,6 +145,7 @@ class LiveHudPreviewView @JvmOverloads constructor(
             showTelemetryBadges = orch.currentSettings().showTelemetryBadges,
             systemNightMode = effectiveNight,
             isPipMode = isPipMode,
+            density = if (previewMiniature) null else resources.displayMetrics.density,
         )
     }
 }

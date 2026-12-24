@@ -17,6 +17,7 @@ internal class PreviewCard(private val shell: PhoneShell) {
     val hud: LiveHudPreviewView = activity.findViewById(R.id.hudPreview)
 
     init {
+        hud.previewMiniature = true
         hud.setOnClickListener { activity.startActivity(LiveViewActivity.createIntent(activity, detailsMode = false)) }
         btnSize.setOnClickListener {
             activity.showChoices(

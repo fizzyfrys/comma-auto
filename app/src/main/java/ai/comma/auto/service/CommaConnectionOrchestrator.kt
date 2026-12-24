@@ -18,8 +18,10 @@ import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -52,6 +54,13 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.Observer
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,13 +72,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.PeerConnection
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 /**
  * Coordinates discovery, WebRTC video + cereal data-channel streaming, DataWatchdog recovery,
@@ -478,6 +480,18 @@ class CommaConnectionOrchestrator(
     fun cycleVideoScaleMode(): VideoScaleMode {
         val next = activeSettings.videoScaleMode.next()
         updateSettings { it.copy(videoScaleMode = next) }
+        return next
+    }
+
+    fun cycleHudSize(): HudSize {
+        val next = activeSettings.hudSize.next()
+        updateSettings { it.copy(hudSize = next) }
+        return next
+    }
+
+    fun cycleDriverSide(): DriverSide {
+        val next = activeSettings.driverSide.next()
+        updateSettings { it.copy(driverSide = next) }
         return next
     }
 
@@ -969,6 +983,9 @@ class CommaConnectionOrchestrator(
             clockMode = settings.clockMode,
             hudSections = settings.hudSections,
             overspeedTolerance = settings.overspeedTolerance,
+            hudSize = settings.hudSize,
+            driverSide = settings.driverSide,
+            statsOnly = settings.telemetryOnly,
         )
     }
 

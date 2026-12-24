@@ -77,11 +77,37 @@ enum class HudLayout(val displayName: String) {
     }
 }
 
+/** AUTOMATIC keeps the camera's shape with at most a small crop and puts the information beside or around it. */
 enum class VideoScaleMode(val displayName: String) {
+    AUTOMATIC("Automatic"),
     FILL_SCREEN("Fill Screen"),
     FULL_CAMERA("Full Camera");
 
-    fun next(): VideoScaleMode = if (this == FILL_SCREEN) FULL_CAMERA else FILL_SCREEN
+    fun next(): VideoScaleMode = when (this) {
+        AUTOMATIC -> FILL_SCREEN
+        FILL_SCREEN -> FULL_CAMERA
+        FULL_CAMERA -> AUTOMATIC
+    }
+}
+
+enum class HudSize(val factor: Float) {
+    SMALL(0.85f),
+    NORMAL(1f),
+    LARGE(1.25f);
+
+    fun next(): HudSize = when (this) {
+        SMALL -> NORMAL
+        NORMAL -> LARGE
+        LARGE -> SMALL
+    }
+}
+
+/** Where the driver sits, so speed, limits and status go to that side of the screen. */
+enum class DriverSide {
+    LEFT,
+    RIGHT;
+
+    fun next(): DriverSide = if (this == LEFT) RIGHT else LEFT
 }
 
 enum class SpeedLimitStyle(val displayName: String) {
@@ -450,7 +476,11 @@ data class OpenpilotUiSnapshot(
     val recordingDurationSec: Int = 0,
     val browserViewUrl: String? = null,
     // New HUD preferences
-    val videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN,
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.AUTOMATIC,
+    val hudSize: HudSize = HudSize.NORMAL,
+    val driverSide: DriverSide = DriverSide.LEFT,
+    /** Only driving data is sent, so the HUD draws its own road instead of waiting for video. */
+    val statsOnly: Boolean = false,
     val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
     val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
     val clockMode: ClockMode = ClockMode.HOUR_12,
@@ -1043,7 +1073,10 @@ class OpenpilotUiState {
     private var browserViewUrl: String? = null
 
     // Preferences
-    private var videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN
+    private var videoScaleMode: VideoScaleMode = VideoScaleMode.AUTOMATIC
+    private var hudSize: HudSize = HudSize.NORMAL
+    private var driverSide: DriverSide = DriverSide.LEFT
+    private var statsOnly: Boolean = false
     private var speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO
     private var leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON
     private var clockMode: ClockMode = ClockMode.HOUR_12
@@ -1306,6 +1339,9 @@ class OpenpilotUiState {
         recordingDurationSec = recordingDurationSec,
         browserViewUrl = browserViewUrl,
         videoScaleMode = videoScaleMode,
+        hudSize = hudSize,
+        driverSide = driverSide,
+        statsOnly = statsOnly,
         speedLimitStyle = speedLimitStyle,
         leadIndicatorStyle = leadIndicatorStyle,
         clockMode = clockMode,
@@ -1476,6 +1512,9 @@ class OpenpilotUiState {
         clockMode: ClockMode? = null,
         hudSections: HudSectionVisibility? = null,
         overspeedTolerance: Int? = null,
+        hudSize: HudSize? = null,
+        driverSide: DriverSide? = null,
+        statsOnly: Boolean? = null,
     ) {
         synchronized(lock) {
             if (hudLayout != null) this.hudLayout = hudLayout
@@ -1483,6 +1522,9 @@ class OpenpilotUiState {
             if (generation != null) this.generation = generation
             if (isMetric != null) this.isMetric = isMetric
             if (videoScaleMode != null) this.videoScaleMode = videoScaleMode
+            if (hudSize != null) this.hudSize = hudSize
+            if (driverSide != null) this.driverSide = driverSide
+            if (statsOnly != null) this.statsOnly = statsOnly
             if (speedLimitStyle != null) this.speedLimitStyle = speedLimitStyle
             if (leadIndicatorStyle != null) this.leadIndicatorStyle = leadIndicatorStyle
             if (clockMode != null) this.clockMode = clockMode

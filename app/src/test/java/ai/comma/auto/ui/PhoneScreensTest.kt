@@ -3,6 +3,7 @@ package ai.comma.auto.ui
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.PathColorTheme
 import ai.comma.auto.recording.RecordedClip
@@ -69,6 +70,22 @@ class PhoneScreensTest {
         assertEquals(PathColorTheme.STOCK_GREEN, orchestrator.currentSettings().pathTheme)
         assertEquals("Path colour: Green", button.text.toString())
         assertEquals("Style: Custom", (activity.view(R.id.btnStyle) as TextView).text.toString())
+    }
+
+    @Test
+    fun framingSizeAndDriverSideExplainEachChoice() {
+        val activity = create(MainActivity::class.java)
+        val orchestrator = CommaAutoApp.orchestrator(activity)
+        for (id in listOf(R.id.btnVideoScale, R.id.btnHudSize, R.id.btnDriverSide)) {
+            activity.view(id).performClick()
+            val list = dialog().listView
+            for (i in 0 until list.count) assertEquals(2, list.adapter.getItem(i).toString().lines().size)
+            dialog().dismiss()
+        }
+        activity.view(R.id.btnDriverSide).performClick()
+        dialog().choose(1)
+        assertEquals("Driver side: Right", (activity.view(R.id.btnDriverSide) as TextView).text.toString())
+        assertEquals(DriverSide.RIGHT, orchestrator.uiState.snapshot().driverSide)
     }
 
     @Test

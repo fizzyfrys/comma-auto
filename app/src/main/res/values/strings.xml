@@ -684,7 +684,7 @@
     <string name="car_lead_time">Time to the car ahead</string>
     <string name="car_lead_time_text">Shown when closing in fast</string>
     <string name="car_badges_text">Frame rate, data rate and temperature</string>
-    <string name="car_more_text">Framing, night dimming and more</string>
+    <string name="car_more_text">Framing, HUD size, driver side and more</string>
     <string name="car_more_title">More display settings</string>
     <string name="install_guide_url" translatable="false">https://github.com/fizzyfrys/comma-auto/blob/main/docs/INSTALL.md</string>
     <!-- How the phone and the comma connect -->
@@ -785,5 +785,23 @@
     <string name="result_network">Done.</string>
     <string name="result_network_used">Done. This phone has the name and password. Last step: turn the car on and stay parked. Then open Device, \"Set up the direct link\", and tap \"Connect\".</string>
     <string name="result_network_switching">The private network turns off in a few seconds, which can cut this connection. Once the phone and the comma share a Wi-Fi network again, connect to see the result.</string>
+
+    <!-- Adaptive HUD: framing, size and driver side -->
+    <string name="framing_auto">Automatic</string>
+    <string name="framing_auto_help">Keeps the picture\'s shape and puts the information around it</string>
+    <string name="framing_fill_help">No empty space, but wide or tall screens cut off a lot of the picture</string>
+    <string name="framing_full_help">Never cuts anything off, so there can be empty space around it</string>
+    <string name="label_hud_size">HUD size</string>
+    <string name="hud_size_small">Small</string>
+    <string name="hud_size_small_help">More fits on the screen</string>
+    <string name="hud_size_normal">Normal</string>
+    <string name="hud_size_normal_help">Suits most screens</string>
+    <string name="hud_size_large">Large</string>
+    <string name="hud_size_large_help">Easier to read, but shows fewer details</string>
+    <string name="label_driver_side">Driver side</string>
+    <string name="driver_side_left">Left</string>
+    <string name="driver_side_left_help">Speed and limits go on the left</string>
+    <string name="driver_side_right">Right</string>
+    <string name="driver_side_right_help">Speed and limits go on the right</string>
 </resources>
 

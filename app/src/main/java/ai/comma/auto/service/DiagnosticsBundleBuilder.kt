@@ -59,6 +59,8 @@ object DiagnosticsBundleBuilder {
             put("hudLayout", settings.hudLayout.name)
             put("cameraMode", settings.cameraMode.name)
             put("videoScaleMode", settings.videoScaleMode.name)
+            put("hudSize", settings.hudSize.name)
+            put("driverSide", settings.driverSide.name)
             put("speedLimitStyle", settings.speedLimitStyle.name)
             put("leadIndicatorStyle", settings.leadIndicatorStyle.name)
             put("overspeedTolerance", settings.overspeedTolerance)

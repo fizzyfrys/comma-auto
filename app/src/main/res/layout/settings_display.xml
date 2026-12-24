@@ -49,6 +49,18 @@
         android:layout_height="wrap_content" />
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnHudSize"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnDriverSide"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btnNightMode"
         style="@style/Widget.CommaAuto.Row"
         android:layout_width="match_parent"

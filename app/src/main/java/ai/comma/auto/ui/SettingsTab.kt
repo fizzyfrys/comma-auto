@@ -5,8 +5,10 @@ import ai.comma.auto.R
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -84,8 +86,14 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
         choice(R.id.btnSpeedLimitStyle, R.string.label_sign, SpeedLimitStyle.entries, { it.speedLimitStyle }, { it.labelRes }) { s, v ->
             s.copy(speedLimitStyle = v)
         },
-        choice(R.id.btnVideoScale, R.string.label_framing, VideoScaleMode.entries, { it.videoScaleMode }, { it.labelRes }) { s, v ->
+        choice(R.id.btnVideoScale, R.string.label_framing, VideoScaleMode.entries, { it.videoScaleMode }, { it.labelRes }, { it.helpRes }) { s, v ->
             s.copy(videoScaleMode = v)
+        },
+        choice(R.id.btnHudSize, R.string.label_hud_size, HudSize.entries, { it.hudSize }, { it.labelRes }, { it.helpRes }) { s, v ->
+            s.copy(hudSize = v)
+        },
+        choice(R.id.btnDriverSide, R.string.label_driver_side, DriverSide.entries, { it.driverSide }, { it.labelRes }, { it.helpRes }) { s, v ->
+            s.copy(driverSide = v)
         },
         choice(R.id.btnNightMode, R.string.label_night, NightMode.entries, { it.nightMode }, { it.labelRes }) { s, v ->
             s.copy(nightMode = v)
@@ -217,13 +225,18 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
         options: List<T>,
         read: (CommaSettings) -> T,
         label: (T) -> Int,
+        help: ((T) -> Int)? = null,
         write: (CommaSettings, T) -> CommaSettings,
     ): (CommaSettings) -> Unit {
         val row: TextView = activity.findViewById(id)
         row.setOnClickListener {
-            activity.showChoices(title, options, read(orchestrator.currentSettings()), { activity.getString(label(it)) }) { picked ->
-                change { write(it, picked) }
-            }
+            activity.showChoices(
+                title,
+                options,
+                read(orchestrator.currentSettings()),
+                { activity.getString(label(it)) },
+                help?.let { text -> { option: T -> activity.getString(text(option)) } },
+            ) { picked -> change { write(it, picked) } }
         }
         return { row.showSetting(title, activity.getString(label(read(it)))) }
     }

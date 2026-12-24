@@ -2,9 +2,11 @@ package ai.comma.auto.render
 
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudSectionVisibility
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.NightMode
@@ -154,6 +156,20 @@ class OpenpilotCanvasRendererTest {
                 )
                 assertTrue("Expected drawn pixels for layout=$layout night=$night", countNonBlackPixels(outBmp) > 50)
             }
+        }
+
+        // 3. Every screen shape, with and without video, for both driver sides, with and without a critical alert
+        for ((w, h) in listOf(800 to 480, 1920 to 720, 1080 to 1920, 720 to 688, 320 to 240)) {
+            val screen = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            for (statsOnly in listOf(false, true)) for (side in DriverSide.entries) for (size in HudSize.entries) {
+                state.setPreferences(statsOnly = statsOnly, driverSide = side, hudSize = size)
+                for (alert in listOf(OpenpilotUiState.ALERT_SIZE_MID, OpenpilotUiState.ALERT_SIZE_FULL)) {
+                    val snapshot = state.snapshot().copy(alertSize = alert, alertStatus = OpenpilotUiState.ALERT_STATUS_CRITICAL)
+                    renderer.render(Canvas(screen), w, h, null, snapshot, roadBmp, density = 1f)
+                    assertTrue("Nothing drawn at $w x $h", countNonBlackPixels(screen) > 50)
+                }
+            }
+            screen.recycle()
         }
 
         roadBmp.recycle()
