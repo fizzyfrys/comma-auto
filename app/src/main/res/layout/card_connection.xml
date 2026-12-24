@@ -30,6 +30,20 @@
             android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchStatsOnly"
+            style="@style/Widget.CommaAuto.Switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:saveEnabled="false"
+            android:text="@string/switch_stats_only" />
+
+        <TextView
+            style="@style/Text.CommaAuto.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/stats_only_text" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnLinkSetup"
             style="@style/Widget.CommaAuto.Row"

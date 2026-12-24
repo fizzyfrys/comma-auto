@@ -407,7 +407,10 @@ class LiveViewActivity : AppCompatActivity() {
 
         val parts = mutableListOf<String>()
         parts += getString(snap.statusRes())
-        if (snap.videoFps > 0 || snap.telemetryFps > 0) {
+        if (settings.telemetryOnly && snap.canCapture) {
+            parts += getString(R.string.stats_only)
+            parts += getString(R.string.stats_only_rate_fmt, snap.telemetryFps)
+        } else if (snap.videoFps > 0 || snap.telemetryFps > 0) {
             parts += getString(R.string.live_fps_hz_fmt, snap.videoFps, snap.telemetryFps)
         }
         if (snap.linkStats.rttMs >= 0) {

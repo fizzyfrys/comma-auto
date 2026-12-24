@@ -17,6 +17,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
 /** Whatever talks to the comma must be able to go through the comma's private network, and nothing else may. */
@@ -24,8 +25,9 @@ import javax.net.SocketFactory
 @Config(sdk = [34])
 class CommaSocketsTest {
     private class Counting : SocketFactory() {
-        var made = 0
-        override fun createSocket(): Socket = getDefault().createSocket().also { made++ }
+        private val count = AtomicInteger() // the checks run at the same time
+        val made get() = count.get()
+        override fun createSocket(): Socket = getDefault().createSocket().also { count.incrementAndGet() }
         override fun createSocket(host: String, port: Int): Socket = throw AssertionError("not bound first")
         override fun createSocket(host: String, port: Int, local: InetAddress, localPort: Int): Socket = throw AssertionError()
         override fun createSocket(host: InetAddress, port: Int): Socket = throw AssertionError()

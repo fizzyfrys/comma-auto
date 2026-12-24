@@ -406,6 +406,11 @@ class CommaSettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_LINK_UNDO_PENDING, false)
         set(value) = prefs.edit().putBoolean(KEY_LINK_UNDO_PENDING, value).apply()
 
+    /** Answers and progress of the connection guide, in its own format. */
+    var connectGuide: String
+        get() = prefs.getString(KEY_CONNECT_GUIDE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_CONNECT_GUIDE, value).apply()
+
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
         prefs.getString(KEY_BROWSER_KEY, null) ?: run {
@@ -668,6 +673,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_WIFI_DIRECT_PASS = "wifi_direct_passphrase"
         private const val KEY_WIRELESS_LINK_PASSED = "wireless_link_test_passed"
         private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
+        private const val KEY_CONNECT_GUIDE = "connect_guide"
         private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
         private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"

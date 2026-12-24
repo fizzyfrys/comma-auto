@@ -14,7 +14,6 @@ import android.content.Context
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,8 +27,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowDialog
-import org.robolectric.shadows.ShadowLooper
 
 /** Activities are only created, never started, because starting one scans the real network. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,16 +40,6 @@ class DirectLinkScreenTest {
 
     private fun openSetup() = Robolectric.buildActivity(DirectLinkActivity::class.java).create().get()
 
-    private fun choose(position: Int): MainActivity {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
-        activity.findViewById<View>(R.id.nav_device).performClick()
-        activity.view(R.id.btnConnectBy).performClick()
-        val list = (ShadowDialog.getLatestDialog() as AlertDialog).listView
-        list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
-        ShadowLooper.idleMainLooper()
-        return activity
-    }
-
     @Test
     fun theDefaultIsSameWifiAndAsksForNothing() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).create().get()
@@ -64,9 +51,8 @@ class DirectLinkScreenTest {
     }
 
     @Test
-    fun choosingThePhoneLinkMakesAPasswordAndOpensTheSetup() {
-        val main = choose(2)
-        assertEquals(DirectLinkActivity::class.java.name, shadowOf(main).nextStartedActivity.component?.className)
+    fun choosingThePhoneLinkMakesAPassword() {
+        orchestrator.chooseConnection(ConnectivityMode.WIFI_DIRECT_AP)
         val first = orchestrator.currentSettings()
         assertEquals(ConnectivityMode.WIFI_DIRECT_AP, first.connectivityMode)
         assertTrue(Regex("[a-z2-9]{12}").matches(first.wifiDirectPassphrase))
@@ -117,9 +103,7 @@ class DirectLinkScreenTest {
 
     @Test
     @Config(sdk = [31])
-    fun olderAndroidAsksForLocationAndCannotJoinTheComma() {
-        choose(1)
-        assertEquals(ConnectivityMode.AUTO_LAN, orchestrator.currentSettings().connectivityMode)
+    fun olderAndroidAsksForLocation() {
         orchestrator.chooseConnection(ConnectivityMode.WIFI_DIRECT_AP)
         assertEquals(
             listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),

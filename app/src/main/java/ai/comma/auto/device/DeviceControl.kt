@@ -99,6 +99,7 @@ class DeviceControl(
             DeviceAction.NetworkLogin -> network(reply) { reply.networkLogin != null }
             is DeviceAction.SetAutoNetwork ->
                 network(reply) { it.automatic == action.on && (!action.on || reply.networkLogin != null) }
+            is DeviceAction.SetCable -> network(reply) { it.cable == action.on }
             DeviceAction.Reboot -> if (reply["DoReboot"] == "1") DeviceOutcome.Rebooting else unconfirmed
             DeviceAction.CheckForUpdate -> DeviceOutcome.Update(reply.update())
             is DeviceAction.ChangeSetting ->

@@ -52,7 +52,12 @@ class CommaCarScreenTest {
             assertTrue("${screen.javaClass.simpleName} has too many rows", rows(screen).size in 1..6)
         }
         val status = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
-        assertEquals(listOf("Reconnect"), status.pane.actions.map { it.title.toString() })
+        assertEquals(listOf("Reconnect", "Stats only"), status.pane.actions.map { it.title.toString() })
+        assertFalse(orchestrator.currentSettings().telemetryOnly)
+        orchestrator.setStatsOnly(true)
+        val withoutVideo = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
+        assertEquals(listOf("Reconnect", "Show video"), withoutVideo.pane.actions.map { it.title.toString() })
+        assertEquals("the same screen to Android Auto", status.pane.rows.map { it.title.toString() }, withoutVideo.pane.rows.map { it.title.toString() })
     }
 
     private fun rows(screen: Screen): List<Row> =

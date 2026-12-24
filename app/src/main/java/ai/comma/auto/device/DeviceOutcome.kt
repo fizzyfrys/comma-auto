@@ -51,8 +51,8 @@ data class UpdateInfo(
 
 enum class NetworkState { ON, OFF, UNAVAILABLE }
 
-/** What the comma said about its private network. Anything it left out is null. */
-data class NetworkInfo(val state: NetworkState?, val name: String? = null, val automatic: Boolean? = null)
+/** What the comma said about its private network and the USB cable. Anything it left out is null. */
+data class NetworkInfo(val state: NetworkState?, val name: String? = null, val automatic: Boolean? = null, val cable: Boolean? = null)
 
 /** The key phones pair with. Printing the object does not reveal it. */
 class AccessKey internal constructor(val value: String) {

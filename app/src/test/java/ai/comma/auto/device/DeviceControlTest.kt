@@ -170,6 +170,17 @@ class DeviceControlTest {
     }
 
     @Test
+    fun allowsTheCableAndReadsItBack() {
+        val status = "print('Not streaming.')\nprint('Network: off')\nprint('Automatic network: off')\n"
+        comma.script.writeText(status + "print('USB cable: on')")
+        assertEquals(true, (run(DeviceAction.SetCable(true)) as DeviceOutcome.Network).info.cable)
+        assertEquals(DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED), run(DeviceAction.SetCable(false)))
+        assertTrue(comma.commands.any { " cable on\n" in it })
+        comma.script.writeText(status) // an older script says nothing about it
+        assertEquals(DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED), run(DeviceAction.SetCable(true)))
+    }
+
+    @Test
     fun aNetworkThatRefusesOrIsMissingIsReported() {
         assertEquals(DeviceOutcome.Network(NetworkInfo(null)), run(DeviceAction.NetworkStatus))
         assertFalse(comma.script.exists())

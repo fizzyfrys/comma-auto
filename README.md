@@ -85,7 +85,7 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 
 1. **Install the app** on an Android 10+ phone.
 2. **Start streaming on the comma** with one script and scan its QR code to pair. It changes no openpilot files. Experimental: read the guide's safety notes first. *Beta:* the app can also [do this step for you](docs/INSTALL.md#beta-do-step-2-from-the-app).
-3. **Join the same network**, usually by connecting the comma to your phone's hotspot. *Experimental:* with wired Android Auto, [connect without the phone's hotspot](docs/INSTALL.md#connect-without-the-phones-hotspot).
+3. **Connect the two.** The app asks three short questions and guides you: usually over your phone's hotspot. *Experimental:* without a hotspot, over a private network or a USB cable. [All ways compared](docs/LOW_DATA_CONNECTIVITY.md).
 4. **Allow the app in Android Auto** and open it in the car.
 
 No comma to hand? Tap the app title seven times for the [hidden demo mode](docs/INSTALL.md#try-it-without-a-comma).
@@ -97,6 +97,7 @@ No comma to hand? Tap the app title seven times for the [hidden demo mode](docs/
 | **Shared Wi-Fi or phone hotspot** (default) | Finds the comma by itself, with wired or wireless Android Auto |
 | **Straight to the comma + Wired AA** (experimental, Android 13+) | The phone joins the comma's private network, made by the streaming script. No phone hotspot, and other apps stay on mobile data |
 | **Phone-made private link** (experimental) | The comma joins a network made by the phone. The alternative for wireless Android Auto, after a parked test |
+| **USB cable** (experimental) | The phone's USB tethering, without Wi-Fi between the two. For wireless Android Auto or the phone alone. The script blocks the comma's uploads over the cable |
 | **Wireless AA (STA+AP) + comma** | Monitors active stream with `DataWatchdog` while tolerating secondary interface churn |
 | **Tailscale / WireGuard VPN** | Configure a **Saved Host** and enable auto-failover across LAN & VPN |
 | **Indoors / No Hardware** | Built-in 20 Hz `DemoTelemetrySimulator` (`Highway 1.0`, `sunnypilot MADS + SCC-V`, `City Green Light`) |

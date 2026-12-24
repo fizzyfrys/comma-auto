@@ -26,6 +26,7 @@ internal object DeviceCommands {
         DeviceAction.NetworkOff -> streamer("network off")
         DeviceAction.NetworkLogin -> streamer("network show")
         is DeviceAction.SetAutoNetwork -> streamer(if (action.on) "network auto on" else "network auto off")
+        is DeviceAction.SetCable -> streamer(if (action.on) "cable on" else "cable off")
         DeviceAction.Reboot -> put("DoReboot", true)
         DeviceAction.CheckForUpdate -> script(CHECK_FOR_UPDATE)
         is DeviceAction.ChangeSetting -> put(action.setting.param, action.on)

@@ -49,6 +49,7 @@ class CommaControlActivity : AppCompatActivity() {
     private lateinit var btnMetric: MaterialButton
     private lateinit var btnAutostart: MaterialButton
     private lateinit var btnNetworkAuto: MaterialButton
+    private lateinit var btnCable: MaterialButton
 
     private var dialog: Dialog? = null
     private var dialogFor: Any? = null
@@ -64,6 +65,7 @@ class CommaControlActivity : AppCompatActivity() {
         btnMetric = findViewById(R.id.btnMetric)
         btnAutostart = findViewById(R.id.btnAutostart)
         btnNetworkAuto = findViewById(R.id.btnNetworkAuto)
+        btnCable = findViewById(R.id.btnCable)
         changeRows = mapOf(
             DeviceAction.CheckForUpdate to findViewById(R.id.btnCheckUpdate),
             DeviceAction.StopStreamer to findViewById(R.id.btnStopStream),
@@ -88,6 +90,7 @@ class CommaControlActivity : AppCompatActivity() {
         btnNetworkAuto.setOnClickListener {
             confirm(DeviceAction.SetAutoNetwork(on = !(model.state.value.network?.automatic ?: return@setOnClickListener)))
         }
+        btnCable.setOnClickListener { confirm(DeviceAction.SetCable(on = !(model.state.value.network?.cable ?: return@setOnClickListener))) }
         findViewById<View>(R.id.btnCopyKey).setOnClickListener { copyKey() }
         findViewById<View>(R.id.btnShareKey).setOnClickListener {
             model.state.value.publicKey?.let { shareText(it, R.string.setup_key_subject) }
@@ -315,6 +318,8 @@ class CommaControlActivity : AppCompatActivity() {
         btnNetworkAuto.isEnabled = usable || (state.canChange && network?.automatic == true)
         changeRows.getValue(DeviceAction.NetworkLogin).isEnabled = usable
         changeRows.getValue(DeviceAction.NetworkOff).isEnabled = state.canChange && network?.automatic != null
+        btnCable.isEnabled = state.canChange && network?.cable != null
+        btnCable.showSetting(R.string.cable_setting, onOff(network?.cable))
         btnNetworkAuto.showSetting(R.string.network_auto, onOff(network?.automatic))
     }
 
@@ -350,6 +355,7 @@ class CommaControlActivity : AppCompatActivity() {
             DeviceAction.NetworkLogin -> getString(R.string.confirm_network_login)
             is DeviceAction.SetAutoNetwork ->
                 getString(if (action.on) R.string.confirm_network_auto_on else R.string.confirm_network_auto_off)
+            is DeviceAction.SetCable -> getString(if (action.on) R.string.confirm_cable_on else R.string.confirm_cable_off)
             DeviceAction.ReadInfo, DeviceAction.StreamerStatus, DeviceAction.NetworkStatus -> return
         }
         ask(action.label, message, action.label) { model.run(action) }
