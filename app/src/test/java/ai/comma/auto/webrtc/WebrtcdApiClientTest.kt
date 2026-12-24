@@ -126,10 +126,12 @@ class WebrtcdApiClientTest {
                 port = server.localPort,
                 offerSdp = "offer-sdp",
                 camera = "road",
+                includeVideo = false,
                 onServiceFallback = { logs += it },
             )
             assertEquals("v=0-ok", answer.sdp)
             assertEquals(3, requestBodies.size)
+            assertTrue("stats only never asks for a camera", requestBodies.all { it.contains("\"cameras\":[]") && it.contains("modelV2") })
             assertTrue(requestBodies[1].contains("liveCalibration"))
             assertFalse(requestBodies[2].contains("carControlSP"))
             assertNotNull(logs.firstOrNull { it.contains("extrinsicsCalibration -> liveCalibration") })

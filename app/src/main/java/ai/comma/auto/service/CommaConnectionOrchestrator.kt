@@ -364,8 +364,9 @@ class CommaConnectionOrchestrator(
                 (updated.demoMode && prev.demoScenario != updated.demoScenario) ||
                 prev.manualHost != updated.manualHost ||
                 prev.port != updated.port ||
-                prev.autoDiscover != updated.autoDiscover
-            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode
+                prev.autoDiscover != updated.autoDiscover ||
+                (prev.telemetryOnly != updated.telemetryOnly && !updated.demoMode)
+            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.telemetryOnly
         }
         applySettingsSideEffects(prev, updated)
 
@@ -448,6 +449,12 @@ class CommaConnectionOrchestrator(
         if (mode == CameraMode.DRIVER && !permissions.driverCamera) return
         updateSettings { it.copy(cameraMode = mode) }
         logStatus("Camera mode -> ${mode.displayName}")
+    }
+
+    /** Only driving data, no camera picture. Reconnects, because what a session carries is fixed when it starts. */
+    fun setStatsOnly(on: Boolean) {
+        updateSettings { it.copy(telemetryOnly = on) }
+        logStatus(if (on) "Stats only, no video" else "Video and stats")
     }
 
     fun cyclePathTheme(): PathColorTheme {
@@ -1337,7 +1344,7 @@ class CommaConnectionOrchestrator(
     private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
         // Claiming a camera the video is not using would draw the lane lines for the wrong lens.
-        if (!activeSettings.demoMode && !apiClient.canSwitchCamera) return
+        if (!activeSettings.demoMode && (activeSettings.telemetryOnly || !apiClient.canSwitchCamera)) return
 
         val desired = when {
             snap.legacyExperimental -> CameraStreamType.WIDE_ROAD

@@ -56,6 +56,8 @@ object DiagnosticsBundleBuilder {
             put("linkQuality", snapshot.linkQuality.label)
             put("topology", snapshot.topologySummary)
             put("activePreset", settings.activePreset.name)
+            put("connectivityMode", settings.connectivityMode.name)
+            put("telemetryOnly", settings.telemetryOnly)
             put("hudLayout", settings.hudLayout.name)
             put("cameraMode", settings.cameraMode.name)
             put("videoScaleMode", settings.videoScaleMode.name)

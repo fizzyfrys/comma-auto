@@ -19,6 +19,7 @@ class CommaCarStatusScreen(
 
     override fun onGetTemplate(): Template {
         val snap = orchestrator.uiState.snapshot()
+        val statsOnly = orchestrator.currentSettings().telemetryOnly
         val unknown = carContext.getString(R.string.info_unknown)
         val device = snap.friendlyDeviceName.ifBlank { unknown }
         val address = orchestrator.knownHost() ?: unknown
@@ -28,7 +29,13 @@ class CommaCarStatusScreen(
                 Row.Builder()
                     .setTitle(carContext.getString(R.string.section_connection))
                     .addText(carContext.getString(snap.statusRes()))
-                    .addText(carContext.getString(R.string.car_rates_fmt, snap.videoFps, snap.telemetryFps))
+                    .addText(
+                        if (statsOnly) {
+                            carContext.getString(R.string.car_stats_only_fmt, snap.telemetryFps)
+                        } else {
+                            carContext.getString(R.string.car_rates_fmt, snap.videoFps, snap.telemetryFps)
+                        },
+                    )
                     .build(),
             )
             .addRow(
@@ -44,6 +51,16 @@ class CommaCarStatusScreen(
                     .setOnClickListener {
                         orchestrator.reconnectNow()
                         carContext.carToast(R.string.car_reconnecting)
+                        screenManager.popToRoot()
+                    }
+                    .build(),
+            )
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(if (statsOnly) R.string.car_show_video else R.string.stats_only))
+                    .setOnClickListener {
+                        orchestrator.setStatsOnly(!statsOnly)
+                        carContext.carToast(if (statsOnly) R.string.car_video_on else R.string.car_stats_on)
                         screenManager.popToRoot()
                     }
                     .build(),

@@ -86,13 +86,14 @@ internal class DeviceReply(text: String) {
             "unavailable" -> NetworkState.UNAVAILABLE
             else -> null
         }
-        val automatic = when (value("Automatic network")) {
+        fun onOff(name: String) = when (value(name)) {
             "on" -> true
             "off" -> false
             else -> null
         }
+        val automatic = onOff("Automatic network")
         if (state == null && automatic == null) return null
-        return NetworkInfo(state, value("Network name")?.take(MAX_NETWORK_NAME), automatic)
+        return NetworkInfo(state, value("Network name")?.take(MAX_NETWORK_NAME), automatic, onOff("USB cable"))
     }
 
     fun update() = UpdateInfo(

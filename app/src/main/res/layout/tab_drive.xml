@@ -31,12 +31,12 @@
                 android:text="@string/welcome_text" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWelcomeFind"
+                android:id="@+id/btnWelcomeGuide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:minHeight="56dp"
-                android:text="@string/action_auto_scan" />
+                android:text="@string/action_connect_guide" />
 
             <LinearLayout
                 android:id="@+id/rowWelcome"
@@ -110,6 +110,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="@color/comma_amber"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDriveGuide"
+                style="@style/Widget.CommaAuto.Row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/action_connect_help"
                 android:visibility="gone" />
 
             <LinearLayout

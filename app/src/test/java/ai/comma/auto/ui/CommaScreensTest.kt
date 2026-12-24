@@ -318,7 +318,7 @@ class CommaScreensTest {
         const val SEGMENT = "00000012--0a1b2c3d4e--0"
         val CHANGES = listOf(
             R.id.btnCheckUpdate, R.id.btnMetric, R.id.btnStopStream, R.id.btnNewKey, R.id.btnReboot,
-            R.id.btnNetworkOff, R.id.btnNetworkLogin, R.id.btnNetworkAuto, R.id.btnAutostart, R.id.btnNextStep,
+            R.id.btnNetworkOff, R.id.btnNetworkLogin, R.id.btnNetworkAuto, R.id.btnCable, R.id.btnAutostart, R.id.btnNextStep,
         )
     }
 }

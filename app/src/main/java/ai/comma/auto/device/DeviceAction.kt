@@ -48,12 +48,16 @@ sealed class DeviceAction(
     data class SetAutoNetwork(val on: Boolean) :
         DeviceAction(if (on) R.string.device_action_network_auto_on else R.string.device_action_network_auto_off, true)
 
+    /** Lets a phone connect with a USB cable. The script then also blocks the comma's uploads over that cable. */
+    data class SetCable(val on: Boolean) :
+        DeviceAction(if (on) R.string.device_action_cable_on else R.string.device_action_cable_off, true)
+
     data class ChangeSetting(val setting: DeviceSetting, val on: Boolean) : DeviceAction(setting.label, true)
 
     companion object {
         val all: List<DeviceAction> by lazy {
             listOf(ReadInfo, StreamerStatus, StartStreamer, StopStreamer, SetAutostart(true), SetAutostart(false), NewKey, Reboot, CheckForUpdate) +
-                listOf(NetworkStatus, NetworkOff, NetworkLogin, SetAutoNetwork(true), SetAutoNetwork(false)) +
+                listOf(NetworkStatus, NetworkOff, NetworkLogin, SetAutoNetwork(true), SetAutoNetwork(false), SetCable(true), SetCable(false)) +
                 DeviceSetting.entries.flatMap { listOf(ChangeSetting(it, true), ChangeSetting(it, false)) }
         }
     }

@@ -196,7 +196,7 @@ class PhoneScreensTest {
     fun controlsAreLargeEnoughAndTextIsReadable() {
         val activities = listOf(
             MainActivity::class.java, LiveViewActivity::class.java, RecordingsActivity::class.java, TripHistoryActivity::class.java,
-            CommaControlActivity::class.java, CommaDrivesActivity::class.java,
+            CommaControlActivity::class.java, CommaDrivesActivity::class.java, ConnectGuideActivity::class.java,
         )
         for (type in activities) {
             val activity = create(type)
@@ -207,7 +207,8 @@ class PhoneScreensTest {
             content.measure(exactly(360 * density), exactly(800 * density))
             content.layout(0, 0, content.measuredWidth, content.measuredHeight)
             for (view in all.filter { it.isShown || it.id != View.NO_ID }) {
-                val name = if (view.id == View.NO_ID) view.javaClass.simpleName else activity.resources.getResourceName(view.id)
+                val unnamed = view.id == View.NO_ID || view.id ushr 24 == 0 // made while the app runs
+                val name = if (unnamed) view.javaClass.simpleName else activity.resources.getResourceName(view.id)
                 if (view is TextView && view.text.isNotEmpty() && name.startsWith("ai.comma")) {
                     assertTrue("$name text is ${view.textSize / density}", view.textSize / density >= 12f)
                 }

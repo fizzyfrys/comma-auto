@@ -79,7 +79,9 @@ The key gives full access to your comma. If you lose the phone, remove the key f
 
 ## 3. Put the phone and comma on the same network
 
-Turn on your phone's **hotspot** (5 GHz if offered) and join it from the comma's Wi-Fi settings. This works for both wired and wireless Android Auto, on phones that can use both at once.
+**Easiest: let the app guide you.** On the **Device** tab, tap **How to connect** and then **Help me choose**. It asks three short questions, recommends one way, and shows one step at a time. [All ways compared](LOW_DATA_CONNECTIVITY.md), including a USB cable and why Bluetooth isn't one of them.
+
+To do the most common way by hand: turn on your phone's **hotspot** (5 GHz if offered) and join it from the comma's Wi-Fi settings. This works for both wired and wireless Android Auto, on phones that can use both at once.
 
 Done? Go on with [step 4](#4-show-the-app-in-android-auto). Want to leave the hotspot off? Then do the next section instead.
 
@@ -128,9 +130,21 @@ You need **wired** Android Auto and Android 13 or newer. Do step 2 first. It wor
 - It uses 2.4 GHz, which is slower and more easily disturbed than 5 GHz.
 - It doesn't work with **wireless** Android Auto, which needs the phone's Wi-Fi itself. The app then leaves the Wi-Fi alone. Try [Phone makes a private link](LOW_DATA_CONNECTIVITY.md#phone-makes-a-private-link) instead.
 
-**Undo it:** park, wait until the comma is back on home Wi-Fi, and run `python3 /tmp/commaauto_stream.py network auto off`, then `python3 /tmp/commaauto_stream.py network off`. In the app, set **How to connect** back to **Same Wi-Fi**.
+**Undo it:** park, wait until the comma is back on home Wi-Fi, and run `python3 /tmp/commaauto_stream.py network auto off`, then `python3 /tmp/commaauto_stream.py network off`. In the app, choose **Same Wi-Fi** under **How to connect**.
 
 **What used your hotspot data?** Not the video: it goes directly from the comma to the phone and never used hotspot data. The comma's own uploads did, because it used the hotspot as its internet connection. If you go back to the hotspot, [you can reduce them](LOW_DATA_CONNECTIVITY.md#keep-hotspot-data-use-low).
+
+### Connect with a USB cable
+
+> Experimental: not yet tested on a real comma. Not for **wired** Android Auto, which needs the phone's USB port.
+
+With the car **off** and the newest script from step 2, run this on the comma once:
+
+```bash
+python3 /tmp/commaauto_stream.py cable on
+```
+
+Then plug the phone into the comma's **spare** USB port and turn on **USB tethering** in the phone's hotspot settings. The script blocks the comma's uploads over the cable, so they can't use your mobile data. **After a reboot of the comma, plug the phone in only once streaming is ready.** [How it works and how to stop it](LOW_DATA_CONNECTIVITY.md#usb-cable).
 
 ## 4. Show the app in Android Auto
 
@@ -211,8 +225,9 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 | It worked yesterday | The comma probably rebooted. Repeat step 2 with the car off, or turn on autostart. |
 | "Needs an access key" or "access key is wrong" | Pair again: run `start` on the comma and scan the code. |
 | "Did not prove it has your access key" | The app reached something that isn't your paired comma. Check the IP address. |
-| Data but no picture | Turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |
+| Data but no picture | Is **Stats only, no video** on, on the **Device** tab? Then that is why. Otherwise, turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |
 | "Direct link turned off" | Android Auto stopped soon after the direct link started, so the app went back to **Same Wi-Fi**. If you unplugged the phone yourself, choose the link again. |
+| The USB cable doesn't connect | Is USB tethering on, and did you run `cable on` on the comma? Unplug the cable and plug it in again. `/tmp/commaauto_stream.log` on the comma lists problems with it. |
 | The direct link doesn't start | The **Device** tab says why, under **How to connect**. Usually the phone's Wi-Fi is in use. |
 | The phone can't find or join the comma's network | It is on only with the car, and until about 5 minutes after. Streaming must be running too: after a reboot of the comma, repeat step 2 or use autostart. With the car off, `network status` shows whether **Automatic network** is on. |
 | "Not set up on this phone, or Android has to ask again" | Android's question was declined, or came back, on two drives. While parked with the car on, open **Device → Set up the direct link** and tap **Connect**. |
@@ -238,13 +253,13 @@ To remove everything, connect to the comma as in step 2 and go through these in 
 
    This also deletes the copy of that network which openpilot saved on the comma, so do it before you delete any files.
 2. **If you turned autostart on,** run `python3 /data/commaauto_stream.py autostart off`. This also deletes the script in `/data`.
-3. **To remove the access key and every permission** (driver camera, microphone, private network), run:
+3. **To remove the access key and every permission** (driver camera, microphone, private network, USB cable), run:
 
    ```bash
-   rm -f /data/commaauto.key /data/commaauto.key.allowed /data/commaauto.key.network /data/commaauto.key.network-auto
+   rm -f /data/commaauto.key /data/commaauto.key.allowed /data/commaauto.key.network /data/commaauto.key.network-auto /data/commaauto.key.cable
    ```
 
-   The private network's name and password are in `/data/commaauto.key.network`. Whether it may come on by itself is in `/data/commaauto.key.network-auto`.
+   The private network's name and password are in `/data/commaauto.key.network`. Whether it may come on by itself is in `/data/commaauto.key.network-auto`, and whether phones may use the USB cable in `/data/commaauto.key.cable`.
 4. Reboot the comma. In the app, set **How to connect** to **Same Wi-Fi**.
 
 ## Which versions work
