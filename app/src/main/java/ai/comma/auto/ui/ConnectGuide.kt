@@ -58,7 +58,7 @@ internal enum class ConnectWay(
 
 internal data class Recommendation(val way: ConnectWay, @StringRes val reason: Int)
 
-internal fun recommend(car: AndroidAuto, video: Boolean, hotspot: Boolean, sdk: Int = Build.VERSION.SDK_INT): Recommendation = when {
+internal fun recommend(car: AndroidAuto, hotspot: Boolean, sdk: Int = Build.VERSION.SDK_INT): Recommendation = when {
     hotspot -> Recommendation(ConnectWay.SHARED_WIFI, R.string.why_wifi)
     car == AndroidAuto.NONE -> Recommendation(ConnectWay.USB_CABLE, R.string.why_usb_phone)
     car == AndroidAuto.CABLE ->
@@ -67,9 +67,8 @@ internal fun recommend(car: AndroidAuto, video: Boolean, hotspot: Boolean, sdk: 
         } else {
             Recommendation(ConnectWay.PHONE_LINK, R.string.why_phone_old)
         }
-    // Next to wireless Android Auto, video would have to share the phone's Wi-Fi with it
-    video -> Recommendation(ConnectWay.USB_CABLE, R.string.why_usb_wireless)
-    else -> Recommendation(ConnectWay.PHONE_LINK, R.string.why_phone_stats)
+    // Any Wi-Fi link, even for stats alone, would share the phone's Wi-Fi with wireless Android Auto
+    else -> Recommendation(ConnectWay.USB_CABLE, R.string.why_usb_wireless)
 }
 
 internal enum class GuideAction(@StringRes val label: Int) {
@@ -84,12 +83,14 @@ internal enum class GuideAction(@StringRes val label: Int) {
 internal enum class GuideStep(@StringRes val title: Int, @StringRes val text: Int, val action: GuideAction? = null) {
     STREAM(R.string.step_stream, R.string.step_stream_text, GuideAction.INSTALL_GUIDE),
     PAIR(R.string.step_pair, R.string.step_pair_text),
+    PAIR_NETWORK(R.string.step_pair, R.string.step_pair_network_text),
     HOTSPOT(R.string.step_hotspot, R.string.step_hotspot_text, GuideAction.TETHER_SETTINGS),
     JOIN_HOTSPOT(R.string.step_join, R.string.step_join_text),
     NETWORK_ON(R.string.step_network, R.string.step_network_text, GuideAction.MANAGE_COMMA),
     FREE_WIFI(R.string.step_free_wifi, R.string.step_free_wifi_text, GuideAction.WIFI_SETTINGS),
     JOIN_NETWORK(R.string.step_join_comma, R.string.step_join_comma_text, GuideAction.DIRECT_LINK),
     PHONE_LINK(R.string.step_phone_link, R.string.step_phone_link_text, GuideAction.DIRECT_LINK),
+    PHONE_LINK_WIRELESS(R.string.step_phone_link, R.string.step_phone_link_wireless_text, GuideAction.DIRECT_LINK),
     WIRELESS_TEST(R.string.step_wireless, R.string.step_wireless_text, GuideAction.DIRECT_LINK),
     CABLE_ON(R.string.step_cable, R.string.step_cable_text, GuideAction.MANAGE_COMMA),
     PLUG_IN(R.string.step_plug, R.string.step_plug_text),
@@ -103,12 +104,16 @@ internal fun ConnectWay.steps(car: AndroidAuto?): List<GuideStep> = when (this) 
         listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.HOTSPOT, GuideStep.JOIN_HOTSPOT, GuideStep.CAR_ON, GuideStep.CHECK)
     // The code also holds the network, and scanning it joins at once, so the car has to be on by then
     ConnectWay.COMMA_NETWORK -> listOf(
-        GuideStep.STREAM, GuideStep.NETWORK_ON, GuideStep.CAR_ON, GuideStep.FREE_WIFI, GuideStep.PAIR, GuideStep.JOIN_NETWORK, GuideStep.CHECK,
+        GuideStep.STREAM, GuideStep.NETWORK_ON, GuideStep.CAR_ON, GuideStep.FREE_WIFI, GuideStep.PAIR_NETWORK, GuideStep.JOIN_NETWORK, GuideStep.CHECK,
     )
-    ConnectWay.PHONE_LINK -> listOfNotNull(
-        GuideStep.STREAM, GuideStep.PAIR, GuideStep.CAR_ON, GuideStep.PHONE_LINK,
-        GuideStep.WIRELESS_TEST.takeIf { car != AndroidAuto.CABLE }, GuideStep.CHECK,
-    )
+    ConnectWay.PHONE_LINK ->
+        if (car == AndroidAuto.CABLE) {
+            listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.CAR_ON, GuideStep.PHONE_LINK, GuideStep.CHECK)
+        } else {
+            listOf(
+                GuideStep.STREAM, GuideStep.PAIR, GuideStep.CAR_ON, GuideStep.PHONE_LINK_WIRELESS, GuideStep.WIRELESS_TEST, GuideStep.CHECK,
+            )
+        }
     ConnectWay.USB_CABLE ->
         listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.CABLE_ON, GuideStep.PLUG_IN, GuideStep.TETHER, GuideStep.CAR_ON, GuideStep.CHECK)
 }
@@ -125,7 +130,7 @@ internal data class GuideState(
     val step: Int = 0,
 ) {
     val recommendation: Recommendation?
-        get() = if (car != null && video != null && hotspot != null) recommend(car, video, hotspot) else null
+        get() = if (car != null && hotspot != null) recommend(car, hotspot) else null
 
     fun save(): String = listOf(page.name, car?.name, video, hotspot, way?.name, step).joinToString(",") { it?.toString().orEmpty() }
 
@@ -151,25 +156,39 @@ internal data class GuideState(
 
 internal data class GuideCheck(@StringRes val text: Int, val works: Boolean = false)
 
-/** What the last step says. A direct link counts only if it was used itself, not another network both share. */
+/**
+ * What the last step says. Only data that arrives [over] the chosen way proves that it works. [over] is null when
+ * the app can't tell. A direct link ends by itself after its setup, so there the result of that setup counts too.
+ */
 internal fun checkConnection(
     way: ConnectWay,
+    car: AndroidAuto?,
+    mode: ConnectivityMode,
     snap: OpenpilotUiSnapshot,
     statsOnly: Boolean,
     problem: ConnectProblem?,
     link: LinkStatus,
-    linkStreams: Boolean,
-    linkApproved: Boolean,
+    over: ConnectWay?,
+    wirelessTestPassed: Boolean,
+    sdk: Int = Build.VERSION.SDK_INT,
 ): GuideCheck {
     if (snap.phase == ConnectionPhase.DEMO_SIMULATION) return GuideCheck(R.string.check_demo)
+    if (mode != way.mode) return GuideCheck(R.string.check_other_way)
+    way.obstacle(car, sdk)?.let { return GuideCheck(it) } // working right now says nothing about the drive
     val direct = way.mode != ConnectivityMode.AUTO_LAN
     val arrives = snap.phase == ConnectionPhase.CONNECTED && !snap.telemetryStale
+    val proven = arrives && over == way
+    val worked = link.setupResult == R.string.link_setup_worked
     return when {
-        direct && !linkStreams && (linkApproved || link.setupResult == R.string.link_setup_worked) -> GuideCheck(R.string.check_link_ready, works = true)
-        direct && !linkStreams -> GuideCheck(link.setupResult ?: R.string.check_link_not_yet)
-        arrives && statsOnly -> GuideCheck(R.string.check_works_stats, works = true)
-        arrives && snap.videoFps > 0 -> GuideCheck(R.string.check_works, works = true)
-        arrives -> GuideCheck(R.string.check_no_picture)
+        direct && !proven && !worked && link.setupResult != null -> GuideCheck(link.setupResult)
+        // Without it the app never starts this link next to wireless Android Auto
+        way == ConnectWay.PHONE_LINK && car != AndroidAuto.CABLE && !wirelessTestPassed ->
+            GuideCheck(if (car == null) R.string.check_wireless_test_or_cable else R.string.check_wireless_test)
+        direct && !proven -> if (worked) GuideCheck(R.string.check_link_ready, works = true) else GuideCheck(R.string.check_link_not_yet)
+        arrives && !proven -> GuideCheck(if (way == ConnectWay.USB_CABLE) R.string.check_not_over_cable else R.string.check_not_over_wifi)
+        proven && statsOnly -> GuideCheck(R.string.check_works_stats, works = true)
+        proven && snap.videoFps > 0 -> GuideCheck(R.string.check_works, works = true)
+        proven -> GuideCheck(R.string.check_no_picture)
         problem == ConnectProblem.ACCESS_KEY -> GuideCheck(R.string.check_key)
         problem == ConnectProblem.NO_ANSWER -> GuideCheck(R.string.check_no_answer)
         problem == ConnectProblem.NOT_FOUND ->

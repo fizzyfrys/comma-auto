@@ -712,7 +712,13 @@ data class OpenpilotUiSnapshot(
         }
 
     val linkQuality: LinkQualityGrade
-        get() = linkStats.qualityGrade(videoFps)
+        get() = linkStats.qualityGrade(
+            when {
+                !statsOnly -> videoFps
+                telemetryStale || linkStats.rttMs < 0 -> 0
+                else -> Int.MAX_VALUE // no video was asked for, so only the delay counts
+            },
+        )
 
     val effectiveSteeringMode: LateralSteeringMode?
         get() {

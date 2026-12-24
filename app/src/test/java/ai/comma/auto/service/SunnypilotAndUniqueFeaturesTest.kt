@@ -2,6 +2,7 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.LinkQualityGrade
 import ai.comma.auto.model.DemoScenario
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
@@ -163,6 +164,15 @@ class SunnypilotAndUniqueFeaturesTest {
         val ready = ReadinessEvaluator.evaluate(readySnap, settings)
         assertEquals(ReadinessStatus.READY, ready.overallStatus)
         assertTrue(ready.summaryLine.contains("sunnypilot"))
+
+        // Without video there are no frames to count, so only the delay and live stats matter
+        fun statsOnly(rttMs: Int) = readySnap.copy(statsOnly = true, videoFps = 0, linkStats = WebRtcLinkStats(rttMs = rttMs))
+        assertEquals(LinkQualityGrade.EXCELLENT, statsOnly(5).linkQuality)
+        assertEquals(ReadinessStatus.READY, ReadinessEvaluator.evaluate(statsOnly(5), settings).overallStatus)
+        assertEquals(LinkQualityGrade.POOR, statsOnly(400).linkQuality)
+        assertEquals(LinkQualityGrade.UNKNOWN, statsOnly(-1).linkQuality)
+        assertEquals(LinkQualityGrade.POOR, statsOnly(5).copy(telemetryStale = true).linkQuality)
+        assertEquals("video that stopped is still a problem", LinkQualityGrade.POOR, statsOnly(5).copy(statsOnly = false).linkQuality)
 
         val warnSnap = readySnap.copy(maxTempC = 92.0, freeSpacePercent = 8.0)
         val warn = ReadinessEvaluator.evaluate(warnSnap, settings)

@@ -1589,6 +1589,10 @@ class CommaConnectionOrchestrator(
         return snap.phase == ConnectionPhase.CONNECTED && !snap.telemetryStale && snap.activeHost == host
     }
 
+    fun isOnUsbCable(host: String): Boolean = discoveryManager.isOnUsbCable(host)
+
+    fun isOnSharedNetwork(host: String): Boolean = discoveryManager.isSameSubnet24(host)
+
     /** Only known while the comma is connected. */
     fun isCarMoving(): Boolean {
         val snap = uiState.snapshot()

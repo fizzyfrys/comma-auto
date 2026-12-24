@@ -55,6 +55,12 @@ class ConnectGuideScreenTest {
         it.strokeWidth == 0 && Color.alpha(it.backgroundTintList!!.getColorForState(intArrayOf(android.R.attr.state_enabled), 0)) == 255
     }
 
+    private fun Activity.choose(way: ConnectWay) {
+        val card = (view(R.id.guideWays) as ViewGroup).children
+            .single { it.findViewById<TextView>(R.id.txtWayName)?.text == getString(way.label) }
+        descendants(card).single { it.isVisible && (it.id == R.id.btnWayBest || it.id == R.id.btnWayChoose) }.performClick()
+    }
+
     @Test
     fun threeAnswersLeadToASetup() {
         val first = open()
@@ -70,21 +76,22 @@ class ConnectGuideScreenTest {
         second.answer(1)
         second.click(R.id.btnGuideNext)
         assertEquals("Best for you", second.text(R.id.txtGuideTitle))
-        assertEquals("nothing is changed by answering", ConnectivityMode.AUTO_LAN, orchestrator.currentSettings().connectivityMode)
-        assertEquals("Phone makes a private link (experimental)", second.text(R.id.txtWayName))
+        assertEquals("the way is not changed by answering", ConnectivityMode.AUTO_LAN, orchestrator.currentSettings().connectivityMode)
+        assertTrue(orchestrator.currentSettings().telemetryOnly)
+        assertEquals("USB cable (experimental)", second.text(R.id.txtWayName))
         val names = second.shown().filter { it.id == R.id.txtWayName }.map { (it as TextView).text.toString() }
         assertEquals(ConnectWay.entries.size, names.toSet().size)
         assertEquals("what can't work comes last", "Connect straight to the comma (experimental)", names.last())
-        assertEquals("Set this up: Phone makes a private link (experimental)", second.view(R.id.btnWayBest).contentDescription)
+        assertEquals("Set this up: USB cable (experimental)", second.view(R.id.btnWayBest).contentDescription)
 
-        second.click(R.id.btnWayBest)
+        second.choose(ConnectWay.PHONE_LINK)
         assertEquals(ConnectivityMode.WIFI_DIRECT_AP, orchestrator.currentSettings().connectivityMode)
-        assertTrue(orchestrator.currentSettings().telemetryOnly)
         assertEquals("Start streaming on the comma", second.text(R.id.txtGuideTitle))
         repeat(3) { second.click(R.id.btnGuideNext) }
 
         val third = open()
         assertEquals("Turn on the link once", third.text(R.id.txtGuideTitle))
+        assertTrue(third.text(R.id.txtGuideText).startsWith("Wireless Android Auto must not run during this step"))
         third.click(R.id.btnGuideAction)
         assertEquals(DirectLinkActivity::class.java.name, shadowOf(third).nextStartedActivity.component?.className)
         third.onBackPressedDispatcher.onBackPressed()
@@ -106,13 +113,67 @@ class ConnectGuideScreenTest {
     }
 
     @Test
+    fun anOldAnswerNeverChangesTheVideoSetting() {
+        // Answered "video" once, then turned on stats only in the car
+        orchestrator.setStatsOnly(true)
+        val old = GuideState(GuidePage.WAYS, AndroidAuto.NONE, video = true, hotspot = false, way = ConnectWay.USB_CABLE, step = 2)
+        for (way in listOf(ConnectWay.USB_CABLE, ConnectWay.SHARED_WIFI)) {
+            open(old).choose(way)
+            assertTrue("$way", orchestrator.currentSettings().telemetryOnly)
+        }
+        // The question starts from the setting, and only "Next" changes it
+        val asked = open(old.copy(page = GuidePage.PICTURE))
+        val answers = asked.findViewById<RadioGroup>(R.id.guideAnswers)
+        assertTrue((answers.getChildAt(1) as CompoundButton).isChecked)
+        asked.answer(0)
+        assertTrue(orchestrator.currentSettings().telemetryOnly)
+        asked.click(R.id.btnGuideNext)
+        assertFalse(orchestrator.currentSettings().telemetryOnly)
+    }
+
+    @Test
+    fun anotherAnswerAboutTheCarKeepsThePlaceInTheSetup() {
+        val activity = open(GuideState(GuidePage.WAYS, AndroidAuto.WIRELESS, true, false, ConnectWay.PHONE_LINK, step = 5))
+        activity.click(R.id.btnGuideOther)
+        activity.answer(0) // with a cable there is no wireless test
+        repeat(2) { activity.click(R.id.btnGuideNext) }
+        activity.answer(1)
+        activity.click(R.id.btnGuideNext)
+        activity.choose(ConnectWay.PHONE_LINK)
+        assertEquals("Check the connection", activity.text(R.id.txtGuideTitle))
+    }
+
+    @Test
+    fun pairingForTheCommasNetworkNeedsTheNetworkToo() {
+        orchestrator.updateSettings { it.copy(accessKey = "ABCDEFGHJKMNPQRS") }
+        val step = ConnectWay.COMMA_NETWORK.steps(AndroidAuto.CABLE).indexOf(GuideStep.PAIR_NETWORK)
+        val state = GuideState(GuidePage.STEPS, AndroidAuto.CABLE, true, false, ConnectWay.COMMA_NETWORK, step)
+        assertTrue(open(state).text(R.id.txtGuideCheck).contains("Scan the code again"))
+        orchestrator.updateSettings { it.copy(commaApSsid = "CommaAuto-AB23", commaApPassphrase = "QRSTUVWXYZ234567") }
+        val done = open(state).text(R.id.txtGuideCheck)
+        assertTrue(done, done.contains("name and password"))
+        assertEquals("This phone already has an access key.", open(state.copy(way = ConnectWay.USB_CABLE, step = 1)).text(R.id.txtGuideCheck))
+    }
+
+    @Test
+    fun theExplanationComesBackAfterTheLastStep() {
+        val activity = open(GuideState(GuidePage.STEPS, AndroidAuto.NONE, true, false, ConnectWay.USB_CABLE, 6))
+        assertFalse(activity.view(R.id.txtGuideText).isVisible)
+        activity.click(R.id.btnGuideOther)
+        assertTrue(activity.view(R.id.txtGuideText).isVisible)
+    }
+
+    @Test
     fun theCheckFinishesTheGuide() {
-        val last = GuideState(GuidePage.STEPS, AndroidAuto.NONE, true, false, ConnectWay.USB_CABLE, 6)
+        val last = GuideState(GuidePage.STEPS, AndroidAuto.NONE, true, false, ConnectWay.SHARED_WIFI, 5)
         val waiting = open(last)
         assertEquals("Look again", waiting.text(R.id.btnGuideNext))
         orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
         orchestrator.uiState.updateFps(telemetryFps = 20, videoFps = 20)
-        val activity = open()
+        val cable = open(last.copy(way = ConnectWay.USB_CABLE, step = 6))
+        assertTrue(cable.text(R.id.txtGuideCheck), cable.text(R.id.txtGuideCheck).startsWith("Your comma answers, but not over the cable"))
+        assertEquals("Look again", cable.text(R.id.btnGuideNext))
+        val activity = open(last)
         assertTrue(activity.text(R.id.txtGuideCheck).startsWith("It works!"))
         activity.click(R.id.btnGuideNext)
         assertTrue(activity.isFinishing)
@@ -121,7 +182,7 @@ class ConnectGuideScreenTest {
 
         val main = Robolectric.buildActivity(MainActivity::class.java).create().get()
         main.findViewById<View>(R.id.nav_device).performClick()
-        assertEquals("How to connect: USB cable (experimental)", main.text(R.id.btnConnectBy))
+        assertEquals("How to connect: " + main.getString(ConnectWay.SHARED_WIFI.label), main.text(R.id.btnConnectBy))
     }
 
     @Test
