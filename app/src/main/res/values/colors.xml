@@ -8,7 +8,8 @@
     <color name="comma_green_muted">#FF80D8A6</color>
     <color name="comma_cyan">#FF00E5FF</color>
     <color name="comma_amber">#FFDA6F25</color>
-    <color name="comma_red">#FFC92231</color>
+    <!-- Light enough to read as text on every surface -->
+    <color name="comma_red_text">#FFFF6B6B</color>
     <color name="comma_text_primary">#FFF4F7FB</color>
     <color name="comma_text_secondary">#FF9BA6B8</color>
 </resources>

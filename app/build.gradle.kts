@@ -2,6 +2,30 @@ plugins {
     id("com.android.application")
 }
 
+/** Puts the script the comma runs into the app, so the app never carries a second version of it. */
+abstract class BundleStreamerTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val script: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        script.get().asFile.copyTo(assets.get().file("commaauto_stream.py").asFile, overwrite = true)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val bundleStreamer = tasks.register<BundleStreamerTask>("bundleStreamer${variant.name.replaceFirstChar { it.uppercase() }}") {
+            script = rootProject.layout.projectDirectory.file("tools/comma/commaauto_stream.py")
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(bundleStreamer, BundleStreamerTask::assets)
+    }
+}
+
 android {
     namespace = "ai.comma.auto"
     compileSdk = 36
@@ -60,6 +84,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.github.mwiede:jsch:2.28.9")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.car.app:app-testing:1.4.0")

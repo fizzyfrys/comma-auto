@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sectionDisplay"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnStyle"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnHudLayout"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnCameraMode"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnPathTheme"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnLeadStyle"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnSpeedLimitStyle"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnVideoScale"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnNightMode"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnHudSections"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/action_hud_sections" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/switchBadges"
+        style="@style/Widget.CommaAuto.Switch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/switch_badges" />
+
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/switchAutoOpenLive"
+        style="@style/Widget.CommaAuto.Switch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/switch_auto_open_live" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnGeneration"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+</LinearLayout>

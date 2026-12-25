@@ -19,11 +19,12 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Fragmented & concatenated `}{` JSON parsing with `NaN`/`Infinity` sanitization | Both | Yes | Yes | `CerealJsonAdapter` |
 | [x] | Dynamic `webrtcd` service fallback (`KeyError` / legacy service names) | RiView | Yes | Yes | `WebrtcdApiClient.postStream` retries up to 16 attempts, mapping `extrinsicsCalibration`/`narrowRoadCameraState`/`vehicleParameters` or dropping fork services |
 | [x] | Data channel watchdog (`TELEMETRY PAUSED` + exponential reconnect) | RiView | Yes | Yes | `DataWatchdog` flags stale at `1500ms` and restarts from `4000ms` up to `30000ms` |
-| [x] | Multi-comma / saved device profiles | CommaView | Display | Yes | `SavedCommaHost` CRUD via `Saved Hosts` / `Save Host` in `MainActivity` |
+| [x] | Multi-comma / saved device profiles | CommaView | Display | Yes | `SavedCommaHost` CRUD via `Saved addresses` / `Save address` in `MainActivity` |
 | [x] | Graceful takeover disconnect handling | RiView | Yes | Yes | `DataWatchdog.isTakeover` pauses 15s before reconnecting when another viewer connects |
-| [x] | Saved-host auto-failover (e.g., Tailscale fallback) & `Test Link` probe | CommaAuto | Yes | Yes | `resolveTargetHost()` falls back through `SavedCommaHost` entries; `probeWebrtcdWithLatency()` checks TCP+HTTP `/schema` RTT |
+| [x] | Saved-host auto-failover (e.g., Tailscale fallback) & `Check connection` probe | CommaAuto | Yes | Yes | `resolveTargetHost()` falls back through `SavedCommaHost` entries; `probeWebrtcdWithLatency()` checks TCP+HTTP `/schema` RTT |
 | [x] | Wired USB AA & Wireless AA P2P coexistence | CommaAuto | Yes | Yes | `CommaDiscoveryManager` prioritizes SoftAP (`swlan*`/`ap*`) ahead of `wlan*`, excludes `p2p*`/cellular/VPN from `/24` scans; `NetworkCallback` drops `NET_CAPABILITY_INTERNET`/`NET_CAPABILITY_NOT_VPN` and preserves healthy streams on secondary link churn; surfaces `AA Topology` diagnostic |
-| [–] | Guided SSH key pairing & custom device runtime installer | CommaView | N/A | Out of scope | CommaAuto works directly with stock/fork `webrtcd` without installing custom device hooks |
+| [~] | Guided SSH key pairing & streaming setup | CommaView | N/A | Yes (beta) | **Not yet tested on a real comma.** `CommaControlActivity` makes a key, pins the comma's host key and starts `commaauto_stream.py`; every change is refused unless the comma reports it is parked |
+| [~] | Comma status, info, reboot, update check & metric units | CommaAuto | N/A | Yes (beta) | **Not yet tested on a real comma.** `DeviceProbe` checks the known address only; actions are a fixed list in `DeviceAction` |
 
 ---
 
@@ -85,9 +86,9 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 |---|---|---|---|---|---|
 | [x] | 4-Card Live Telemetry Details View + 2D G-Force Circle + PiP camera window | RiView | N/A | Yes | `DetailsDashboardView`: Steering (incl. 2D G-force circle), Longitudinal, Lead, Driver & Road cards (`LINK`, `TRIP`) |
 | [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), link quality grade & thermal badge | Both | Yes | Yes | `EXCELLENT`/`GOOD`/`FAIR`/`POOR` grading from `PeerConnection.getStats()` surfaced across HUD, Details, Drive tab & Browser |
-| [x] | Automatic Safety Event Detector & Manual Moment Bookmarking | CommaAuto | Yes (`★` / Fling Up) | Yes | Logs disengagements, critical alerts, blind-spot conflicts, hard braking, steer saturation, thermal warnings & manual bookmarks |
+| [x] | Automatic Safety Event Detector & Manual Moment Bookmarking | CommaAuto | Yes (`★`) | Yes | Logs disengagements, critical alerts, blind-spot conflicts, hard braking, steer saturation, thermal warnings & manual bookmarks |
 | [x] | Trip Analytics & Filterable Event Timeline (`TripHistoryActivity`) + CSV export | CommaAuto | N/A | Yes | `DriveSummaryChartView` 4 KPI cards + 7-trip chart, event filter pills, trip history & location-redacted CSV export |
-| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible on companion Drives tab and disconnected AA surface (with AA network topology hint) |
+| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible in Settings → Help and disconnected AA surface (with AA network topology hint) |
 | [x] | Support Diagnostics Bundle export | CommaView | N/A | Yes | `DiagnosticsBundleBuilder` creates redacted JSON support bundle via `ACTION_SEND` |
 
 ---
@@ -96,13 +97,13 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
 | [x] | Live Copy MP4 Recording (`MediaCodec` H.264 + `MediaMuxer`) | Both | Toggle | Yes | `HudVideoRecorder` (`lockHardwareCanvas`) encodes live camera + HUD Canvas directly to local MP4 with road & event metadata |
-| [x] | Instant HUD PNG Snapshots & `Pictures/CommaAuto` export | CommaAuto | Vertical Fling / Browser | Yes | `HudSnapshotCapturer` captures single-frame PNG overlays and JPEG frames (`/snapshot.jpg`) |
-| [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop REC` / `Stop Web` actions |
+| [x] | Instant HUD PNG Snapshots & `Pictures/CommaAuto` export | CommaAuto | Browser | Yes | `HudSnapshotCapturer` captures single-frame PNG overlays and JPEG frames (`/snapshot.jpg`) |
+| [x] | Foreground session service for background REC & Browser View | CommaAuto | N/A | Yes | `CommaForegroundService` (`dataSync`) with notification `Stop recording` / `Stop Browser view` actions |
 | [x] | Auto-record engaged drives & auto-star clips on logged safety events | CommaAuto | N/A | Yes | Auto-records above ~4 mph when engaged and protects event-tagged clips by starring automatically |
-| [x] | Clip & Snapshot Gallery (`RecordingsActivity`) with filters & interactive quota cap | Both | N/A | Yes | Async MP4/PNG thumbnails, **All / Starred / Events / Snaps** filter tabs, tap-to-cycle `2–16 GB` cap & export/share/delete |
+| [x] | Clip & Snapshot Gallery (`RecordingsActivity`) with filters & interactive quota cap | Both | N/A | Yes | Async MP4/PNG thumbnails, **All / Starred / With events / Snapshots** filters, `2–16 GB` storage limit & export/share/delete |
 | [x] | Quick Record & Bookmark toggles from Android Auto & Live View | Both | Yes | Yes | AA 4th `★` Bookmark star + `MapActionStrip` REC + `LiveViewActivity` buttons & double-tap |
 | [x] | Auto-prune oldest unstarred clips at configurable storage limit | Both | N/A | Yes | `ClipStore.enforceStorageLimit` protects starred clips |
-| [–] | Replay raw comma `rlog`/video segments downloaded via SSH | CommaView | N/A | Out of scope | Requires SSH access & runtime daemon on comma |
+| [~] | Browse & download drives from the comma | CommaView | N/A | Yes (beta) | **Not yet tested on a real comma.** `CommaDrivesActivity` reads sunnypilot's copyparty server, parked only; preview video plays in any video app, no `rlog` replay |
 
 ---
 
@@ -110,10 +111,10 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | Status | Feature | Source | Head Unit | Companion | Notes |
 |---|---|---|---|---|---|
 | [x] | Native Android Auto `CarAppService` (`NavigationTemplate` + `SurfaceCallback`) | CommaAuto | Yes | N/A | Drives factory Android Auto screens without AI boxes (`minCarApiLevel = 2`) |
-| [x] | Android Auto horizontal/vertical fling & pinch gestures | CommaAuto | Yes | N/A | Horizontal fling cycles HUD layout; vertical fling UP bookmarks & DOWN cycles camera; pinch toggles framing |
+| [–] | Android Auto surface gestures | CommaAuto | Removed | N/A | Android Auto only passes touches on to apps with a Pan button; every gesture has a button or a Setup row instead |
 | [x] | Coolwalk split-screen compact tile adaptation (alongside Spotify / media) | CommaAuto | Yes | N/A | Width-aware `hudScale` & `isCompactTile` layout stack Speed Limit below `MAX`, plus `720x688 Coolwalk Tile` preview in companion app |
 | [x] | Driving-safe 6-row Android Auto setup hierarchy | CommaAuto | Yes | N/A | 4 levels max (`Settings` 6 -> `Display` 6 -> `sunnypilot & Dashcam` 6 / `More HUD & Capture` 6) respecting Car App limits |
-| [x] | 4-Tab Companion UI (`Drive`, `Connect`, `HUD`, `Drives`) | CommaAuto | N/A | Yes | Sticky mirror preview, 5 HUD presets (incl. `Sunny`), `Save 20s` loop, Readiness check, Demo Scenario cycler, Audio Co-Pilot & 12 HUD toggles |
+| [x] | 4-tab phone app (`Drive`, `Library`, `Device`, `Settings`) | CommaAuto | N/A | Yes (beta) | One status line with the next step, grouped settings with a pinned preview for display options, 5 styles & 12 HUD toggles |
 | [x] | Settings, Saved Hosts & Places JSON Backup / Restore | CommaAuto | N/A | Yes | `SettingsBackupCodec` exports and restores complete app config (incl. v1 `audioSafetyChimes` migration) via clipboard or `ACTION_SEND` |
 | [x] | Fullscreen immersive phone/tablet `LiveViewActivity` with touch gestures | Both | N/A | Yes | Keep-screen-on viewer with `DetailsDashboardView` toggle, double-tap bookmark, swipe HUD cycle, `Snap` & `Save 20s` capture |
 | [x] | Android Picture-in-Picture (PiP) floating live HUD mode | RiView | N/A | Yes | Compact floating HUD via `isPipMode` (`onUserLeaveHint()` auto-enters PiP while connected) |

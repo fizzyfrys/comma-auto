@@ -1,19 +1,23 @@
 package ai.comma.auto.car
 
 import ai.comma.auto.CommaAutoApp
+import ai.comma.auto.model.ConnectionPhase
+import androidx.car.app.Screen
 import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.testing.TestCarContext
 import androidx.car.app.validation.HostValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -32,38 +36,63 @@ class CommaCarScreenTest {
 
         orchestrator.settingsRepo.setDemoUnlocked(true) // fullest templates: every row and action present
 
-        val mainScreen = CommaCarScreen(testCarContext, orchestrator)
-        val navTemplate = mainScreen.onGetTemplate()
-        assertTrue(navTemplate is NavigationTemplate)
-        val nav = navTemplate as NavigationTemplate
-        assertNotNull(nav.actionStrip)
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+
+        val nav = CommaCarScreen(testCarContext, orchestrator).onGetTemplate() as NavigationTemplate
         assertEquals(4, nav.actionStrip!!.actions.size)
-        assertNotNull(nav.mapActionStrip)
-        assertEquals(4, nav.mapActionStrip!!.actions.size)
+        assertEquals(3, nav.mapActionStrip!!.actions.size)
 
-        val settingsScreen = CommaCarSettingsScreen(testCarContext, orchestrator)
-        val listTemplate = settingsScreen.onGetTemplate()
-        assertTrue(listTemplate is ListTemplate)
-        val list = listTemplate as ListTemplate
-        assertEquals(6, list.singleList!!.items.size)
+        assertEquals(6, rows(CommaCarSettingsScreen(testCarContext, orchestrator)).size)
+        for (screen in listOf(
+            CommaCarDisplaySettingsScreen(testCarContext, orchestrator),
+            CommaCarMoreSettingsScreen(testCarContext, orchestrator),
+            CommaCarSunnypilotScreen(testCarContext, orchestrator),
+            CommaCarSoundScreen(testCarContext, orchestrator),
+        )) {
+            assertTrue("${screen.javaClass.simpleName} has too many rows", rows(screen).size in 1..6)
+        }
+        val status = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
+        assertEquals(listOf("Reconnect"), status.pane.actions.map { it.title.toString() })
+    }
 
-        val displaySettingsScreen = CommaCarDisplaySettingsScreen(testCarContext, orchestrator)
-        val displayTemplate = displaySettingsScreen.onGetTemplate()
-        assertTrue(displayTemplate is ListTemplate)
-        val displayList = displayTemplate as ListTemplate
-        assertEquals(6, displayList.singleList!!.items.size)
+    private fun rows(screen: Screen): List<Row> =
+        (screen.onGetTemplate() as ListTemplate).singleList!!.items.map { it as Row }
 
-        val moreSettingsScreen = CommaCarMoreSettingsScreen(testCarContext, orchestrator)
-        val moreTemplate = moreSettingsScreen.onGetTemplate()
-        assertTrue(moreTemplate is ListTemplate)
-        val moreList = moreTemplate as ListTemplate
-        assertEquals(6, moreList.singleList!!.items.size)
+    @Test
+    fun saveClipAndReconnectAppearOnlyWhenTheyCanWork() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        val screen = CommaCarScreen(carContext, orchestrator)
+        fun template() = screen.onGetTemplate() as NavigationTemplate
+        fun buttons() = template().actionStrip!!.actions.size to template().mapActionStrip!!.actions.size
+        fun titles() = template().actionStrip!!.actions.mapNotNull { it.title?.toString() }
 
-        val sunnypilotScreen = CommaCarSunnypilotScreen(testCarContext, orchestrator)
-        val sunnypilotTemplate = sunnypilotScreen.onGetTemplate()
-        assertTrue(sunnypilotTemplate is ListTemplate)
-        val sunnypilotList = sunnypilotTemplate as ListTemplate
-        assertEquals(6, sunnypilotList.singleList!!.items.size)
+        assertEquals(3 to 3, buttons())
+        assertEquals(listOf("Camera", "Setup"), titles())
+
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+        assertEquals(4 to 3, buttons())
+
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        assertEquals(4 to 2, buttons())
+        orchestrator.cycleCameraMode()
+        assertEquals(listOf("Camera", "Setup"), titles())
+    }
+
+    @Test
+    fun rareSettingsNeedAParkedCar() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        assertTrue(rows(CommaCarMoreSettingsScreen(carContext, orchestrator)).all { it.onClickDelegate!!.isParkedOnly })
+        assertTrue(rows(CommaCarSoundScreen(carContext, orchestrator)).last().onClickDelegate!!.isParkedOnly)
+    }
+
+    /** Looking after the comma belongs on the phone. */
+    @Test
+    fun carScreensCannotManageTheComma() {
+        val source = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "app/src/main/java/ai/comma/auto/car") }.first { it.isDirectory }
+        val offenders = source.walkTopDown().filter { it.isFile }.filter { "ai.comma.auto.device" in it.readText() || "deviceTools" in it.readText() }
+        assertEquals(emptyList<String>(), offenders.map { it.name }.toList())
     }
 
     /** Android Auto counts a changed row title as a new screen and allows only five, so titles must not hold values. */
@@ -76,9 +105,8 @@ class CommaCarScreenTest {
             CommaCarDisplaySettingsScreen(carContext, orchestrator),
             CommaCarMoreSettingsScreen(carContext, orchestrator),
             CommaCarSunnypilotScreen(carContext, orchestrator),
-        ).map { screen ->
-            (screen.onGetTemplate() as ListTemplate).singleList!!.items.map { (it as androidx.car.app.model.Row).title.toString() }
-        }
+            CommaCarSoundScreen(carContext, orchestrator),
+        ).map { screen -> rows(screen).map { it.title.toString() } }
         val before = titles()
         orchestrator.cyclePreset()
         orchestrator.cycleCameraMode()
@@ -94,19 +122,19 @@ class CommaCarScreenTest {
         val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
         val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
         fun actions() = (CommaCarScreen(carContext, orchestrator).onGetTemplate() as NavigationTemplate).actionStrip!!.actions.size
-        fun rows() = (CommaCarSettingsScreen(carContext, orchestrator).onGetTemplate() as ListTemplate).singleList!!.items.size
+        fun rows() = rows(CommaCarSettingsScreen(carContext, orchestrator)).size
 
         orchestrator.setDemoUnlocked(false)
         assertEquals(3, actions())
-        assertEquals(5, rows())
+        assertEquals(4, rows())
 
         orchestrator.setDemoUnlocked(true)
         assertTrue(orchestrator.currentSettings().demoMode)
-        assertEquals(4, actions())
+        assertEquals(3, actions())
         assertEquals(6, rows())
 
         orchestrator.setDemoUnlocked(false)
         assertFalse(orchestrator.currentSettings().demoMode)
-        assertEquals(3, actions())
+        assertEquals(4, rows())
     }
 }

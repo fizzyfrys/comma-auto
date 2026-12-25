@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/recordingsRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -51,70 +52,61 @@
         android:id="@+id/progressStorageQuota"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_marginBottom="4dp"
+        android:contentDescription="@string/desc_storage_used"
         android:max="100"
         android:progress="0"
         app:indicatorColor="@color/comma_green_muted"
         app:trackColor="@color/comma_surface_elevated"
         app:trackCornerRadius="4dp" />
 
-    <LinearLayout
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnStorageLimit"
+        style="@style/Widget.CommaAuto.Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/filterGroup"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
-        android:orientation="horizontal">
+        android:layout_marginBottom="8dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
 
-        <com.google.android.material.button.MaterialButton
+        <com.google.android.material.chip.Chip
             android:id="@+id/btnFilterAll"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:minHeight="38dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
+            android:checked="true"
             android:text="@string/filter_all"
-            android:textSize="11sp" />
+            app:chipMinTouchTargetSize="48dp" />
 
-        <com.google.android.material.button.MaterialButton
+        <com.google.android.material.chip.Chip
             android:id="@+id/btnFilterStarred"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:minHeight="38dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
             android:text="@string/filter_starred"
-            android:textSize="11sp" />
+            app:chipMinTouchTargetSize="48dp" />
 
-        <com.google.android.material.button.MaterialButton
+        <com.google.android.material.chip.Chip
             android:id="@+id/btnFilterEvents"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:minHeight="38dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
             android:text="@string/filter_events"
-            android:textSize="11sp" />
+            app:chipMinTouchTargetSize="48dp" />
 
-        <com.google.android.material.button.MaterialButton
+        <com.google.android.material.chip.Chip
             android:id="@+id/btnFilterSnaps"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:minHeight="38dp"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
             android:text="@string/filter_snaps"
-            android:textSize="11sp" />
-    </LinearLayout>
+            app:chipMinTouchTargetSize="48dp" />
+    </com.google.android.material.chip.ChipGroup>
 
     <TextView
         android:id="@+id/txtEmptyState"

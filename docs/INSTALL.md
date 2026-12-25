@@ -46,7 +46,7 @@ If the download is a `.zip`, open it and use the APK inside. Runs older than 30 
    python3 /tmp/commaauto_stream.py start
    ```
 
-3. **First time only: pair your phone.** The script prints a QR code. Scan it with the phone's camera app and tap **Pair** in CommaAuto. If it won't scan, type the access key on the **Connect** tab.
+3. **First time only: pair your phone.** The script prints a QR code. Scan it with the phone's camera app and tap **Pair** in CommaAuto. If it won't scan, type the access key on the **Device** tab, under **Connection**.
 
 If it prints **Not started**, your version isn't supported and nothing was changed. Please open an issue with the message.
 
@@ -59,6 +59,21 @@ python3 /tmp/commaauto_stream.py autostart on
 ```
 
 You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
+
+### Beta: do step 2 from the app
+
+> Not yet tested on a real comma. If anything goes wrong, use the commands above.
+
+The app can do this over SSH, without a computer. Turn on SSH on the comma as above, turn the car **off**, and put the phone and comma on the same network.
+
+1. In the app, open **Device**, type the comma's IP address and tap **Connect**. A parked comma isn't streaming yet, so no picture appears.
+2. Under **Beta**, open **Set up and manage** and tap **Make a key**. Add that key to your [GitHub account](https://github.com/settings/keys), then enter your GitHub username again in the comma's SSH settings.
+3. Tap **Connect**. The app shows the comma's fingerprint. Only accept it on your own Wi-Fi or hotspot.
+4. Tap **Start streaming**. The app pairs itself, so there is no code to scan. After the parked test you can also **Turn on autostart**.
+
+The same screen shows the comma's software, storage and temperature, and can check for updates, reboot it, or switch it between miles and kilometres. The comma refuses every change unless it reports that the car is off.
+
+The key gives full access to your comma. If you lose the phone, remove the key from GitHub, then enter your username on the comma again.
 
 ## 3. Put the phone and comma on the same network
 
@@ -82,8 +97,8 @@ This lets any app you install yourself appear in Android Auto, so only install a
 
 Stay parked and start the car:
 
-1. Open CommaAuto on the phone, go to **Connect** and tap **Auto-Scan LAN**.
-2. The road camera should appear within a few seconds. If the scan finds nothing, look up the comma's IP address again (it changes when it joins your hotspot), type it in and tap **Save & Connect**.
+1. Open CommaAuto on the phone, go to **Device** and tap **Find my comma**.
+2. The road camera should appear within a few seconds. If the scan finds nothing, look up the comma's IP address again (it changes when it joins your hotspot), type it in and tap **Connect**.
 3. Open **CommaAuto** on the car screen.
 
 ## Who can see what
@@ -93,7 +108,7 @@ Stay parked and start the car:
 | **Video and data from the comma** | Only paired phones. Encrypted. The key itself is never sent over the network. |
 | **Driver camera** | Off. Only you can [turn it on](#driver-camera-and-microphone), on the comma. |
 | **Microphone** | Off. Only you can [turn it on](#driver-camera-and-microphone), on the comma. |
-| **Control of the car** | None. The app can only choose the camera and picture quality. |
+| **Control of the car** | None. The app can only choose the camera and picture quality. If you set up the [beta SSH option](#beta-do-step-2-from-the-app), it can also reboot the comma and make a few other changes listed there, but only while the car is off. |
 | **Browser View** | Off until you turn it on. It needs the key in its address, but plain web pages aren't encrypted, so use it only on your own hotspot. |
 
 These limits cover CommaAuto's stream. Three other things on the comma are worth checking in its own Settings:
@@ -117,7 +132,7 @@ Both are off until you run a command on the comma. The app can't turn them on, a
 
 - **Turning on** needs the car off. It stays on, even after a reboot, until you turn it off.
 - **Turning off** works at any time and disconnects anyone watching or listening.
-- **In the app**, **Driver** joins the camera choices, and **Listen to the comma's microphone** appears on the **Connect** tab. Listening stops when you leave the app or lock the phone. The driver camera goes back to Auto once the app has closed.
+- **In the app**, **Driver** joins the camera choices, and **Listen to the comma's microphone** appears on the **Device** tab. Listening stops when you leave the app or lock the phone. The driver camera goes back to Auto once the app has closed.
 - **Use headphones** when listening inside the car. Otherwise the comma hears your phone and it echoes.
 - While you view the driver camera, app recordings and Browser View show it too, but Browser View can't switch to it. Sound is never recorded by the app.
 
@@ -128,7 +143,7 @@ Tell your passengers. In many places, listening to or recording people without t
 Every build, including the one from GitHub Actions, has a hidden demo mode with simulated driving data.
 
 1. Open the app and quickly tap the **CommaAuto** title at the top **seven times**. The demo starts straight away.
-2. On the **Connect** tab, use **Demo Scenario** to switch between highway, sunnypilot and city driving.
+2. In **Settings → Help**, use **Demo drive** to switch between highway, sunnypilot and city driving.
 3. To see it on a car screen, do step 4 above and open CommaAuto in Android Auto. No car? Use the [desktop head unit](ANDROID_AUTO_SETUP.md#4-test-indoors-with-desktop-head-unit-dhu).
 
 Tap the title seven more times to turn the demo off and hide it again.
@@ -139,7 +154,7 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 
 | What you see | What to do |
 |---|---|
-| Scan finds nothing | The car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Save & Connect**. |
+| Scan finds nothing | The car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Connect**. |
 | It worked yesterday | The comma probably rebooted. Repeat step 2 with the car off, or turn on autostart. |
 | "Needs an access key" or "access key is wrong" | Pair again: run `start` on the comma and scan the code. |
 | "Did not prove it has your access key" | The app reached something that isn't your paired comma. Check the IP address. |
@@ -148,7 +163,7 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 | A short gap every five minutes | Normal: newer openpilot versions end a stream after five minutes and the app reconnects. |
 | The road camera never switches to wide | Normal on openpilot `release3` and sunnypilot 0.11 while connected. Pick the camera yourself and the app reconnects with it. |
 | Not on the car screen | Repeat step 4, including reconnecting the phone. |
-| "App not installed" when updating | GitHub Actions builds are signed with a different key each time unless [signing is set up](#keep-the-same-signature-between-builds). In the **HUD** tab, use **Backup / Restore Settings JSON** to export your settings, uninstall the old app, install the new one, then use **Restore from Pasted JSON** and pair again. Uninstalling deletes recordings and trips stored in the app, so export those first. |
+| "App not installed" when updating | GitHub Actions builds are signed with a different key each time unless [signing is set up](#keep-the-same-signature-between-builds). In **Settings → Backup**, share or copy a backup, uninstall the old app, install the new one, then use **Restore from pasted text** and pair again. Uninstalling deletes recordings and trips stored in the app, so export those first. |
 
 ## Stop or remove everything
 

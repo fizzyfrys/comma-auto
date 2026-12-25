@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/tripHistoryRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/comma_bg"
@@ -34,101 +35,11 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnExportGpx"
+            android:id="@+id/btnExport"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/action_export_gpx"
-            android:textColor="@color/comma_cyan"
-            android:textSize="11sp"
-            app:strokeColor="@color/comma_border" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnExportTripsCsv"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/action_export_csv"
-            android:textSize="11sp"
-            app:strokeColor="@color/comma_border" />
-    </LinearLayout>
-
-    <ai.comma.auto.ui.DriveSummaryChartView
-        android:id="@+id/driveSummaryChart"
-        android:layout_width="match_parent"
-        android:layout_height="196dp"
-        android:layout_marginBottom="10dp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnEventFilterAll"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/filter_all"
-            android:textSize="11sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnEventFilterBookmarks"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/filter_bookmarks"
-            android:textSize="11sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnEventFilterDisengages"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/filter_disengages"
-            android:textSize="11sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnEventFilterSafety"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/filter_safety"
-            android:textSize="11sp" />
+            android:layout_height="wrap_content"
+            android:text="@string/action_export" />
     </LinearLayout>
 
     <ScrollView
@@ -141,13 +52,19 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <ai.comma.auto.ui.DriveSummaryChartView
+                android:id="@+id/driveSummaryChart"
+                android:layout_width="match_parent"
+                android:layout_height="216dp"
+                android:layout_marginBottom="10dp" />
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingBottom="6dp"
                 android:text="@string/section_model_showdown"
-                android:textColor="@color/comma_cyan"
-                android:textSize="14sp"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <LinearLayout
@@ -170,20 +87,60 @@
                     android:layout_weight="1"
                     android:text="@string/section_event_timeline"
                     android:textColor="@color/comma_text_primary"
-                    android:textSize="14sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnClearEvents"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
+                    android:layout_height="wrap_content"
                     android:text="@string/action_clear"
                     android:textColor="@color/comma_text_secondary"
-                    android:textSize="11sp" />
+                    android:textSize="14sp" />
             </LinearLayout>
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/eventFilterGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/btnEventFilterAll"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="@string/filter_all"
+                    app:chipMinTouchTargetSize="48dp" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/btnEventFilterBookmarks"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/filter_bookmarks"
+                    app:chipMinTouchTargetSize="48dp" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/btnEventFilterDisengages"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/filter_disengages"
+                    app:chipMinTouchTargetSize="48dp" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/btnEventFilterSafety"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/filter_safety"
+                    app:chipMinTouchTargetSize="48dp" />
+            </com.google.android.material.chip.ChipGroup>
 
             <LinearLayout
                 android:id="@+id/eventsContainer"
@@ -198,7 +155,7 @@
                 android:paddingBottom="6dp"
                 android:text="@string/section_recent_trips"
                 android:textColor="@color/comma_text_primary"
-                android:textSize="14sp"
+                android:textSize="16sp"
                 android:textStyle="bold" />
 
             <LinearLayout

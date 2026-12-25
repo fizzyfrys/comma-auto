@@ -63,7 +63,7 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
   2. Switch to **CommaAuto** from the Android Auto launcher dock.
   3. **No Navigation Hijack**: CommaAuto intentionally does **not** call `NavigationManager.navigationStarted()`, so Maps or Waze keeps active turn-by-turn routing focus, continues speaking voice turns through car speakers, and displays Android Auto **Heads-Up Turn Notifications (HUN)** at the top of the screen over CommaAuto!
   4. **Instant App Switching**: `CommaCarSession` keeps your WebRTC stream running in the background (`onCreate`/`onDestroy`, not tore down on `onStop` tab switches), so flipping back and forth between Google Maps / Waze and CommaAuto is instantaneous.
-- **Alternative 1 (comma `navd` on HUD)**: Share any pin from **Google Maps -> Share -> CommaAuto** (supports `maps.app.goo.gl` short links and `geo:` URIs) or tap **Navigate** in the companion app to push destinations directly to comma `navd` — CommaAuto renders 3D AR turn chevrons, next-turn banners, lane guidance, and optional spoken phone TTS prompts directly on the HUD.
+- **Alternative 1 (comma `navd` on HUD)**: Share any pin from **Google Maps -> Share -> CommaAuto** (supports `maps.app.goo.gl` short links and `geo:` URIs) or tap **Destinations** in the companion app to push destinations directly to comma `navd` — CommaAuto renders 3D AR turn chevrons, next-turn banners, lane guidance, and optional spoken phone TTS prompts directly on the HUD.
 - **Alternative 2 (Phone/Tablet Dual Screen)**: Leave Google Maps or Waze fullscreen on the car's Android Auto head unit and run CommaAuto on your mounted phone in **Live View** (`Details` 4-card dashboard or floating **Picture-in-Picture** over Maps on the phone).
 
 ---
@@ -72,22 +72,24 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 
 ### On the Android Auto Head Unit
 Adapts to `800x480`, `1280x720`, widescreen head units, and Coolwalk split-screen tiles:
-- **Top `ActionStrip` (4 actions)**:
-  - `Cam: Auto / Road / Wide` — In `Auto`, switches to `wideRoad` below 22 mph (10 m/s) or in legacy Experimental Mode, and back to `road` above 34 mph (15 m/s).
-  - `Demo / Live` (only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked) — Toggle between Demo Simulation Mode and live comma streaming.
-  - `Setup` — Driving-safe 3-level hierarchy respecting Android Auto's 6-row cap:
-    - **Level 1 (`CommaCarSettingsScreen`, 6 rows)**: Connection status (`REC`/`STALE` tags), Reconnect/Scan, Demo toggle (when unlocked), Camera mode, Display & HUD submenu, Metric/Imperial units.
-    - **Level 2 (`CommaCarDisplaySettingsScreen`, 6 rows)**: Path theme, HUD layout (`Full` / `Detailed` / `Minimal`), Speed Limit sign style (`Auto` / `US MUTCD` / `Canada MAX` / `EU Vienna` / `Off`), Video framing (`Fill Screen` / `Full Camera`), Night dimming, `More HUD & Capture…`.
-    - **Level 3 (`CommaCarMoreSettingsScreen`, 6 rows)**: openpilot generation (`1.0+` / `Legacy`), Lead indicator (`Chevron` / `Box`), Telemetry pills toggle, **Safety Chimes** toggle, **Record Live Copy** toggle, and **Browser View** LAN HTTP toggle.
-  - **`★` Bookmark (4th icon-only action)**: Instantly logs a time-stamped bookmark (and clip marker if recording) with a HUD toast confirmation.
-- **Side `MapActionStrip` (4 floating icons)**:
-  - **Palette**: Cycles path theme (`1.0 Autospeed`, `Stock Green`, `Sunny Cyan`, `Dragon Rainbow`).
-  - **Layout**: Cycles HUD density (`Full` -> `Detailed` -> `Minimal`).
-  - **Record (`ic_record`)**: Starts or stops **Live Copy MP4** recording directly on your phone.
-  - **Reconnect**: Immediately re-scans LAN interfaces and reconnects to `webrtcd`.
-- **Head-Unit Surface Gestures**: Horizontal fling cycles HUD layout; vertical fling **UP** bookmarks a moment; vertical fling **DOWN** cycles camera stream; pinch toggles framing.
+- **Top buttons**:
+  - **Mark** (star): saves the moment in your events, and in the clip if recording.
+  - **Save clip**: saves the last 20 seconds. Shown only when **Keep the last 20 s ready to save** is on.
+  - **Camera**: switches between automatic, road and wide. Automatic uses `wideRoad` below 22 mph (10 m/s) and goes back to `road` above 34 mph (15 m/s).
+  - **Setup**: at most six rows per screen, which is Android Auto's limit while driving.
+    - **Status**: connection, address and software, with **Reconnect**.
+    - **Display**: style, layout, path colour and speed limit sign. **Extra HUD items** holds the sunnypilot parts, time to the car ahead and connection details. **More** holds framing, night dimming, openpilot version and lead marker, which can only be changed while parked.
+    - **Sound and recording**: alert sounds, keeping the last 20 seconds, and Browser view (parked only).
+    - **Use km/h**.
+    - **Demo mode** and **Demo drive**, only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked.
+- **Side buttons**: **Layout**, **Record**, and **Reconnect** while there is no connection.
+- Looking after the comma itself is only possible on the phone.
 
 ### On the Companion Phone / Tablet App
-- **Drive Tab & Live View**: Tap the live preview or quick-action buttons (`★ Mark`, `Snapshot`, `Record`, `Live View`, `Details`, `Gallery`, `Browser`, `Navigate`, `Home`/`Work`). Double-tap in `LiveViewActivity` bookmarks a moment and horizontal swipe cycles HUD layout.
-- **Connect, Presets & JSON Backup**: Save named comma hosts with optional **auto-failover** (e.g., Tailscale fallback) + `Test Link` `/schema` RTT probe; apply one-tap **HUD Presets** (`Highway`, `Pro`, `Stealth`, `City`), overspeed tolerance (`+0/+5/+10/+15`), 9-section HUD toggles, and full Settings/Hosts/Places JSON Backup & Restore.
-- **Analytics, Event Timeline & Gallery (`TripHistoryActivity` & `RecordingsActivity`)**: View weekly/lifetime stats, 7-trip engagement bar chart, safety event timeline (disengages, blind-spot conflicts, hard brakes, bookmarks) with CSV export, and browse MP4 clips or PNG snapshots (**All / Starred / Events / Snaps**).
+> **Beta: not yet tested on a real comma.** This covers the four-tab layout and everything that manages the comma.
+
+- **Drive**: the preview (tap it for Live view), one status line, and `Record`, `Mark` and `Save last 20 s`. Tap the status line for the connection checks. `Live view`, `Details`, `Snapshot`, Browser view and `Destinations` are under **⋮**. In Live view, a double tap marks a moment and a swipe changes the layout.
+- **Library**: clips, snapshots, trips and events, and where you parked.
+- **Device**: whether the comma is streaming, the connection, the access key and saved addresses. Its beta area has the drives on the comma and **Set up and manage**.
+- **Settings**: display, sounds, recording, units, privacy, backup and help.
+- **Analytics, Event Timeline & Gallery (`TripHistoryActivity` & `RecordingsActivity`)**: View weekly/lifetime stats, 7-trip engagement bar chart, safety event timeline (disengages, blind-spot conflicts, hard brakes, bookmarks) with CSV export, and browse MP4 clips or PNG snapshots (**All / Starred / With events / Snapshots**).

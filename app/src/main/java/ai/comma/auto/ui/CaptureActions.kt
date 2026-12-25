@@ -1,0 +1,104 @@
+package ai.comma.auto.ui
+
+import ai.comma.auto.R
+import ai.comma.auto.model.CameraMode
+import ai.comma.auto.service.CommaConnectionOrchestrator
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+
+/** Actions shared by several screens. */
+
+internal fun Context.toast(@StringRes message: Int, vararg args: Any) {
+    Toast.makeText(this, getString(message, *args), Toast.LENGTH_SHORT).show()
+}
+
+internal fun Context.countText(@PluralsRes name: Int, count: Int): String =
+    resources.getQuantityString(name, count, count)
+
+internal fun Context.toggleRecording(orchestrator: CommaConnectionOrchestrator, notifications: NotificationPrompt) {
+    val wasRecording = orchestrator.isRecording()
+    val started = orchestrator.toggleRecording()
+    toast(
+        when {
+            wasRecording -> R.string.msg_recording_stopped
+            started -> R.string.msg_recording_started
+            else -> R.string.msg_recording_failed
+        },
+    )
+    if (started) notifications.askOnce()
+}
+
+internal fun Context.toggleBrowserView(orchestrator: CommaConnectionOrchestrator, notifications: NotificationPrompt) {
+    val url = orchestrator.toggleBrowserView()
+    val message = if (url != null) getString(R.string.msg_browser_on_fmt, url) else getString(R.string.msg_browser_off)
+    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    if (url != null) notifications.askOnce()
+}
+
+/** Returns the dialog offering to turn the buffer on, or null when there was a buffer to save from. */
+internal fun Context.saveLastSeconds(
+    orchestrator: CommaConnectionOrchestrator,
+    reason: String,
+    onChanged: () -> Unit,
+): AlertDialog? {
+    if (orchestrator.currentSettings().dashcamLoopBuffer) {
+        orchestrator.saveDashcamLoopClipAsync(reason) { clip ->
+            if (clip != null) toast(R.string.msg_loop_saved_fmt, clip.durationSec) else toast(R.string.msg_loop_empty)
+            onChanged()
+        }
+        return null
+    }
+    return MaterialAlertDialogBuilder(this)
+        .setTitle(R.string.loop_off_title)
+        .setMessage(R.string.loop_off_message)
+        .setNegativeButton(R.string.action_cancel, null)
+        .setPositiveButton(R.string.loop_off_confirm) { _, _ ->
+            orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+            toast(R.string.msg_loop_on)
+            onChanged()
+        }
+        .show()
+}
+
+/** The driver camera is listed only while the comma's owner allows it there. */
+internal fun Context.showCameraChoices(orchestrator: CommaConnectionOrchestrator, onChanged: () -> Unit): AlertDialog {
+    val driverAllowed = orchestrator.uiState.snapshot().driverCameraAllowed
+    return showChoices(
+        R.string.label_camera,
+        CameraMode.entries.filter { it != CameraMode.DRIVER || driverAllowed },
+        orchestrator.currentSettings().cameraMode,
+        { getString(it.labelRes) },
+    ) {
+        orchestrator.setCameraMode(it)
+        onChanged()
+    }
+}
+
+internal fun Context.showStorageLimitChoices(orchestrator: CommaConnectionOrchestrator, onChanged: () -> Unit): AlertDialog {
+    val current = orchestrator.currentSettings().recordingStorageLimitGb
+    return showChoices(
+        R.string.label_storage_limit,
+        STORAGE_LIMITS_GB.including(current),
+        current,
+        { getString(R.string.storage_limit_fmt, it) },
+    ) { picked ->
+        orchestrator.updateSettings { it.copy(recordingStorageLimitGb = picked) }
+        onChanged()
+    }
+}
+
+internal fun Context.shareText(text: String, @StringRes subject: Int) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, getString(subject))
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    startActivity(Intent.createChooser(intent, getString(subject)))
+}
+
+private val STORAGE_LIMITS_GB = listOf(2, 4, 8, 16)

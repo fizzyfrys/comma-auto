@@ -18,7 +18,7 @@ Stream live `webrtcd` H.264 video and 20 Hz `cereal` telemetry directly from you
 - **Native Android Auto `NavigationTemplate`** (`minCarApiLevel = 2`) with Coolwalk split-screen tile adaptation alongside Spotify/media.
 - **3 HUD layouts** (`Full`, `Detailed`, `Minimal`) and **5 one-tap presets** (`Highway`, `Pro`, `Sunny`, `Stealth`, `City`).
 - **12 toggleable HUD sections** including road name tab, regional speed-limit signs (`US` / `CA` / `EU`), torque/lane-guard arc, confidence ball, turn-by-turn nav chevrons, 2D G-force meter, compass, live trip strip, sunnypilot pills, Blendful ribbon, and closing-rate TTC.
-- **Automatic speed-based camera switching** (`wideRoad` in town, `road` on highway), night dimming (`Auto` / `Day` / `Night`), and head-unit touch gestures (horizontal fling = HUD layout, vertical fling up = `★` bookmark, down = camera cycle, pinch = framing).
+- **Automatic speed-based camera switching** (`wideRoad` in town, `road` on highway), and night dimming (`Auto` / `Day` / `Night`).
 
 ### sunnypilot Support
 Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — zero extra setup required:
@@ -35,7 +35,7 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 | **Fused GPS & Speed Limit** | Uses sunnypilot's fused GPS stream and car-reported speed limit when available | `gpsLocationSP`, `carStateSP` |
 
 ### Unique Companion & Safety Features
-- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save 20s` export to starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
+- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save last 20 s` export to starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
 - **Voice Co-Pilot Mode (`Off` / `Chimes` / `Voice Co-Pilot`)** — Speaks concise alerts (`"Green light"`, `"Closing fast, 2.4 seconds"`, `"Road edge blocking lane change"`, `"Steering paused"`) via Android TTS alongside critical alerts and turn-by-turn prompts.
 - **Live Ride Comfort Score (0–100)** — Deterministic smoothness score (`SMOOTH` / `STEADY` / `FIRM` / `ROUGH`) derived from longitudinal/lateral jerk, steering rate spikes, hard braking, and lateral saturation.
 - **Driving Model Showdown** — Ranks openpilot/sunnypilot models side-by-side in **Trip Analytics** and Cockpit v3 by miles driven, assisted %, MADS %, comfort score, and disengagements per 100 mi.
@@ -46,8 +46,13 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 - **Browser View Cockpit v3** — Local LAN HTTP/MJPEG dashboard (port `8088`) with sunnypilot/Comfort cards, Model Showdown, offline `<canvas>` GPS route trace, `/api/models`, `/api/routes`, `/api/trip.gpx`, and 13 remote quick actions.
 
 ### Android Auto & Phone Companion
-- **4-Tab Phone Hub** (`Drive`, `Connect`, `HUD`, `Drives`) with sticky mirror preview (`800×480`, `1280×720`, `720×688 Coolwalk Tile`) and Day/Night preview switcher.
-- **Fullscreen Live View & PiP** with `DetailsDashboardView` 4-card telemetry grid, double-tap bookmark, swipe layout cycling, `Snap`, and `Save 20s`.
+- **Four tabs on the phone** (*Beta: not yet tested on a real comma*):
+  - **Drive**: live preview, one status line, `Record`, `Mark` and `Save last 20 s`.
+  - **Library**: clips, snapshots, trips and events.
+  - **Device**: the connection, and the comma itself.
+  - **Settings**: display, sounds, recording, units, privacy, backup and help.
+- **Comma management** (*Beta: not yet tested on a real comma*): browse and download drives (sunnypilot with copyparty on), set up streaming over SSH without a computer, see software, storage and temperature, and reboot. The comma itself refuses changes unless the car is off. The app has no way to turn on the driver camera or microphone, or to change any driving setting.
+- **Fullscreen Live View & PiP** with `DetailsDashboardView` 4-card telemetry grid, double-tap bookmark, swipe layout cycling, `Snap`, and `Save last 20 s`.
 - **Foreground Session Protection** (`CommaForegroundService`) keeps Live Copy MP4 recording and LAN Browser View alive in the background.
 - **Privacy-First Local Storage** — Saved-host failover (e.g. Tailscale), `/schema` link latency probe, JSON backup/restore (with v1 migration), CSV/GPX exports, and redacted diagnostics bundles.
 
@@ -79,7 +84,7 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 **[Step-by-step install guide →](docs/INSTALL.md)**
 
 1. **Install the app** on an Android 10+ phone.
-2. **Start streaming on the comma** with one script and scan its QR code to pair. It changes no openpilot files. Experimental: read the guide's safety notes first.
+2. **Start streaming on the comma** with one script and scan its QR code to pair. It changes no openpilot files. Experimental: read the guide's safety notes first. *Beta:* the app can also [do this step for you](docs/INSTALL.md#beta-do-step-2-from-the-app).
 3. **Join the same network**, usually by connecting the comma to your phone's hotspot.
 4. **Allow the app in Android Auto** and open it in the car.
 
@@ -104,6 +109,7 @@ No comma to hand? Tap the app title seven times for the [hidden demo mode](docs/
 ```text
 app/src/main/java/ai/comma/auto/
 ├── car/          # Native Android Auto CarAppService, SurfaceRenderer & 6-row screens
+├── device/       # Status check, drive downloads and parked-only SSH actions (beta)
 ├── discovery/    # Subnet/gateway auto-discovery & AA network topology inspector
 ├── math/         # 3D-to-2D camera projection & lead chevron/box geometry
 ├── model/        # OpenpilotUiState, snapshots, sunnypilot structs, presets & enums

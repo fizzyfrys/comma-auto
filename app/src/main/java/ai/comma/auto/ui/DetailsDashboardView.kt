@@ -1,5 +1,6 @@
 package ai.comma.auto.ui
 
+import ai.comma.auto.R
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.LateralSteeringMode
 import ai.comma.auto.model.LinkQualityGrade
@@ -24,12 +25,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * RiView-inspired 4-card live telemetry dashboard with mini PiP road camera window:
- * - STEERING (mode badge, target/actual deg, rate/torque/lat accel, -360..+360 scale, 10s trace)
- * - LIVE CAMERA (embedded PiP view via OpenpilotCanvasRenderer)
- * - LONGITUDINAL (cmd/actual accel, pedals, personality/source, 10s trace)
- * - LEAD (distance, 0..3s gap bar, rel speed, lead speed, RADAR/VISION chip)
- * - DRIVER & ROAD (DM awareness, model confidence, 4 lane line bars, road edges, CPU/MEM/DISK/PWR/CAL/GEAR)
+ * Live driving details in cards, with a small road camera:
+ * - Steering: target and actual angle, rate, torques, side acceleration, 10 s trace, G-force, wheel angle
+ * - Speed control: requested and actual acceleration, pedals, profile, 10 s trace
+ * - Car ahead: distance, time gap, speeds, time to reach, second car
+ * - Driver and road: attention, model confidence, lane lines, device health, link, model, comfort, trip
  */
 class DetailsDashboardView @JvmOverloads constructor(
     context: Context,
@@ -43,6 +43,10 @@ class DetailsDashboardView @JvmOverloads constructor(
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
+    private val labels = HashMap<Int, String>()
+
+    /** Replaced in tests, where the platform cannot measure text. */
+    internal var textWidth: (String, Paint) -> Float = { value, paint -> paint.measureText(value) }
     private val tracePath = Path()
     private val clipPath = Path()
     private val typefaceBold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -81,7 +85,17 @@ class DetailsDashboardView @JvmOverloads constructor(
         val orch = orchestrator ?: return
         val snap = orch.uiState.snapshot()
         val videoBmp = orch.currentVideoBitmap()
-        renderSnapshot(canvas, width.toFloat(), height.toFloat(), snap, videoBmp)
+        canvas.drawColor(BG_COLOR)
+        canvas.save()
+        canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
+        renderSnapshot(
+            canvas,
+            (width - paddingLeft - paddingRight).toFloat(),
+            (height - paddingTop - paddingBottom).toFloat(),
+            snap,
+            videoBmp,
+        )
+        canvas.restore()
     }
 
     fun renderSnapshot(
@@ -104,54 +118,64 @@ class DetailsDashboardView @JvmOverloads constructor(
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = 0xFFFFFFFF.toInt()
         textPaint.textSize = min(w, h) * 0.06f
-        canvas.drawText(if (snap.isConnected) "Data paused" else "Not connected", w / 2f, h / 2f, textPaint)
+        canvas.drawText(text(if (snap.isConnected) R.string.dash_paused else R.string.dash_not_connected), w / 2f, h / 2f, textPaint)
     }
 
+    /**
+     * Every size below is a multiple of the unit u. The unit is chosen so that the tallest card fits its row
+     * and the widest line fits its card, so nothing can overlap or leave a card at any view size. Spare
+     * height goes to the charts and to wider line spacing.
+     */
     private fun drawCards(canvas: Canvas, w: Float, h: Float, snap: OpenpilotUiSnapshot, videoBmp: Bitmap?) {
         canvas.drawColor(BG_COLOR)
         if (w <= 0f || h <= 0f) return
 
         val pad = min(w, h) * 0.024f
         val gap = pad * 0.7f
-        val landscape = w >= h * 1.15f
+        val maxUnit = MAX_UNIT * max(1f, resources.displayMetrics.density)
+        val innerW = w - pad * 2f
+        val right = w - pad
 
-        if (landscape) {
-            val topH = (h - pad * 2f - gap) * 0.45f
-            val botH = (h - pad * 2f - gap) - topH
-            val camW = min((w - pad * 2f - gap) * 0.42f, topH * 16f / 9f)
-            val steerW = (w - pad * 2f - gap) - camW
+        if (w >= h * 1.15f) {
+            val rowsH = h - pad * 2f - gap
+            val bottomUnits = max(SPEED_UNITS, max(LEAD_UNITS, DRIVER_UNITS))
+            val u = minOf(rowsH / (STEERING_UNITS + bottomUnits), innerW / LANDSCAPE_WIDTH_UNITS, maxUnit)
+            val spare = rowsH - u * (STEERING_UNITS + bottomUnits)
+            val topH = u * STEERING_UNITS + spare * 0.45f
+            val camW = min((innerW - gap) * 0.42f, topH * 16f / 9f)
 
-            val steerRect = RectF(pad, pad, pad + steerW, pad + topH)
-            val camRect = RectF(steerRect.right + gap, pad, w - pad, pad + topH)
-
+            val steerRect = RectF(pad, pad, right - camW - gap, pad + topH)
             val row2Top = steerRect.bottom + gap
-            val cardW = (w - pad * 2f - gap * 2f) / 3f
-            val longRect = RectF(pad, row2Top, pad + cardW, row2Top + botH)
-            val leadRect = RectF(longRect.right + gap, row2Top, longRect.right + gap + cardW, row2Top + botH)
-            val driverRect = RectF(leadRect.right + gap, row2Top, w - pad, row2Top + botH)
+            val bottom = h - pad
+            val cardsW = innerW - gap * 2f
+            val speedRect = RectF(pad, row2Top, pad + cardsW * 0.27f, bottom)
+            val leadRect = RectF(speedRect.right + gap, row2Top, speedRect.right + gap + cardsW * 0.29f, bottom)
 
-            drawSteeringCard(canvas, steerRect, snap)
-            drawMiniCameraCard(canvas, camRect, snap, videoBmp)
-            drawLongitudinalCard(canvas, longRect, snap)
-            drawLeadCard(canvas, leadRect, snap)
-            drawDriverAndRoadCard(canvas, driverRect, snap)
+            drawSteeringCard(canvas, steerRect, u, snap)
+            drawMiniCameraCard(canvas, RectF(steerRect.right + gap, pad, right, pad + topH), snap, videoBmp)
+            drawLongitudinalCard(canvas, speedRect, u, snap)
+            drawLeadCard(canvas, leadRect, u, snap)
+            drawDriverAndRoadCard(canvas, RectF(leadRect.right + gap, row2Top, right, bottom), u, snap)
         } else {
-            val innerW = w - pad * 2f
-            val camH = (innerW * 9f / 16f).coerceAtMost(h * 0.24f)
-            val remH = (h - pad * 2f - gap * 4f - camH).coerceAtLeast(200f)
-            val cardH = remH / 4f
+            val camH = min(innerW * 9f / 16f, h * 0.18f)
+            val cardsH = h - pad * 2f - gap * 4f - camH
+            val totalUnits = STEERING_UNITS + SPEED_UNITS + LEAD_UNITS + DRIVER_UNITS
+            val u = minOf(cardsH / totalUnits, innerW / PORTRAIT_WIDTH_UNITS, maxUnit)
+            val spare = (cardsH - u * totalUnits) / 4f
             var y = pad
-            drawMiniCameraCard(canvas, RectF(pad, y, w - pad, y + camH), snap, videoBmp)
-            y += camH + gap
-            drawSteeringCard(canvas, RectF(pad, y, w - pad, y + cardH), snap)
-            y += cardH + gap
-            drawLongitudinalCard(canvas, RectF(pad, y, w - pad, y + cardH), snap)
-            y += cardH + gap
-            drawLeadCard(canvas, RectF(pad, y, w - pad, y + cardH), snap)
-            y += cardH + gap
-            drawDriverAndRoadCard(canvas, RectF(pad, y, w - pad, min(h - pad, y + cardH)), snap)
+            fun nextRect(height: Float) = RectF(pad, y, right, y + height).also { y += height + gap }
+
+            drawMiniCameraCard(canvas, nextRect(camH), snap, videoBmp)
+            drawSteeringCard(canvas, nextRect(u * STEERING_UNITS + spare), u, snap)
+            drawLongitudinalCard(canvas, nextRect(u * SPEED_UNITS + spare), u, snap)
+            drawLeadCard(canvas, nextRect(u * LEAD_UNITS + spare), u, snap)
+            drawDriverAndRoadCard(canvas, nextRect(u * DRIVER_UNITS + spare), u, snap)
         }
     }
+
+    /** Line spacing for [rows] lines in a card that needs [neededUnits]: the minimum plus a share of spare height. */
+    private fun rowPitch(rect: RectF, u: Float, neededUnits: Float, rows: Int): Float =
+        ROW * u + ((rect.height() - neededUnits * u) / rows).coerceIn(0f, 6f * u)
 
     private fun drawMiniCameraCard(
         canvas: Canvas,
@@ -184,68 +208,63 @@ class DetailsDashboardView @JvmOverloads constructor(
         canvas.drawRoundRect(rect, radius, radius, strokePaint)
     }
 
-    private fun drawSteeringCard(canvas: Canvas, rect: RectF, snap: OpenpilotUiSnapshot) {
-        val u = (min(rect.width(), rect.height()) / 260f).coerceIn(0.45f, 1.5f)
+    private fun drawSteeringCard(canvas: Canvas, rect: RectF, u: Float, snap: OpenpilotUiSnapshot) {
         drawCardShell(canvas, rect, 16f * u)
 
         val (modeText, modeColor) = when (snap.effectiveSteeringMode) {
-            LateralSteeringMode.ANGLE -> "ANGLE" to COLOR_GREEN
-            LateralSteeringMode.TORQUE -> "TORQUE" to COLOR_BLUE
-            null -> "OFF" to COLOR_DIM
+            LateralSteeringMode.ANGLE -> R.string.dash_mode_angle to COLOR_GREEN
+            LateralSteeringMode.TORQUE -> R.string.dash_mode_torque to COLOR_BLUE
+            null -> R.string.dash_off to COLOR_DIM
         }
-        val contentTop = drawCardHeader(canvas, rect, u, "STEERING", modeText, modeColor)
-        val pad = 16f * u
-        val innerL = rect.left + pad
-        val innerR = rect.right - pad
-        val innerW = innerR - innerL
+        val top = drawCardHeader(canvas, rect, u, text(R.string.dash_steering), text(modeText), modeColor)
+        val innerL = rect.left + PAD * u
+        val innerR = rect.right - PAD * u
+        val statsW = (innerR - innerL) * 0.52f
+        val colW = (statsW - 10f * u) / 2f
+        val col2 = innerL + colW + 10f * u
+        val none = text(R.string.dash_none)
 
-        // Left stats column + right trace graph
-        val statsW = innerW * 0.48f
-        val graphL = innerL + statsW + 14f * u
-        val scaleH = 38f * u
-        val scaleTop = rect.bottom - pad - scaleH
+        val targetStr = if (snap.latActive) formatDeg(snap.targetSteeringAngleDeg) else none
+        drawBigKpi(canvas, innerL, top, colW, u, text(R.string.dash_target), targetStr, Color.WHITE)
+        drawBigKpi(canvas, col2, top, colW, u, text(R.string.dash_actual), formatDeg(snap.steeringAngleDeg), COLOR_BLUE)
 
-        // Target & Actual big KPIs
-        val targetStr = if (snap.latActive) formatDeg(snap.targetSteeringAngleDeg) else "–"
-        val actualStr = formatDeg(snap.steeringAngleDeg)
-        drawBigKpi(canvas, innerL, contentTop, statsW * 0.48f, u, "TARGET", targetStr, Color.WHITE)
-        drawBigKpi(canvas, innerL + statsW * 0.52f, contentTop, statsW * 0.48f, u, "ACTUAL", actualStr, COLOR_BLUE)
+        val pitch = rowPitch(rect, u, STEERING_UNITS, 2)
+        val row1 = top + KPI * u
+        val row2 = row1 + pitch
+        val rate = String.format(Locale.US, "%.1f°/s", snap.steeringRateDeg)
+        val torque = if (snap.latActive) "${(snap.torqueOutput * 100).roundToInt()}%" else none
+        val side = if (snap.latActive) {
+            String.format(Locale.US, "%.1f/%.1f", snap.latAccelWant, snap.latAccelGot)
+        } else {
+            none
+        }
+        drawKvRow(canvas, innerL, row1, colW, u, text(R.string.dash_rate), rate, Color.WHITE)
+        drawKvRow(canvas, col2, row1, colW, u, text(R.string.dash_torque), torque, Color.WHITE)
+        val driverTorque = String.format(Locale.US, "%.1f", snap.steeringTorque)
+        drawKvRow(canvas, innerL, row2, colW, u, text(R.string.dash_driver), driverTorque, Color.WHITE)
+        drawKvRow(canvas, col2, row2, colW, u, text(R.string.dash_side), side, COLOR_CYAN)
 
-        val kvY1 = contentTop + 56f * u
-        val kvY2 = kvY1 + 22f * u
-        drawKvRow(canvas, innerL, kvY1, statsW * 0.48f, u, "Rate", "${String.format(Locale.US, "%.1f", snap.steeringRateDeg)}°/s", Color.WHITE)
-        drawKvRow(canvas, innerL + statsW * 0.52f, kvY1, statsW * 0.48f, u, "Torque", if (snap.latActive) "${(snap.torqueOutput * 100).roundToInt()}%" else "–", Color.WHITE)
-        drawKvRow(canvas, innerL, kvY2, statsW * 0.48f, u, "Driver", String.format(Locale.US, "%.1f", snap.steeringTorque), Color.WHITE)
-        val latStr = if (snap.latActive) "${String.format(Locale.US, "%.1f", snap.latAccelWant)}/${String.format(Locale.US, "%.1f", snap.latAccelGot)}" else "–"
-        drawKvRow(canvas, innerL + statsW * 0.52f, kvY2, statsW * 0.48f, u, "Lat m/s²", latStr, COLOR_CYAN)
-
-        // 10s lateral accel dual trace + 2D G-Force Friction Circle
-        val plotTop = contentTop + 4f * u
-        val plotBottom = (scaleTop - 12f * u).coerceAtLeast(contentTop + 56f * u)
-        val plotTotalW = (innerR - graphL).coerceAtLeast(80f * u)
-        val gGap = 10f * u
-        val gBoxW = (plotTotalW * 0.32f).coerceIn(64f * u, 136f * u)
-        val traceRight = (innerR - gBoxW - gGap).coerceAtLeast(graphL + 60f * u)
-        val graphRect = RectF(graphL, plotTop, traceRight, plotBottom)
+        val scaleTop = rect.bottom - (PAD + SCALE) * u
+        val plotL = innerL + statsW + 10f * u
+        val plotBottom = scaleTop - 8f * u
+        val gBoxW = ((innerR - plotL) * 0.36f).coerceIn(64f * u, 136f * u)
+        val traceR = innerR - gBoxW - 8f * u
         drawDualTraceChart(
             canvas = canvas,
-            rect = graphRect,
+            rect = RectF(plotL, top, traceR, plotBottom),
             u = u,
-            title = "LAT ACCEL (10s)",
+            title = text(R.string.dash_side_chart),
             seriesA = snap.latAccelWantHistory,
             colorA = Color.WHITE,
             seriesB = snap.latAccelGotHistory,
             colorB = COLOR_BLUE,
             minSpan = 3.5f,
         )
+        drawGForceCircle(canvas, RectF(traceR + 8f * u, top, innerR, plotBottom), u, snap)
 
-        val gRect = RectF(traceRight + gGap, plotTop, innerR, plotBottom)
-        drawGForceCircle(canvas, gRect, u, snap)
-
-        // Full-turn -360..+360 scale bar across bottom
         drawSteeringAngleScale(
             canvas = canvas,
-            rect = RectF(innerL, scaleTop, innerR, scaleTop + scaleH),
+            rect = RectF(innerL, scaleTop, innerR, scaleTop + SCALE * u),
             u = u,
             targetDeg = if (snap.latActive) snap.targetSteeringAngleDeg else null,
             actualDeg = snap.steeringAngleDeg,
@@ -264,17 +283,14 @@ class DetailsDashboardView @JvmOverloads constructor(
         strokePaint.strokeWidth = 1.5f
         canvas.drawRoundRect(rect, 10f * u, 10f * u, strokePaint)
 
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(8f, 9.5f * u)
-        textPaint.color = COLOR_LABEL
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("G-FORCE", rect.centerX(), rect.top + 13f * u, textPaint)
+        drawFitted(canvas, text(R.string.dash_g_force), rect.centerX(), rect.top + 15f * u, rect.width() - 8f * u, LABEL * u)
 
-        val availH = (rect.height() - 32f * u).coerceAtLeast(24f)
-        val availW = (rect.width() - 16f * u).coerceAtLeast(24f)
-        val radius = min(availW, availH) * 0.45f
+        val availH = (rect.height() - 38f * u).coerceAtLeast(1f)
+        val availW = (rect.width() - 12f * u).coerceAtLeast(1f)
+        val radius = min(availW, availH) * 0.5f
         val cx = rect.centerX()
-        val cy = rect.top + 16f * u + availH * 0.5f
+        val cy = rect.top + 19f * u + availH * 0.5f
         val maxG = 0.6f
 
         strokePaint.color = 0x26FFFFFF
@@ -319,9 +335,9 @@ class DetailsDashboardView @JvmOverloads constructor(
         canvas.drawCircle(cx + gx * radius, cy + gy * radius, max(2.5f, 4.5f * u), fillPaint)
 
         textPaint.typeface = typefaceMonoBold
-        textPaint.textSize = max(8.5f, 10.5f * u)
+        textPaint.textSize = LABEL * u
         textPaint.color = Color.WHITE
-        canvas.drawText(String.format(Locale.US, "%.2fG", totalG), rect.centerX(), rect.bottom - 5f * u, textPaint)
+        canvas.drawText(String.format(Locale.US, "%.2f g", totalG), rect.centerX(), rect.bottom - 5f * u, textPaint)
         textPaint.textAlign = Paint.Align.LEFT
     }
 
@@ -332,8 +348,8 @@ class DetailsDashboardView @JvmOverloads constructor(
         targetDeg: Double?,
         actualDeg: Double,
     ) {
-        val barH = 12f * u
-        val barTop = rect.centerY()
+        val barH = 10f * u
+        val barTop = rect.bottom - barH
         val track = RectF(rect.left, barTop, rect.right, barTop + barH)
         fillPaint.color = 0xFF23262B.toInt()
         canvas.drawRoundRect(track, barH / 2f, barH / 2f, fillPaint)
@@ -357,75 +373,88 @@ class DetailsDashboardView @JvmOverloads constructor(
         // Target triangle marker above bar
         if (targetDeg != null) {
             val tx = degToX(targetDeg)
-            val triSz = 6.5f * u
+            val triSz = 6f * u
             tracePath.reset()
             tracePath.moveTo(tx, track.top - 2f * u)
-            tracePath.lineTo(tx - triSz, track.top - 2f * u - triSz * 1.4f)
-            tracePath.lineTo(tx + triSz, track.top - 2f * u - triSz * 1.4f)
+            tracePath.lineTo(tx - triSz, track.top - 2f * u - triSz * 1.3f)
+            tracePath.lineTo(tx + triSz, track.top - 2f * u - triSz * 1.3f)
             tracePath.close()
             fillPaint.color = Color.WHITE
             canvas.drawPath(tracePath, fillPaint)
         }
 
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 10.5f * u)
+        textPaint.textSize = LABEL * u
         textPaint.color = COLOR_LABEL
+        val baseline = rect.top + 12f * u
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("-360°", rect.left, rect.top + 11f * u, textPaint)
+        canvas.drawText("-360°", rect.left, baseline, textPaint)
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("STEERING ANGLE", cx, rect.top + 11f * u, textPaint)
+        canvas.drawText(text(R.string.dash_wheel_angle), cx, baseline, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("+360°", rect.right, rect.top + 11f * u, textPaint)
+        canvas.drawText("+360°", rect.right, baseline, textPaint)
         textPaint.textAlign = Paint.Align.LEFT
     }
 
-    private fun drawLongitudinalCard(canvas: Canvas, rect: RectF, snap: OpenpilotUiSnapshot) {
-        val u = (min(rect.width(), rect.height()) / 240f).coerceIn(0.45f, 1.5f)
+    private fun drawLongitudinalCard(canvas: Canvas, rect: RectF, u: Float, snap: OpenpilotUiSnapshot) {
         drawCardShell(canvas, rect, 16f * u)
 
         val (badge, color) = when {
             snap.scc.visionActive -> "SCC-V" to COLOR_CYAN
             snap.scc.mapActive -> "SCC-M" to COLOR_CYAN
             snap.isMadsLatOnly -> "MADS" to COLOR_CYAN
-            snap.isStockAccLong -> "STOCK" to COLOR_CYAN
-            snap.autospeedActive && snap.isEngaged -> "AUTO 1.0" to COLOR_GREEN
-            snap.isEngaged -> "ENGAGED" to COLOR_GREEN
-            else -> "STANDBY" to COLOR_DIM
+            snap.isStockAccLong -> text(R.string.dash_stock) to COLOR_CYAN
+            snap.autospeedActive && snap.isEngaged -> text(R.string.dash_autospeed) to COLOR_GREEN
+            snap.isEngaged -> text(R.string.dash_engaged) to COLOR_GREEN
+            else -> text(R.string.dash_standby) to COLOR_DIM
         }
-        val top = drawCardHeader(canvas, rect, u, "LONGITUDINAL", badge, color)
-        val pad = 16f * u
-        val innerL = rect.left + pad
-        val innerR = rect.right - pad
+        val top = drawCardHeader(canvas, rect, u, text(R.string.dash_speed_control), badge, color)
+        val innerL = rect.left + PAD * u
+        val innerR = rect.right - PAD * u
         val innerW = innerR - innerL
+        val none = text(R.string.dash_none)
 
-        val cmdVal = if (snap.longActive) String.format(Locale.US, "%+.2f", snap.actuatorsAccel) else "–"
-        val actVal = String.format(Locale.US, "%+.2f", snap.aEgo)
-        drawBigKpi(canvas, innerL, top, innerW * 0.48f, u, "CMD m/s²", cmdVal, COLOR_GREEN)
-        drawBigKpi(canvas, innerL + innerW * 0.52f, top, innerW * 0.48f, u, "ACTUAL m/s²", actVal, COLOR_ORANGE)
+        val requested = if (snap.longActive) String.format(Locale.US, "%+.2f", snap.actuatorsAccel) else none
+        val actual = String.format(Locale.US, "%+.2f", snap.aEgo)
+        drawBigKpi(canvas, innerL, top, innerW * 0.48f, u, text(R.string.dash_requested_accel), requested, COLOR_GREEN)
+        drawBigKpi(
+            canvas,
+            innerL + innerW * 0.52f,
+            top,
+            innerW * 0.48f,
+            u,
+            text(R.string.dash_actual_accel),
+            actual,
+            COLOR_ORANGE,
+        )
 
-        val kvY = top + 56f * u
-        val pedalStr = when {
-            snap.brakePressed -> "BRAKE"
-            snap.gasPressed -> "GAS"
-            else -> "NONE"
+        val rowTop = top + KPI * u
+        val (pedal, pedalColor) = when {
+            snap.brakePressed -> R.string.dash_pedal_brake to COLOR_RED
+            snap.gasPressed -> R.string.dash_pedal_gas to COLOR_ORANGE
+            else -> R.string.dash_pedal_none to Color.WHITE
         }
-        val pedalColor = if (snap.brakePressed) COLOR_RED else if (snap.gasPressed) COLOR_ORANGE else Color.WHITE
-        val profileText = buildString {
-            append(snap.personality?.label ?: "–")
-            if (snap.icbm.available && snap.icbm.state != "inactive") {
-                append(" • ICBM")
-            }
+        val profile = buildString {
+            append(snap.personality?.label?.sentenceCase() ?: none)
+            if (snap.icbm.available && snap.icbm.state != "inactive") append(" • ICBM")
         }
-        drawKvRow(canvas, innerL, kvY, innerW * 0.48f, u, "Pedal", pedalStr, pedalColor)
-        drawKvRow(canvas, innerL + innerW * 0.52f, kvY, innerW * 0.48f, u, "Profile", profileText, Color.WHITE)
+        drawKvRow(canvas, innerL, rowTop, innerW * 0.36f, u, text(R.string.dash_pedal), text(pedal), pedalColor)
+        drawKvRow(
+            canvas,
+            innerL + innerW * 0.41f,
+            rowTop,
+            innerW * 0.59f,
+            u,
+            text(R.string.dash_profile),
+            profile,
+            Color.WHITE,
+        )
 
-        val graphTop = kvY + 26f * u
-        val graphRect = RectF(innerL, graphTop, innerR, (rect.bottom - pad).coerceAtLeast(graphTop + 44f * u))
         drawDualTraceChart(
             canvas = canvas,
-            rect = graphRect,
+            rect = RectF(innerL, rowTop + (ROW + 6f) * u, innerR, rect.bottom - PAD * u),
             u = u,
-            title = "ACCEL CMD vs ACTUAL (10s)",
+            title = text(R.string.dash_accel_chart),
             seriesA = snap.accelCmdHistory,
             colorA = COLOR_GREEN,
             seriesB = snap.accelActualHistory,
@@ -434,70 +463,54 @@ class DetailsDashboardView @JvmOverloads constructor(
         )
     }
 
-    private fun drawLeadCard(canvas: Canvas, rect: RectF, snap: OpenpilotUiSnapshot) {
-        val u = (min(rect.width(), rect.height()) / 240f).coerceIn(0.45f, 1.5f)
+    private fun drawLeadCard(canvas: Canvas, rect: RectF, u: Float, snap: OpenpilotUiSnapshot) {
         drawCardShell(canvas, rect, 16f * u)
 
         val lead = snap.leadOne?.takeIf { it.status }
         val (badge, badgeColor) = when {
-            lead == null -> "NONE" to COLOR_DIM
-            lead.radar -> "RADAR" to COLOR_CYAN
-            else -> "VISION" to COLOR_GREEN
+            lead == null -> R.string.dash_lead_none to COLOR_DIM
+            lead.radar -> R.string.dash_lead_radar to COLOR_CYAN
+            else -> R.string.dash_lead_vision to COLOR_GREEN
         }
-        val top = drawCardHeader(canvas, rect, u, "LEAD", badge, badgeColor)
-        val pad = 16f * u
-        val innerL = rect.left + pad
-        val innerR = rect.right - pad
-        val innerW = innerR - innerL
+        val top = drawCardHeader(canvas, rect, u, text(R.string.dash_lead), text(badge), badgeColor)
+        val innerL = rect.left + PAD * u
+        val innerR = rect.right - PAD * u
+        val colW = (innerR - innerL - 12f * u) / 2f
+        val col2 = innerL + colW + 12f * u
+        val none = text(R.string.dash_none)
 
-        val distStr = lead?.let { "${it.dRel.roundToInt()} m" } ?: "–"
+        val distStr = lead?.let { "${it.dRel.roundToInt()} m" } ?: none
         val gapSec = lead?.let { if (snap.vEgo > 0.5) it.dRel / snap.vEgo else null }
-        val gapStr = gapSec?.let { "${String.format(Locale.US, "%.1f", it)} s" } ?: "–"
+        val gapStr = gapSec?.let { String.format(Locale.US, "%.1f s", it) } ?: none
         val gapColor = when {
             gapSec == null -> COLOR_DIM
             gapSec < 0.8 -> COLOR_RED
             gapSec < 1.4 -> COLOR_ORANGE
             else -> COLOR_GREEN
         }
+        drawBigKpi(canvas, innerL, top, colW, u, text(R.string.dash_distance), distStr, Color.WHITE)
+        drawBigKpi(canvas, col2, top, colW, u, text(R.string.dash_time_gap), gapStr, gapColor)
 
-        drawBigKpi(canvas, innerL, top, innerW * 0.48f, u, "DISTANCE", distStr, Color.WHITE)
-        drawBigKpi(canvas, innerL + innerW * 0.52f, top, innerW * 0.48f, u, "TIME GAP", gapStr, gapColor)
-
-        // 0..3.0s Gap bar
-        val barTop = top + 64f * u
-        val barH = 14f * u
-        val track = RectF(innerL, barTop, innerR, barTop + barH)
-        fillPaint.color = 0xFF23262B.toInt()
-        canvas.drawRoundRect(track, barH / 2f, barH / 2f, fillPaint)
-        if (gapSec != null) {
-            val frac = (gapSec / 3.0).coerceIn(0.0, 1.0).toFloat()
-            fillPaint.color = gapColor
-            canvas.drawRoundRect(RectF(track.left, track.top, track.left + track.width() * frac, track.bottom), barH / 2f, barH / 2f, fillPaint)
-        }
+        // 0 to 3 s gap bar
+        val barTop = top + KPI * u
+        drawBar(canvas, innerL, barTop, innerR - innerL, 10f * u, gapSec?.let { (it / 3.0).toFloat() } ?: 0f, gapColor)
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 10.5f * u)
+        textPaint.textSize = LABEL * u
         textPaint.color = COLOR_LABEL
-        textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("0s", innerL, barTop + barH + 14f * u, textPaint)
+        canvas.drawText("0 s", innerL, barTop + 23f * u, textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("3.0s", innerR, barTop + barH + 14f * u, textPaint)
+        canvas.drawText("3 s", innerR, barTop + 23f * u, textPaint)
         textPaint.textAlign = Paint.Align.LEFT
 
-        val unitStr = if (snap.isMetric) "km/h" else "mph"
-        val relStr = if (lead != null) {
-            val rel = (lead.vRel * snap.speedConv).roundToInt()
+        val unitStr = text(if (snap.isMetric) R.string.unit_kmh else R.string.unit_mph)
+        val relStr = lead?.let {
+            val rel = (it.vRel * snap.speedConv).roundToInt()
             "${if (rel > 0) "+" else ""}$rel $unitStr"
-        } else {
-            "–"
-        }
-        val leadSpeedStr = if (lead != null) {
-            "${max(0.0, (snap.vEgo + lead.vRel) * snap.speedConv).roundToInt()} $unitStr"
-        } else {
-            "–"
-        }
-        val lead2Str = snap.leadTwo?.takeIf { it.status }?.let { "${it.dRel.roundToInt()} m" } ?: "–"
+        } ?: none
+        val speedStr = lead?.let { "${max(0.0, (snap.vEgo + it.vRel) * snap.speedConv).roundToInt()} $unitStr" } ?: none
+        val secondStr = snap.leadTwo?.takeIf { it.status }?.let { "${it.dRel.roundToInt()} m" } ?: none
         val ttc = snap.leadTtcSec
-        val ttcStr = ttc?.let { "${String.format(Locale.US, "%.1f", it)} s" } ?: "–"
+        val ttcStr = ttc?.let { String.format(Locale.US, "%.1f s", it) } ?: none
         val ttcColor = when {
             ttc == null -> COLOR_LABEL
             ttc <= 2.5 -> COLOR_RED
@@ -505,26 +518,25 @@ class DetailsDashboardView @JvmOverloads constructor(
             else -> COLOR_GREEN
         }
 
-        val kvY1 = barTop + barH + 30f * u
-        val kvY2 = kvY1 + 21f * u
-        drawKvRow(canvas, innerL, kvY1, innerW, u, "Relative speed", relStr, Color.WHITE)
-        drawKvRow(canvas, innerL, kvY2, innerW, u, "Lead speed", leadSpeedStr, Color.WHITE)
-        drawKvRow(canvas, innerL, kvY2 + 21f * u, innerW, u, "Closing TTC", ttcStr, ttcColor)
-        drawKvRow(canvas, innerL, kvY2 + 42f * u, innerW, u, "Secondary lead", lead2Str, COLOR_LABEL)
+        val row1 = barTop + LEAD_BAR * u
+        val row2 = row1 + rowPitch(rect, u, LEAD_UNITS, 2)
+        drawKvRow(canvas, innerL, row1, colW, u, text(R.string.dash_lead_speed), speedStr, Color.WHITE)
+        drawKvRow(canvas, col2, row1, colW, u, text(R.string.dash_relative), relStr, Color.WHITE)
+        drawKvRow(canvas, innerL, row2, colW, u, text(R.string.dash_catch_up), ttcStr, ttcColor)
+        drawKvRow(canvas, col2, row2, colW, u, text(R.string.dash_second_car), secondStr, COLOR_LABEL)
     }
 
-    private fun drawDriverAndRoadCard(canvas: Canvas, rect: RectF, snap: OpenpilotUiSnapshot) {
-        val u = (min(rect.width(), rect.height()) / 240f).coerceIn(0.45f, 1.5f)
+    private fun drawDriverAndRoadCard(canvas: Canvas, rect: RectF, u: Float, snap: OpenpilotUiSnapshot) {
         drawCardShell(canvas, rect, 16f * u)
 
-        val deviceChip = snap.friendlyDeviceName.ifEmpty { "DEVICE" }.uppercase(Locale.US)
-        val top = drawCardHeader(canvas, rect, u, "DRIVER & ROAD", deviceChip, COLOR_CYAN)
-        val pad = 16f * u
-        val innerL = rect.left + pad
-        val innerR = rect.right - pad
-        val innerW = innerR - innerL
+        val device = snap.friendlyDeviceName.ifEmpty { text(R.string.dash_device) }
+        val top = drawCardHeader(canvas, rect, u, text(R.string.dash_driver_road), device, COLOR_CYAN)
+        val innerL = rect.left + PAD * u
+        val innerR = rect.right - PAD * u
+        val colW = (innerR - innerL - 16f * u) / 2f
+        val none = text(R.string.dash_none)
 
-        // DM Awareness progress bar
+        // Left column: progress bars and lane lines
         val dmColor = when {
             !snap.dmFaceDetected -> COLOR_DIM
             snap.dmAwareness < 0.2 -> COLOR_RED
@@ -535,15 +547,12 @@ class DetailsDashboardView @JvmOverloads constructor(
             canvas,
             innerL,
             top,
-            innerW,
+            colW,
             u,
-            label = if (snap.dmFaceDetected) "Driver awareness" else "Driver face lost",
-            valueText = "${(snap.dmAwareness * 100).roundToInt()}%",
+            label = text(if (snap.dmFaceDetected) R.string.dash_attention else R.string.dash_face_lost),
             fraction = snap.dmAwareness.toFloat(),
             color = dmColor,
         )
-
-        // Model Confidence progress bar
         val confColor = when {
             snap.modelConfidence > 0.5 -> COLOR_GREEN
             snap.modelConfidence > 0.2 -> COLOR_ORANGE
@@ -552,46 +561,35 @@ class DetailsDashboardView @JvmOverloads constructor(
         drawProgressRow(
             canvas,
             innerL,
-            top + 36f * u,
-            innerW,
+            top + PROGRESS * u,
+            colW,
             u,
-            label = "Model confidence",
-            valueText = "${(snap.modelConfidence * 100).roundToInt()}%",
+            label = text(R.string.dash_confidence),
             fraction = snap.modelConfidence.toFloat(),
             color = confColor,
         )
 
-        // 4 Lane Line Confidence bars
-        val laneTop = top + 72f * u
+        val lanesTop = top + PROGRESS * 2f * u
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 11f * u)
         textPaint.color = COLOR_LABEL
-        canvas.drawText("LANE LINES (L2 / L1 / R1 / R2)", innerL, laneTop, textPaint)
-
-        val barGap = 8f * u
-        val laneBarW = (innerW - barGap * 3f) / 4f
-        val laneBarTop = laneTop + 10f * u
+        drawFitted(canvas, text(R.string.dash_lane_lines), innerL, lanesTop + 12f * u, colW, LABEL * u)
+        val barGap = 6f * u
+        val laneW = (colW - barGap * 3f) / 4f
         for (i in 0 until 4) {
             val prob = snap.laneLineProbs.getOrElse(i) { 0.0 }.coerceIn(0.0, 1.0).toFloat()
-            val bx = innerL + i * (laneBarW + barGap)
-            fillPaint.color = 0xFF23262B.toInt()
-            canvas.drawRoundRect(RectF(bx, laneBarTop, bx + laneBarW, laneBarTop + 10f * u), 5f * u, 5f * u, fillPaint)
-            fillPaint.color = if (prob > 0.5f) Color.WHITE else COLOR_DIM
-            canvas.drawRoundRect(RectF(bx, laneBarTop, bx + laneBarW * prob, laneBarTop + 10f * u), 5f * u, 5f * u, fillPaint)
-            textPaint.textSize = max(8f, 10f * u)
+            val x = innerL + i * (laneW + barGap)
+            drawBar(canvas, x, lanesTop + 18f * u, laneW, 8f * u, prob, if (prob > 0.5f) Color.WHITE else COLOR_DIM)
             textPaint.color = COLOR_LABEL
-            canvas.drawText("${LANE_LABELS[i]} ${(prob * 100).roundToInt()}%", bx, laneBarTop + 22f * u, textPaint)
+            val label = "${LANE_LABELS[i]} ${(prob * 100).roundToInt()}%"
+            drawFitted(canvas, label, x, lanesTop + 39f * u, laneW, LABEL * u)
         }
 
-        val healthY = laneBarTop + 34f * u
-        val cpu = if (snap.cpuTempC > 0) "${snap.cpuTempC.roundToInt()}°C" else "–"
-        val mem = if (snap.memoryUsagePercent > 0) "${snap.memoryUsagePercent}%" else "–"
-        val disk = if (snap.deviceSeen) "${(100 - snap.freeSpacePercent).roundToInt()}%" else "–"
-        val pwr = if (snap.powerDrawW > 0) "${String.format(Locale.US, "%.1f", snap.powerDrawW)}W" else "–"
-        val gear = snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { "–" }
-        drawKvRow(canvas, innerL, healthY, innerW, u, "CPU / MEM / DISK", "$cpu • $mem • $disk", Color.WHITE)
-        drawKvRow(canvas, innerL, healthY + 17f * u, innerW, u, "PWR / CAL / GEAR", "$pwr • ${snap.calPerc}% • $gear", Color.WHITE)
-
+        // Right column: readings
+        val cpu = if (snap.cpuTempC > 0) "${snap.cpuTempC.roundToInt()}°C" else none
+        val mem = if (snap.memoryUsagePercent > 0) "${snap.memoryUsagePercent}%" else none
+        val disk = if (snap.deviceSeen) "${(100 - snap.freeSpacePercent).roundToInt()}%" else none
+        val power = if (snap.powerDrawW > 0) String.format(Locale.US, "%.1f W", snap.powerDrawW) else none
+        val gear = snap.gearShifter.take(1).uppercase(Locale.US).ifEmpty { none }
         val linkColor = when (snap.linkQuality) {
             LinkQualityGrade.EXCELLENT -> COLOR_GREEN
             LinkQualityGrade.GOOD -> COLOR_CYAN
@@ -599,32 +597,43 @@ class DetailsDashboardView @JvmOverloads constructor(
             LinkQualityGrade.POOR -> COLOR_RED
             LinkQualityGrade.UNKNOWN -> COLOR_DIM
         }
-        val linkText = if (snap.linkStats.rttMs >= 0) {
-            "${snap.linkQuality.label} • ${snap.linkStats.rttMs}ms"
-        } else {
-            snap.linkQuality.label
-        }
-        drawKvRow(canvas, innerL, healthY + 34f * u, innerW, u, "LINK", linkText, linkColor)
-
-        val modelLabel = snap.activeDrivingModelLabel +
-            (snap.spModel.nnlcModelName.takeIf { it.isNotEmpty() }?.let { " • NNLC" } ?: "")
-        drawKvRow(canvas, innerL, healthY + 51f * u, innerW, u, "MODEL", modelLabel, if (snap.sunnypilotDetected) COLOR_CYAN else Color.WHITE)
-
+        val delay = if (snap.linkStats.rttMs >= 0) " • ${snap.linkStats.rttMs} ms" else ""
+        val nnlc = if (snap.spModel.nnlcModelName.isNotEmpty()) " • NNLC" else ""
         val comfortColor = when {
             snap.comfortScore >= 85 -> COLOR_GREEN
             snap.comfortScore >= 70 -> COLOR_CYAN
             snap.comfortScore >= 50 -> COLOR_ORANGE
             else -> COLOR_RED
         }
-        val blendPart = if (snap.blendful.seen) " • BF ${(snap.blendful.trust * 100).roundToInt()}%" else ""
-        drawKvRow(canvas, innerL, healthY + 68f * u, innerW, u, "COMFORT", "${snap.comfortScore}/100 ${snap.comfortLabel}$blendPart", comfortColor)
+        val blend = if (snap.blendful.seen) " • BF ${(snap.blendful.trust * 100).roundToInt()}%" else ""
 
+        val x = innerR - colW
+        val pitch = rowPitch(rect, u, DRIVER_UNITS, 7)
+        var y = top
+        fun reading(label: Int, value: String, color: Int) {
+            drawKvRow(canvas, x, y, colW, u, text(label), value, color)
+            y += pitch
+        }
+        reading(R.string.dash_cpu_memory, "$cpu • $mem", Color.WHITE)
+        reading(R.string.dash_disk_power, "$disk • $power", Color.WHITE)
+        reading(R.string.dash_cal_gear, "${snap.calPerc}% • $gear", Color.WHITE)
+        reading(R.string.dash_link, snap.linkQuality.label.sentenceCase() + delay, linkColor)
+        reading(
+            R.string.dash_model,
+            snap.activeDrivingModelLabel + nnlc,
+            if (snap.sunnypilotDetected) COLOR_CYAN else Color.WHITE,
+        )
+        reading(R.string.dash_comfort, "${snap.comfortScore} ${snap.comfortLabel.sentenceCase()}$blend", comfortColor)
         if (snap.liveTrip.active) {
-            val tripDist = if (snap.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
-            val unit = if (snap.isMetric) "km" else "mi"
-            val madsPart = if (snap.liveTrip.madsLatSec > 0L) " • ${snap.liveTrip.assistedPercent}% AST" else ""
-            val tripStr = String.format(Locale.US, "%.1f %s • %d%% ENG%s", tripDist, unit, snap.liveTrip.engagementPercent, madsPart)
-            drawKvRow(canvas, innerL, healthY + 85f * u, innerW, u, "TRIP", tripStr, COLOR_CYAN)
+            val distance = if (snap.isMetric) snap.liveTrip.distanceKm else snap.liveTrip.distanceMiles
+            val unit = text(if (snap.isMetric) R.string.unit_km else R.string.unit_mi)
+            val engaged = context.getString(R.string.dash_trip_engaged_fmt, distance, unit, snap.liveTrip.engagementPercent)
+            val trip = if (snap.liveTrip.madsLatSec > 0L) {
+                context.getString(R.string.dash_trip_assisted_fmt, engaged, snap.liveTrip.assistedPercent)
+            } else {
+                engaged
+            }
+            reading(R.string.dash_trip, trip, COLOR_CYAN)
         }
     }
 
@@ -645,8 +654,9 @@ class DetailsDashboardView @JvmOverloads constructor(
         strokePaint.strokeWidth = 1.5f
         canvas.drawRoundRect(rect, 10f * u, 10f * u, strokePaint)
 
-        // Zero horizontal center line
-        val midY = rect.centerY()
+        // Zero line, centred in the space below the title
+        val plotTop = rect.top + 20f * u
+        val midY = (plotTop + rect.bottom) / 2f
         strokePaint.color = 0x26FFFFFF
         strokePaint.strokeWidth = 1.5f
         canvas.drawLine(rect.left + 6f * u, midY, rect.right - 6f * u, midY, strokePaint)
@@ -656,16 +666,15 @@ class DetailsDashboardView @JvmOverloads constructor(
         for (v in seriesB) if (v.isFinite()) maxAbs = max(maxAbs, abs(v))
 
         val plotPad = 8f * u
-        val plotW = (rect.width() - plotPad * 2f).coerceAtLeast(10f)
-        val plotH = (rect.height() * 0.5f - plotPad).coerceAtLeast(8f)
+        val plotW = (rect.width() - plotPad * 2f).coerceAtLeast(1f)
+        val plotH = ((rect.bottom - plotTop) * 0.5f - 4f * u).coerceAtLeast(1f)
 
         drawSeries(canvas, seriesA, colorA, rect.left + plotPad, midY, plotW, plotH, maxAbs, u)
         drawSeries(canvas, seriesB, colorB, rect.left + plotPad, midY, plotW, plotH, maxAbs, u)
 
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(8.5f, 10f * u)
         textPaint.color = COLOR_LABEL
-        canvas.drawText(title, rect.left + 8f * u, rect.top + 14f * u, textPaint)
+        drawFitted(canvas, title, rect.left + 8f * u, rect.top + 15f * u, rect.width() - 16f * u, LABEL * u)
     }
 
     private fun drawSeries(
@@ -689,8 +698,16 @@ class DetailsDashboardView @JvmOverloads constructor(
             if (i == 0) tracePath.moveTo(x, y) else tracePath.lineTo(x, y)
         }
         strokePaint.color = color
-        strokePaint.strokeWidth = max(1.8f, 2.5f * u)
+        strokePaint.strokeWidth = max(1.5f, 2.2f * u)
         canvas.drawPath(tracePath, strokePaint)
+    }
+
+    private fun drawBar(canvas: Canvas, x: Float, y: Float, width: Float, height: Float, fraction: Float, color: Int) {
+        val radius = height / 2f
+        fillPaint.color = 0xFF23262B.toInt()
+        canvas.drawRoundRect(RectF(x, y, x + width, y + height), radius, radius, fillPaint)
+        fillPaint.color = color
+        canvas.drawRoundRect(RectF(x, y, x + width * fraction.coerceIn(0f, 1f), y + height), radius, radius, fillPaint)
     }
 
     private fun drawProgressRow(
@@ -700,29 +717,11 @@ class DetailsDashboardView @JvmOverloads constructor(
         width: Float,
         u: Float,
         label: String,
-        valueText: String,
         fraction: Float,
         color: Int,
     ) {
-        textPaint.typeface = typefaceNormal
-        textPaint.textSize = max(10f, 13f * u)
-        textPaint.color = 0xFFA6A6A6.toInt()
-        textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(label, x, y + 12f * u, textPaint)
-
-        textPaint.typeface = typefaceBold
-        textPaint.color = color
-        textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(valueText, x + width, y + 12f * u, textPaint)
-        textPaint.textAlign = Paint.Align.LEFT
-
-        val barTop = y + 18f * u
-        val barH = 9f * u
-        fillPaint.color = 0xFF23262B.toInt()
-        canvas.drawRoundRect(RectF(x, barTop, x + width, barTop + barH), barH / 2f, barH / 2f, fillPaint)
-        val clamped = fraction.coerceIn(0f, 1f)
-        fillPaint.color = color
-        canvas.drawRoundRect(RectF(x, barTop, x + width * clamped, barTop + barH), barH / 2f, barH / 2f, fillPaint)
+        drawKvRow(canvas, x, y, width, u, label, "${(fraction * 100).roundToInt()}%", color)
+        drawBar(canvas, x, y + 19f * u, width, 8f * u, fraction, color)
     }
 
     private fun drawCardShell(canvas: Canvas, rect: RectF, radius: Float) {
@@ -734,6 +733,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         canvas.drawRoundRect(rect, radius, radius, strokePaint)
     }
 
+    /** Returns the top of the content area. */
     private fun drawCardHeader(
         canvas: Canvas,
         rect: RectF,
@@ -742,26 +742,28 @@ class DetailsDashboardView @JvmOverloads constructor(
         badge: String,
         badgeColor: Int,
     ): Float {
-        val pad = 16f * u
+        val left = rect.left + PAD * u
+        val right = rect.right - PAD * u
+        val top = rect.top + PAD * u
+        val badgeH = 20f * u
+        val baseline = top + 14f * u
+
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(10f, 13f * u)
+        textPaint.textSize = BODY * u
+        val titleW = min(textWidth(title, textPaint), (right - left) * 0.6f)
         textPaint.color = COLOR_LABEL
-        textPaint.textAlign = Paint.Align.LEFT
-        val titleY = rect.top + pad + 11f * u
-        canvas.drawText(title, rect.left + pad, titleY, textPaint)
+        drawFitted(canvas, title, left, baseline, titleW, BODY * u)
 
-        textPaint.textSize = max(9f, 11.5f * u)
-        val bw = textPaint.measureText(badge) + 18f * u
-        val bh = 22f * u
-        val badgeRect = RectF(rect.right - pad - bw, rect.top + pad - 4f * u, rect.right - pad, rect.top + pad - 4f * u + bh)
+        textPaint.textSize = LABEL * u
+        val room = right - left - titleW - 28f * u
+        val badgeW = min(textWidth(badge, textPaint), room) + 18f * u
+        val badgeRect = RectF(right - badgeW, top, right, top + badgeH)
         fillPaint.color = Color.argb(40, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor))
-        canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, fillPaint)
+        canvas.drawRoundRect(badgeRect, badgeH / 2f, badgeH / 2f, fillPaint)
         textPaint.color = badgeColor
-        textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(badge, badgeRect.centerX(), badgeRect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        textPaint.textAlign = Paint.Align.LEFT
+        drawFitted(canvas, badge, badgeRect.left + 9f * u, baseline, room, LABEL * u)
 
-        return rect.top + pad + 32f * u
+        return top + HEADER * u
     }
 
     private fun drawBigKpi(
@@ -775,21 +777,13 @@ class DetailsDashboardView @JvmOverloads constructor(
         color: Int,
     ) {
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 11f * u)
         textPaint.color = COLOR_LABEL
-        canvas.drawText(label, x, y + 10f * u, textPaint)
-
-        var size = max(16f, 28f * u)
-        textPaint.textSize = size
-        val measured = textPaint.measureText(value)
-        if (measured > maxW && measured > 0f) {
-            size = (size * (maxW / measured)).coerceAtLeast(12f)
-            textPaint.textSize = size
-        }
+        drawFitted(canvas, label, x, y + 11f * u, maxW, LABEL * u)
         textPaint.color = color
-        canvas.drawText(value, x, y + 16f * u + size, textPaint)
+        drawFitted(canvas, value, x, y + 37f * u, maxW, 26f * u)
     }
 
+    /** One line of label and value whose top edge is [y]. A long line shrinks a little, then its value is cut short. */
     private fun drawKvRow(
         canvas: Canvas,
         x: Float,
@@ -800,18 +794,45 @@ class DetailsDashboardView @JvmOverloads constructor(
         value: String,
         valueColor: Int,
     ) {
+        val baseline = y + 13f * u
+        val gap = 6f * u
+        textPaint.textSize = BODY * u
         textPaint.typeface = typefaceNormal
-        textPaint.textSize = max(10f, 13f * u)
-        textPaint.color = 0xFFA6A6A6.toInt()
-        textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(key, x, y, textPaint)
+        val keyW = textWidth(key, textPaint)
+        textPaint.typeface = typefaceBold
+        val valueW = textWidth(value, textPaint)
+        val scale = ((width - gap) / (keyW + valueW).coerceAtLeast(1f)).coerceIn(MIN_TEXT_SCALE, 1f)
+        val size = BODY * u * scale
 
+        textPaint.typeface = typefaceNormal
+        textPaint.color = COLOR_KEY
+        drawFitted(canvas, key, x, baseline, width * 0.7f, size)
+
+        val valueRoom = width - gap - min(keyW * scale, width * 0.7f)
         textPaint.typeface = typefaceBold
         textPaint.color = valueColor
         textPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(value, x + width, y, textPaint)
+        drawFitted(canvas, value, x + width, baseline, valueRoom, size)
         textPaint.textAlign = Paint.Align.LEFT
     }
+
+    /** Draws with the current paint, shrinking by at most [MIN_TEXT_SCALE] and then shortening the text to fit. */
+    private fun drawFitted(canvas: Canvas, value: String, x: Float, baseline: Float, maxW: Float, size: Float) {
+        textPaint.textSize = size
+        val full = textWidth(value, textPaint)
+        if (full > maxW && full > 0f) textPaint.textSize = size * (maxW / full).coerceAtLeast(MIN_TEXT_SCALE)
+        var shown = value
+        var length = value.length
+        while (length > 0 && textWidth(shown, textPaint) > maxW + 0.5f) {
+            length--
+            shown = value.take(length).trimEnd() + "…"
+        }
+        if (length > 0) canvas.drawText(shown, x, baseline, textPaint)
+    }
+
+    private fun text(resId: Int): String = labels.getOrPut(resId) { context.getString(resId) }
+
+    private fun String.sentenceCase(): String = lowercase(Locale.US).replaceFirstChar { it.uppercase(Locale.US) }
 
     private fun formatDeg(deg: Double): String {
         val s = String.format(Locale.US, "%.1f", deg)
@@ -823,13 +844,38 @@ class DetailsDashboardView @JvmOverloads constructor(
         private const val CARD_BG = 0xFF17181A.toInt()
         private const val TRACE_BG = 0xFF111316.toInt()
         private const val CARD_BORDER = 0x16FFFFFF
-        private const val COLOR_LABEL = 0xFF8C8C8C.toInt()
+        private const val COLOR_KEY = 0xFFA6A6A6.toInt()
+        private const val COLOR_LABEL = 0xFF9A9A9A.toInt()
         private const val COLOR_DIM = 0xFF8A8A8A.toInt()
         private const val COLOR_GREEN = 0xFF3ADB6D.toInt()
         private const val COLOR_ORANGE = 0xFFFF9A3C.toInt()
         private const val COLOR_BLUE = 0xFF4D9DFF.toInt()
         private const val COLOR_CYAN = 0xFF00E5FF.toInt()
         private const val COLOR_RED = 0xFFFF5A5A.toInt()
+
+        // Sizes in units of u
+        private const val BODY = 13f
+        private const val LABEL = 12f
+        private const val PAD = 14f
+        private const val HEADER = 30f
+        private const val KPI = 46f
+        private const val ROW = 19f
+        private const val PROGRESS = 34f
+        private const val SCALE = 40f
+        private const val LEAD_BAR = 28f
+        private const val MAX_UNIT = 1.5f
+        private const val MIN_TEXT_SCALE = 0.8f
+
+        // Least height of each card
+        private const val STEERING_UNITS = PAD * 2f + HEADER + KPI + ROW * 2f + 8f + SCALE
+        private const val SPEED_UNITS = PAD * 2f + HEADER + KPI + ROW + 6f + 60f
+        private const val LEAD_UNITS = PAD * 2f + HEADER + KPI + LEAD_BAR + ROW * 2f
+        private const val DRIVER_UNITS = PAD * 2f + HEADER + ROW * 7f
+
+        // Least width at which the longest lines fit without shrinking much
+        private const val LANDSCAPE_WIDTH_UNITS = 880f
+        private const val PORTRAIT_WIDTH_UNITS = 400f
+
         private val LANE_LABELS = arrayOf("L2", "L1", "R1", "R2")
     }
 }

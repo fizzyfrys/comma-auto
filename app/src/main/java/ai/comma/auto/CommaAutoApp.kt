@@ -1,15 +1,19 @@
 package ai.comma.auto
 
+import ai.comma.auto.device.DeviceTools
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
+import androidx.annotation.VisibleForTesting
 
 class CommaAutoApp : Application() {
     val orchestrator: CommaConnectionOrchestrator by lazy {
         CommaConnectionOrchestrator(this)
     }
+
+    private var tools: DeviceTools? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +57,17 @@ class CommaAutoApp : Application() {
                     fallbackOrchestrator = it
                 }
             }
+        }
+
+        /** Phone screens only. The car screens never manage the comma. */
+        fun deviceTools(context: Context): DeviceTools = synchronized(this) {
+            val app = context.applicationContext as CommaAutoApp
+            app.tools ?: DeviceTools.create(app) { app.orchestrator.currentSettings().accessKey }.also { app.tools = it }
+        }
+
+        @VisibleForTesting
+        fun setDeviceTools(context: Context, tools: DeviceTools) = synchronized(this) {
+            (context.applicationContext as CommaAutoApp).tools = tools
         }
     }
 }

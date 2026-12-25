@@ -5,15 +5,15 @@
         android:icon="@drawable/ic_nav_drive"
         android:title="@string/nav_drive" />
     <item
-        android:id="@+id/nav_connect"
+        android:id="@+id/nav_library"
+        android:icon="@drawable/ic_nav_library"
+        android:title="@string/nav_library" />
+    <item
+        android:id="@+id/nav_device"
         android:icon="@drawable/ic_nav_connect"
-        android:title="@string/nav_connect" />
+        android:title="@string/nav_device" />
     <item
-        android:id="@+id/nav_hud"
-        android:icon="@drawable/ic_nav_hud"
-        android:title="@string/nav_hud" />
-    <item
-        android:id="@+id/nav_drives"
-        android:icon="@drawable/ic_nav_drives"
-        android:title="@string/nav_drives" />
+        android:id="@+id/nav_settings"
+        android:icon="@drawable/ic_settings_gear"
+        android:title="@string/nav_settings" />
 </menu>

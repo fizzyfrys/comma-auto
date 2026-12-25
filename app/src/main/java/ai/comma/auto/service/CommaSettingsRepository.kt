@@ -165,8 +165,21 @@ data class CommaSettings(
     }
 }
 
+/** Reuses the last parsed value while the stored text is unchanged, because screens read it several times a second. */
+private class ParsedPref<T>(private val parse: (String?) -> T) {
+    @Volatile
+    private var last: Pair<String?, T>? = null
+
+    fun get(raw: String?): T =
+        last?.takeIf { it.first == raw }?.second ?: parse(raw).also { last = raw to it }
+}
+
 class CommaSettingsRepository(context: Context) {
     private val lock = Any()
+    private val savedHosts = ParsedPref(::decodeHosts)
+    private val homePlace = ParsedPref(::decodePlace)
+    private val workPlace = ParsedPref(::decodePlace)
+    private val parkedLocation = ParsedPref(::decodeParkedLocation)
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
 
@@ -343,6 +356,18 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_DEMO_UNLOCKED, unlocked).apply()
     }
 
+    fun isWelcomeDismissed(): Boolean = prefs.getBoolean(KEY_WELCOME_DISMISSED, false)
+
+    fun setWelcomeDismissed() {
+        prefs.edit().putBoolean(KEY_WELCOME_DISMISSED, true).apply()
+    }
+
+    fun wasNotificationPermissionAsked(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
+
+    fun setNotificationPermissionAsked() {
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
+    }
+
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
         prefs.getString(KEY_BROWSER_KEY, null) ?: run {
@@ -354,8 +379,10 @@ class CommaSettingsRepository(context: Context) {
 
     // --- Saved Comma Hosts ---
 
-    fun getSavedHosts(): List<SavedCommaHost> {
-        val raw = prefs.getString(KEY_SAVED_HOSTS, null) ?: return emptyList()
+    fun getSavedHosts(): List<SavedCommaHost> = savedHosts.get(prefs.getString(KEY_SAVED_HOSTS, null))
+
+    private fun decodeHosts(raw: String?): List<SavedCommaHost> {
+        if (raw == null) return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { idx ->
@@ -413,7 +440,7 @@ class CommaSettingsRepository(context: Context) {
 
     // --- Saved & Recent Navigation Places ---
 
-    fun getHomePlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_HOME, null))
+    fun getHomePlace(): SavedPlace? = homePlace.get(prefs.getString(KEY_NAV_HOME, null))
 
     fun setHomePlace(place: SavedPlace?) = synchronized(lock) {
         val editor = prefs.edit()
@@ -421,7 +448,7 @@ class CommaSettingsRepository(context: Context) {
         editor.apply()
     }
 
-    fun getWorkPlace(): SavedPlace? = decodePlace(prefs.getString(KEY_NAV_WORK, null))
+    fun getWorkPlace(): SavedPlace? = workPlace.get(prefs.getString(KEY_NAV_WORK, null))
 
     fun setWorkPlace(place: SavedPlace?) = synchronized(lock) {
         val editor = prefs.edit()
@@ -465,7 +492,11 @@ class CommaSettingsRepository(context: Context) {
 
     fun getParkedLocation(): ParkedLocation? {
         if (!prefs.getBoolean(KEY_VEHICLE_LOCATION, false)) return null
-        val raw = prefs.getString(KEY_PARKED_LOCATION, null) ?: return null
+        return parkedLocation.get(prefs.getString(KEY_PARKED_LOCATION, null))
+    }
+
+    private fun decodeParkedLocation(raw: String?): ParkedLocation? {
+        if (raw == null) return null
         return runCatching {
             val obj = JSONObject(raw)
             ParkedLocation(
@@ -546,6 +577,8 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_AUTO_DISCOVER = "auto_discover"
         private const val KEY_DEMO_MODE = "demo_mode"
         private const val KEY_DEMO_UNLOCKED = "demo_unlocked"
+        private const val KEY_NOTIFICATIONS_ASKED = "notification_permission_asked"
+        private const val KEY_WELCOME_DISMISSED = "welcome_dismissed"
         private const val KEY_IS_METRIC = "is_metric"
         private const val KEY_CAMERA_MODE = "camera_mode"
         private const val KEY_PATH_THEME = "path_theme"

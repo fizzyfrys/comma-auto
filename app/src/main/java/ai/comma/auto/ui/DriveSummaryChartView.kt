@@ -1,5 +1,6 @@
 package ai.comma.auto.ui
 
+import ai.comma.auto.R
 import ai.comma.auto.model.KM_TO_MILE
 import ai.comma.auto.service.DriveEvent
 import ai.comma.auto.service.DriveEventType
@@ -22,7 +23,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Canvas analytics card displaying 4 top drive KPI badges
- * (AVG ENGAGED, WEEKLY DIST, BOOKMARKS, PEAK G) and a 7-bar recent-trip
+ * (engaged, this week, marks, peak g) and a 7-bar recent-trip
  * distance + engagement-% vertical chart.
  */
 class DriveSummaryChartView @JvmOverloads constructor(
@@ -50,8 +51,22 @@ class DriveSummaryChartView @JvmOverloads constructor(
         this.events = events
         this.insights = insights
         this.isMetric = isMetric
+        contentDescription = context.getString(
+            R.string.desc_drive_chart_fmt,
+            insights.engagementPercent,
+            weekDistance(insights, isMetric),
+            events.count { it.type == DriveEventType.MANUAL_BOOKMARK },
+            min(trips.size, MAX_BARS),
+        )
         invalidate()
     }
+
+    private fun weekDistance(insights: DriveInsightsSummary, isMetric: Boolean): String = String.format(
+        Locale.US,
+        "%.1f %s",
+        if (isMetric) insights.weekDistanceKm else insights.weekDistanceMiles,
+        context.getString(if (isMetric) R.string.unit_km else R.string.unit_mi),
+    )
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -68,7 +83,7 @@ class DriveSummaryChartView @JvmOverloads constructor(
         isMetric: Boolean,
     ) {
         if (w <= 0f || h <= 0f) return
-        val u = (min(w, h * 2.1f) / 360f).coerceIn(0.6f, 2.2f)
+        val u = (min(w, h * 2.1f) / 360f).coerceIn(0.6f, max(2.2f, resources.displayMetrics.density))
         val radius = 16f * u
         val rect = RectF(0f, 0f, w, h)
 
@@ -82,19 +97,18 @@ class DriveSummaryChartView @JvmOverloads constructor(
         val innerW = w - pad * 2f
 
         // 4 Top KPI Badges
-        val weekDist = if (isMetric) insights.weekDistanceKm else insights.weekDistanceMiles
-        val unitLabel = if (isMetric) "km" else "mi"
+        val unitLabel = context.getString(if (isMetric) R.string.unit_km else R.string.unit_mi)
         val bookmarksCount = events.count { it.type == DriveEventType.MANUAL_BOOKMARK }
         val peakG = trips.maxOfOrNull { max(it.peakLatG, it.peakLongG) } ?: 0.0
 
         val kpis = listOf(
-            Triple("AVG ENGAGED", "${insights.engagementPercent}%", 0xFF0DF87A.toInt()),
-            Triple("WEEKLY DIST", String.format(Locale.US, "%.1f %s", weekDist, unitLabel), 0xFF00E5FF.toInt()),
-            Triple("BOOKMARKS", "$bookmarksCount", 0xFFFFD54F.toInt()),
-            Triple("PEAK G", String.format(Locale.US, "%.2fG", peakG), 0xFFFF9A3C.toInt()),
+            Triple(context.getString(R.string.chart_engaged), "${insights.engagementPercent}%", 0xFF0DF87A.toInt()),
+            Triple(context.getString(R.string.chart_week), weekDistance(insights, isMetric), 0xFF00E5FF.toInt()),
+            Triple(context.getString(R.string.chart_marks), "$bookmarksCount", 0xFFFFD54F.toInt()),
+            Triple(context.getString(R.string.chart_peak), String.format(Locale.US, "%.2f", peakG), 0xFFFF9A3C.toInt()),
         )
 
-        val kpiGap = 8f * u
+        val kpiGap = 6f * u
         val kpiW = (innerW - kpiGap * 3f) / 4f
         val kpiH = 52f * u
         for ((idx, kpi) in kpis.withIndex()) {
@@ -108,30 +122,30 @@ class DriveSummaryChartView @JvmOverloads constructor(
 
             textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textPaint.textAlign = Paint.Align.LEFT
-            textPaint.textSize = max(8f, 9f * u)
+            textPaint.textSize = 13f * u
             textPaint.color = 0xFF9BA6B8.toInt()
-            canvas.drawText(kpi.first, box.left + 10f * u, box.top + 18f * u, textPaint)
+            canvas.drawText(kpi.first, box.left + 8f * u, box.top + 18f * u, textPaint)
 
-            var valSize = max(11.5f, 16.5f * u)
+            var valSize = 17f * u
             textPaint.textSize = valSize
-            val maxValW = kpiW - 20f * u
+            val maxValW = kpiW - 16f * u
             while (valSize > 10f && textPaint.measureText(kpi.second) > maxValW) {
                 valSize -= 1f
                 textPaint.textSize = valSize
             }
             textPaint.color = kpi.third
-            canvas.drawText(kpi.second, box.left + 10f * u, box.bottom - 10f * u, textPaint)
+            canvas.drawText(kpi.second, box.left + 8f * u, box.bottom - 10f * u, textPaint)
         }
 
         // Chart Area
         val chartTop = pad + kpiH + 14f * u
-        val chartBottom = h - pad - 24f * u
+        val chartBottom = h - pad - 32f * u
 
         textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textPaint.textSize = max(9f, 10.5f * u)
+        textPaint.textSize = 13f * u
         textPaint.color = 0xFF9BA6B8.toInt()
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("RECENT DRIVES · DISTANCE ($unitLabel) & ENGAGEMENT %", pad, chartTop + 10f * u, textPaint)
+        canvas.drawText(context.getString(R.string.chart_title_fmt, unitLabel), pad, chartTop + 10f * u, textPaint)
 
         // Reserve 16*u above barsTop so the peak bar's top percentage label sits clearly above the track
         val labelHeadroom = 16f * u
@@ -147,12 +161,12 @@ class DriveSummaryChartView @JvmOverloads constructor(
             canvas.drawLine(pad, gy, w - pad, gy, strokePaint)
         }
 
-        val recent = trips.take(7).reversed()
+        val recent = trips.take(MAX_BARS).reversed()
         if (recent.isEmpty()) {
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = max(11f, 13f * u)
-            textPaint.color = 0xFF6B778C.toInt()
-            canvas.drawText("Complete a drive session to populate distance & engagement bars", w * 0.5f, barsTop + barsH * 0.55f, textPaint)
+            textPaint.textSize = 15f * u
+            textPaint.color = 0xFF9BA6B8.toInt()
+            canvas.drawText(context.getString(R.string.chart_empty), w * 0.5f, barsTop + barsH * 0.55f, textPaint)
             textPaint.textAlign = Paint.Align.LEFT
             return
         }
@@ -161,7 +175,7 @@ class DriveSummaryChartView @JvmOverloads constructor(
             if (isMetric) it.distanceKm else it.distanceMiles
         }?.coerceAtLeast(1.0) ?: 1.0
 
-        val slotW = innerW / 7f
+        val slotW = innerW / MAX_BARS
         val barW = min(slotW * 0.54f, 44f * u)
         val dayFmt = SimpleDateFormat("M/d", Locale.US)
 
@@ -187,16 +201,20 @@ class DriveSummaryChartView @JvmOverloads constructor(
 
             // Top engagement % label always above barTop
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.textSize = max(8f, 9.5f * u)
+            textPaint.textSize = 13f * u
             textPaint.color = barColor
             canvas.drawText("$eng%", cx, barTop - 5f * u, textPaint)
 
             // Bottom date + distance label
             textPaint.color = 0xFF9BA6B8.toInt()
-            textPaint.textSize = max(8f, 9.5f * u)
             val dateLabel = if (trip.startedAtMs > 0L) dayFmt.format(Date(trip.startedAtMs)) else "#${i + 1}"
-            canvas.drawText("$dateLabel · ${String.format(Locale.US, "%.0f", dist)}", cx, barsBottom + 16f * u, textPaint)
+            canvas.drawText(dateLabel, cx, barsBottom + 15f * u, textPaint)
+            canvas.drawText(String.format(Locale.US, "%.0f", dist), cx, barsBottom + 30f * u, textPaint)
         }
         textPaint.textAlign = Paint.Align.LEFT
+    }
+
+    private companion object {
+        const val MAX_BARS = 7
     }
 }

@@ -368,10 +368,10 @@ def print_qr(modules):
 def print_key(key):
   modules = qr_modules(f"commaauto://pair?k={key}")
   if modules:
-    print("Scan this with your phone's camera, or type the key in CommaAuto on the Connect tab:")
+    print("Scan this with your phone's camera, or type the key in CommaAuto on the Device tab:")
     print_qr(modules)
   else:
-    print("Enter this key in CommaAuto on the Connect tab:")
+    print("Enter this key in CommaAuto on the Device tab:")
   print(f"Access key: {'-'.join(key[i:i + 4] for i in range(0, 16, 4))}")
   print("Treat it like a password.")
 

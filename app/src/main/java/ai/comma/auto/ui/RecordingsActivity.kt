@@ -7,6 +7,7 @@ import ai.comma.auto.recording.ClipStore
 import ai.comma.auto.recording.HudSnapshotCapturer
 import ai.comma.auto.recording.RecordedClip
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,13 +16,16 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
-import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,10 +53,7 @@ class RecordingsActivity : AppCompatActivity() {
     private lateinit var snapshotCapturer: HudSnapshotCapturer
     private lateinit var txtStorageSummary: TextView
     private lateinit var progressStorageQuota: LinearProgressIndicator
-    private lateinit var btnFilterAll: MaterialButton
-    private lateinit var btnFilterStarred: MaterialButton
-    private lateinit var btnFilterEvents: MaterialButton
-    private lateinit var btnFilterSnaps: MaterialButton
+    private lateinit var btnStorageLimit: MaterialButton
     private lateinit var txtEmptyState: TextView
     private lateinit var clipsContainer: LinearLayout
 
@@ -63,58 +64,37 @@ class RecordingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_recordings)
+        padForSystemBars(findViewById(R.id.recordingsRoot))
 
         orchestrator = CommaAutoApp.orchestrator(this)
         clipStore = orchestrator.clipStore
         snapshotCapturer = orchestrator.snapshotCapturer
         txtStorageSummary = findViewById(R.id.txtStorageSummary)
         progressStorageQuota = findViewById(R.id.progressStorageQuota)
-        btnFilterAll = findViewById(R.id.btnFilterAll)
-        btnFilterStarred = findViewById(R.id.btnFilterStarred)
-        btnFilterEvents = findViewById(R.id.btnFilterEvents)
-        btnFilterSnaps = findViewById(R.id.btnFilterSnaps)
+        btnStorageLimit = findViewById(R.id.btnStorageLimit)
         txtEmptyState = findViewById(R.id.txtEmptyState)
         clipsContainer = findViewById(R.id.clipsContainer)
 
         findViewById<MaterialButton>(R.id.btnBack).setOnClickListener { finish() }
-        btnFilterAll.setOnClickListener { setFilter(GalleryFilter.ALL) }
-        btnFilterStarred.setOnClickListener { setFilter(GalleryFilter.STARRED) }
-        btnFilterEvents.setOnClickListener { setFilter(GalleryFilter.EVENTS) }
-        btnFilterSnaps.setOnClickListener { setFilter(GalleryFilter.SNAPS) }
-
-        txtStorageSummary.setOnClickListener {
-            val nextGb = when (orchestrator.currentSettings().recordingStorageLimitGb) {
-                2 -> 4
-                4 -> 8
-                8 -> 16
-                else -> 2
+        findViewById<ChipGroup>(R.id.filterGroup).setOnCheckedStateChangeListener { _, checked ->
+            activeFilter = when (checked.firstOrNull()) {
+                R.id.btnFilterStarred -> GalleryFilter.STARRED
+                R.id.btnFilterEvents -> GalleryFilter.EVENTS
+                R.id.btnFilterSnaps -> GalleryFilter.SNAPS
+                else -> GalleryFilter.ALL
             }
-            orchestrator.updateSettings { it.copy(recordingStorageLimitGb = nextGb) }
-            Toast.makeText(this, "Recording quota cap: $nextGb GB", Toast.LENGTH_SHORT).show()
             refreshList()
         }
 
-        updateFilterButtons()
+        btnStorageLimit.setOnClickListener { showStorageLimitChoices(orchestrator) { refreshList() } }
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_SNAPSHOTS, false)) {
+            findViewById<ChipGroup>(R.id.filterGroup).check(R.id.btnFilterSnaps)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         refreshList()
-    }
-
-    private fun setFilter(filter: GalleryFilter) {
-        activeFilter = filter
-        updateFilterButtons()
-        refreshList()
-    }
-
-    private fun updateFilterButtons() {
-        val activeColor = getColor(R.color.comma_cyan)
-        val inactiveColor = getColor(R.color.comma_text_secondary)
-        btnFilterAll.setTextColor(if (activeFilter == GalleryFilter.ALL) activeColor else inactiveColor)
-        btnFilterStarred.setTextColor(if (activeFilter == GalleryFilter.STARRED) activeColor else inactiveColor)
-        btnFilterEvents.setTextColor(if (activeFilter == GalleryFilter.EVENTS) activeColor else inactiveColor)
-        btnFilterSnaps.setTextColor(if (activeFilter == GalleryFilter.SNAPS) activeColor else inactiveColor)
     }
 
     private fun refreshList() {
@@ -129,7 +109,12 @@ class RecordingsActivity : AppCompatActivity() {
         val pct = ((totalBytes.toDouble() / limitBytes.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
 
         progressStorageQuota.setProgressCompat(pct, true)
-        txtStorageSummary.text = getString(R.string.recordings_summary_fmt, allClips.size, totalMb, limitGb)
+        txtStorageSummary.text = getString(R.string.recordings_summary_fmt, countText(R.plurals.count_recordings, allClips.size), totalMb, limitGb)
+        btnStorageLimit.text = getString(
+            R.string.setting_value_fmt,
+            getString(R.string.label_storage_limit),
+            getString(R.string.storage_limit_fmt, limitGb),
+        )
 
         clipsContainer.removeAllViews()
         if (activeFilter == GalleryFilter.SNAPS) {
@@ -186,6 +171,7 @@ class RecordingsActivity : AppCompatActivity() {
             val thumbView = ImageView(this).apply {
                 tag = clip.id
                 scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = getString(R.string.desc_clip_picture)
                 setBackgroundColor(0xFF0E131D.toInt())
                 layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
                     marginEnd = (10 * density).toInt()
@@ -202,14 +188,17 @@ class RecordingsActivity : AppCompatActivity() {
             } else {
                 clip.fileName
             }
-            val eventSuffix = if (clip.eventCount > 0) " [${clip.eventCount} evt]" else ""
             val title = TextView(this).apply {
                 val decorated = if (clip.starred) {
                     getString(R.string.clip_title_starred_fmt, baseTitle)
                 } else {
                     baseTitle
                 }
-                text = "$decorated$eventSuffix"
+                text = if (clip.eventCount > 0) {
+                    getString(R.string.clip_title_events_fmt, decorated, countText(R.plurals.count_events, clip.eventCount))
+                } else {
+                    decorated
+                }
                 setTextColor(getColor(R.color.comma_text_primary))
                 textSize = 14f
             }
@@ -247,22 +236,15 @@ class RecordingsActivity : AppCompatActivity() {
                     refreshList()
                 },
             )
-            actionsRow.addView(actionBtn(getString(R.string.clip_action_export)) {
-                lifecycleScope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        clipStore.exportToPublicMovies(this@RecordingsActivity, clip)
-                    }
-                    if (!isDestroyed) {
-                        val msg = if (uri != null) "Exported to Movies/CommaAuto" else "Export failed"
-                        Toast.makeText(this@RecordingsActivity, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_share)) { shareClip(clip) })
-            actionsRow.addView(actionBtn(getString(R.string.clip_action_delete)) {
-                clipStore.deleteClip(clip.id)
-                refreshList()
-            })
+            actionsRow.addView(
+                moreBtn(
+                    onExport = { exportClip(clip) },
+                    onDelete = {
+                        confirmDelete(R.string.delete_clip_title, clip.fileName) { clipStore.deleteClip(clip.id) }
+                    },
+                ),
+            )
 
             col.addView(headerRow)
             col.addView(actionsRow)
@@ -319,6 +301,7 @@ class RecordingsActivity : AppCompatActivity() {
             val thumbView = ImageView(this).apply {
                 tag = snap.id
                 scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = getString(R.string.desc_snapshot_picture)
                 setBackgroundColor(0xFF0E131D.toInt())
                 layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
                     marginEnd = (10 * density).toInt()
@@ -330,16 +313,15 @@ class RecordingsActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             val title = TextView(this).apply {
-                val roadLabel = snap.roadName.ifBlank { "HUD Snapshot" }
+                val roadLabel = snap.roadName.ifBlank { getString(R.string.snapshot_untitled) }
                 text = if (snap.speedText.isNotBlank()) "$roadLabel · ${snap.speedText}" else roadLabel
                 setTextColor(getColor(R.color.comma_text_primary))
                 textSize = 14f
             }
             val sizeKb = (snap.sizeBytes / 1024L).coerceAtLeast(1L)
             val meta = TextView(this).apply {
-                text = String.format(
-                    Locale.US,
-                    "%s · %d KB · %dx%d · %s",
+                text = getString(
+                    R.string.snapshot_meta_fmt,
                     dateFmt.format(Date(snap.createdAtMs)),
                     sizeKb,
                     snap.width,
@@ -359,22 +341,18 @@ class RecordingsActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, (10 * density).toInt(), 0, 0)
             }
-            actionsRow.addView(actionBtn(getString(R.string.clip_action_export)) {
-                lifecycleScope.launch {
-                    val uri = withContext(Dispatchers.IO) {
-                        snapshotCapturer.exportToPublicPictures(this@RecordingsActivity, snap)
-                    }
-                    if (!isDestroyed) {
-                        val msg = if (uri != null) "Exported to Pictures/CommaAuto" else "Export failed"
-                        Toast.makeText(this@RecordingsActivity, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
+            actionsRow.addView(actionBtn(getString(R.string.clip_action_open)) { viewSnapshot(snap) })
             actionsRow.addView(actionBtn(getString(R.string.clip_action_share)) { shareSnapshot(snap) })
-            actionsRow.addView(actionBtn(getString(R.string.clip_action_delete)) {
-                snapshotCapturer.deleteSnapshot(snap.id)
-                refreshList()
-            })
+            actionsRow.addView(
+                moreBtn(
+                    onExport = { exportSnapshot(snap) },
+                    onDelete = {
+                        confirmDelete(R.string.delete_snapshot_title, snap.fileName) {
+                            snapshotCapturer.deleteSnapshot(snap.id)
+                        }
+                    },
+                ),
+            )
 
             col.addView(headerRow)
             col.addView(actionsRow)
@@ -433,14 +411,60 @@ class RecordingsActivity : AppCompatActivity() {
     private fun actionBtn(label: String, onClick: () -> Unit): MaterialButton {
         return MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             text = label
-            textSize = 11f
-            setPadding(12, 4, 12, 4)
+            textSize = 13f
+            val side = (4 * resources.displayMetrics.density).toInt()
+            setPadding(side, 0, side, 0)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 1f,
             ).apply { setMargins(4, 0, 4, 0) }
             setOnClickListener { onClick() }
+        }
+    }
+
+    private fun moreBtn(onExport: () -> Unit, onDelete: () -> Unit): MaterialButton {
+        val button = actionBtn(getString(R.string.action_more)) {}
+        button.setOnClickListener {
+            PopupMenu(this, button).apply {
+                menu.add(R.string.clip_action_export).setOnMenuItemClickListener {
+                    onExport()
+                    true
+                }
+                menu.add(R.string.clip_action_delete).setOnMenuItemClickListener {
+                    onDelete()
+                    true
+                }
+            }.show()
+        }
+        return button
+    }
+
+    private fun confirmDelete(@StringRes title: Int, name: String, delete: () -> Unit) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(getString(R.string.delete_message_fmt, name))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.clip_action_delete) { _, _ ->
+                delete()
+                refreshList()
+            }
+            .show()
+    }
+
+    private fun exportClip(clip: RecordedClip) {
+        lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) { clipStore.exportToPublicMovies(this@RecordingsActivity, clip) }
+            toast(if (uri != null) R.string.msg_exported_movies else R.string.msg_export_failed)
+        }
+    }
+
+    private fun exportSnapshot(snap: CapturedSnapshot) {
+        lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                snapshotCapturer.exportToPublicPictures(this@RecordingsActivity, snap)
+            }
+            toast(if (uri != null) R.string.msg_exported_pictures else R.string.msg_export_failed)
         }
     }
 
@@ -453,7 +477,7 @@ class RecordingsActivity : AppCompatActivity() {
             }
             startActivity(intent)
         }.onFailure {
-            Toast.makeText(this, "No video player found for MP4", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_no_video_app)
         }
     }
 
@@ -465,9 +489,9 @@ class RecordingsActivity : AppCompatActivity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Share Drive Clip"))
+            startActivity(Intent.createChooser(intent, getString(R.string.clip_action_share)))
         }.onFailure {
-            Toast.makeText(this, "Unable to share clip", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_share_failed)
         }
     }
 
@@ -480,7 +504,7 @@ class RecordingsActivity : AppCompatActivity() {
             }
             startActivity(intent)
         }.onFailure {
-            Toast.makeText(this, "No image viewer found for PNG", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_no_image_app)
         }
     }
 
@@ -492,9 +516,16 @@ class RecordingsActivity : AppCompatActivity() {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Share HUD Snapshot"))
+            startActivity(Intent.createChooser(intent, getString(R.string.clip_action_share)))
         }.onFailure {
-            Toast.makeText(this, "Unable to share snapshot", Toast.LENGTH_SHORT).show()
+            toast(R.string.msg_share_failed)
         }
+    }
+
+    companion object {
+        private const val EXTRA_SNAPSHOTS = "snapshots"
+
+        fun createIntent(context: Context, snapshots: Boolean): Intent =
+            Intent(context, RecordingsActivity::class.java).putExtra(EXTRA_SNAPSHOTS, snapshots)
     }
 }
