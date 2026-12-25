@@ -123,6 +123,8 @@ class CerealJsonAdapterTest {
         assertFalse(snap.hasActiveReducedTarget)
         assertEquals(112.0, snap.setSpeed, 0.5)
         assertEquals(54, snap.autospeedTargetDisplay)
+        // With the car's own cruise control, openpilot's plan does not slow the car down.
+        assertNull(snap.copy(enabled = true, latActive = true, longActive = false).autospeedTargetDisplay)
         assertEquals(-1.2, snap.effectiveAccelMs2, 1e-6)
         assertEquals(-1.35, snap.actuatorsAccel, 1e-6)
         assertEquals(ai.comma.auto.model.DrivingPersonality.RELAXED, snap.personality)

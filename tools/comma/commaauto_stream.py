@@ -2514,6 +2514,7 @@ def wait_for_openpilot(cable):
     with open(WAITING_FILE, "w") as f:
       f.write(reason)
 
+  note("openpilot is still starting")
   wait(BOOT_DELAY)  # let openpilot finish starting first
   # openpilot creates this queue once it runs, which is after compiling. Until then, only look for that file.
   late = not os.path.exists(queue_path("deviceState"))

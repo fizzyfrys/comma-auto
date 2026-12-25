@@ -634,9 +634,8 @@ data class OpenpilotUiSnapshot(
 
     /** True when the end-to-end planner is choosing speed (always on where Experimental Mode is gone). */
     val autospeedActive: Boolean
-        get() = (generation == OpenpilotGeneration.V1_AUTOSPEED && hasOpenpilotLong) ||
-            experimentalMode ||
-            stockPlanSource == "e2e"
+        get() = hasOpenpilotLong &&
+            (generation == OpenpilotGeneration.V1_AUTOSPEED || experimentalMode || stockPlanSource == "e2e")
 
     /** Experimental Mode where the comma still has a switch for it (drives the orange EXP styling). */
     val legacyExperimental: Boolean
