@@ -243,7 +243,7 @@ Every build, including the one from GitHub Actions, has a hidden demo mode with 
 2. In **Settings → Help**, use **Demo drive** to switch between highway, sunnypilot and city driving.
 3. To see it on a car screen, do step 4 above and open CommaAuto in Android Auto. No car? Use the [desktop head unit](ANDROID_AUTO_SETUP.md#4-test-indoors-with-desktop-head-unit-dhu).
 
-Tap the title seven more times to turn the demo off and hide it again.
+Tap **Exit demo** on the **Drive** tab, or the title seven more times, to turn the demo off and hide it again.
 
 The demo draws a synthetic road, not camera video, and doesn't test the connection to a comma. Recording, clips, snapshots, Browser View, HUD layouts and the Android Auto screens all work in it. Drives and automatic events are not logged.
 

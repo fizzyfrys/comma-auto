@@ -95,12 +95,12 @@ data class CommaSettings(
     /** What applies now. [telemetryOnly] is the user's own choice, which comes back after Bluetooth. */
     val statsOnly: Boolean get() = telemetryOnly || overBluetooth
 
+    /** Leaves the camera alone: changing it reconnects the live stream. */
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
             activePreset = preset,
             hudLayout = HudLayout.FULL,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.AUTOSPEED,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
@@ -111,7 +111,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.DETAILED,
             nightMode = NightMode.OFF,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -122,7 +121,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.DETAILED,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -133,7 +131,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.MINIMAL,
             nightMode = NightMode.ALWAYS,
-            cameraMode = CameraMode.ROAD,
             pathTheme = PathColorTheme.STOCK_GREEN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
@@ -157,7 +154,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.FULL,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.WIDE_ROAD,
             pathTheme = PathColorTheme.DRAGON_RAINBOW,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -165,6 +161,21 @@ data class CommaSettings(
             hudSections = HudSectionVisibility(),
         )
     }
+
+    /** The chosen style, or null once any setting it controls was changed by hand. */
+    fun matchingPreset(): HudPreset? = activePreset.takeIf { applyPreset(it) == this }
+
+    /** Everything [applyPreset] sets, taken from [other]. */
+    fun withStyleOf(other: CommaSettings): CommaSettings = copy(
+        activePreset = other.activePreset,
+        hudLayout = other.hudLayout,
+        nightMode = other.nightMode,
+        pathTheme = other.pathTheme,
+        videoScaleMode = other.videoScaleMode,
+        leadIndicatorStyle = other.leadIndicatorStyle,
+        showTelemetryBadges = other.showTelemetryBadges,
+        hudSections = other.hudSections,
+    )
 
     companion object {
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
@@ -387,6 +398,16 @@ class CommaSettingsRepository(context: Context) {
 
     fun setFramingHintDismissed() {
         prefs.edit().putBoolean(KEY_FRAMING_HINT_DISMISSED, true).apply()
+    }
+
+    // --- The user's own style, kept while a built-in one is used (this phone only, so not part of settings backups) ---
+
+    fun customStyle(): CommaSettings? =
+        prefs.getString(KEY_CUSTOM_STYLE, null)?.let { SettingsBackupCodec.importJson(it)?.settings }
+
+    fun saveCustomStyle(settings: CommaSettings) {
+        val style = CommaSettings().withStyleOf(settings)
+        prefs.edit().putString(KEY_CUSTOM_STYLE, SettingsBackupCodec.exportJson(style, emptyList(), null, null, emptyList())).apply()
     }
 
     fun wasNotificationPermissionAsked(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
@@ -672,6 +693,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_SPOKEN_NAV = "spoken_nav_guidance"
         private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"
         private const val KEY_ACTIVE_PRESET = "active_hud_preset"
+        private const val KEY_CUSTOM_STYLE = "custom_style"
         private const val KEY_AUDIO_CHIMES = "audio_safety_chimes"
         private const val KEY_AUDIO_COPILOT_MODE = "audio_copilot_mode"
         private const val KEY_OVERSPEED_TOLERANCE = "overspeed_tolerance"

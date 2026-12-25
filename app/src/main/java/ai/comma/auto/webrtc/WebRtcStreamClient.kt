@@ -314,33 +314,6 @@ class WebRtcStreamClient(
         return sendDataChannelJson(cameraSwitchPayload(camera))
     }
 
-    fun sendNavDestination(
-        latitude: Double,
-        longitude: Double,
-        placeName: String,
-        placeDetails: String = "",
-    ): Boolean {
-        val data = JSONObject().apply {
-            put("latitude", latitude)
-            put("longitude", longitude)
-            put("place_name", placeName)
-            put("place_details", placeDetails)
-        }
-        val payload = JSONObject().apply {
-            put("type", "navDestination")
-            put("data", data)
-        }.toString()
-        return sendDataChannelJson(payload)
-    }
-
-    fun clearNavDestination(): Boolean {
-        val payload = JSONObject().apply {
-            put("type", "navDestination")
-            put("data", JSONObject.NULL)
-        }.toString()
-        return sendDataChannelJson(payload)
-    }
-
     private fun sendDataChannelJson(payload: String): Boolean {
         val dc = synchronized(lock) { dataChannel } ?: return false
         if (dc.state() != DataChannel.State.OPEN) return false

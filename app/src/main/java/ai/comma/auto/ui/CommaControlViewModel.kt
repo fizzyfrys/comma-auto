@@ -80,6 +80,13 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
     /** The car may drive off while nobody looks, so nothing read before counts afterwards. */
     fun onHidden() = mutableState.update { if (it.running == null) it.copy(info = null, network = null) else it }
 
+    /** Kept as the last known address, not as a fixed one: a fixed one stops the app from finding the comma over another connection. */
+    fun useAddress(host: String) {
+        if (host.isBlank()) return
+        orchestrator.updateSettings { it.copy(lastKnownHost = host) }
+        onShown()
+    }
+
     fun createKey() {
         if (keyJob?.isActive == true) return
         keyJob = viewModelScope.launch {

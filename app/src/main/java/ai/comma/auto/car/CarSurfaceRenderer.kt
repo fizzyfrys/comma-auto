@@ -153,6 +153,7 @@ class CarSurfaceRenderer(
 
             val snapshot = orchestrator.uiState.snapshot()
             val bitmap = orchestrator.currentVideoBitmap()?.takeUnless { it.isRecycled }
+            val problem = orchestrator.connectProblem
             val showBadges = orchestrator.currentSettings().showTelemetryBadges
 
             val canvas = try {
@@ -177,6 +178,7 @@ class CarSurfaceRenderer(
                     stableArea = stableArea,
                     systemNightMode = carContext.isDarkMode,
                     density = surfaceDensity,
+                    connectionNote = problem?.let { carContext.connectionText(snapshot, it) },
                 )
             } catch (t: Throwable) {
                 // Never let one bad frame (e.g. a bitmap swapped mid-draw) take down the

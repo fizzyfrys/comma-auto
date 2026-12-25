@@ -24,6 +24,7 @@ import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
+import ai.comma.auto.model.LiveTripMetrics
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.OpenpilotUiSnapshot
@@ -107,8 +108,9 @@ class CommaConnectionOrchestrator(
     private val simulator = DemoTelemetrySimulator(uiState)
     private val watchdog = DataWatchdog()
     private val eventDetector = DriveEventDetector()
-    private val safetyAudio = SafetyAudioEngine(appContext)
-    private val navSpeechEngine = NavSpeechEngine(appContext)
+    private val alertAudio = AlertAudio(appContext)
+    private val safetyAudio = SafetyAudioEngine(alertAudio)
+    private val navSpeechEngine = NavSpeechEngine(appContext, alertAudio)
 
     /** For everything that talks to the comma, so that it follows the direct link. */
     val sockets = CommaSockets()
@@ -386,6 +388,7 @@ class CommaConnectionOrchestrator(
         if (!updated.vehicleLocationEnabled) {
             tripRouteStore.clearAll()
         }
+        if (prev.audioCopilotMode != updated.audioCopilotMode && updated.audioCopilotMode != AudioCopilotMode.OFF) playTestSound()
         if (prev.autoRecordOnDrive != updated.autoRecordOnDrive) {
             autoRecordSuppressed = false
         }
@@ -513,16 +516,27 @@ class CommaConnectionOrchestrator(
     }
 
     fun applyPreset(preset: HudPreset): CommaSettings {
+        activeSettings.takeIf { it.matchingPreset() == null }?.let(settingsRepo::saveCustomStyle)
         val updated = updateSettings { it.applyPreset(preset) }
         uiState.showHudToast("PRESET · ${preset.shortName}", accentColor = 0xFF00E5FF.toInt())
         logStatus("HUD Preset -> ${preset.displayName}")
         return updated
     }
 
-    fun cyclePreset(): HudPreset {
-        val next = activeSettings.activePreset.next()
-        applyPreset(next)
-        return next
+    /** Brings back the user's own style from before a built-in one was chosen. False when there was none. */
+    fun applyCustomStyle(): Boolean {
+        val custom = settingsRepo.customStyle() ?: return false
+        updateSettings { it.withStyleOf(custom) }
+        uiState.showHudToast("PRESET · Custom", accentColor = 0xFF00E5FF.toInt())
+        logStatus("HUD Preset -> Custom")
+        return true
+    }
+
+    /** The user's own style comes after the last built-in one. Null means that it was applied. */
+    fun cyclePreset(): HudPreset? {
+        val current = activeSettings.matchingPreset()
+        if (current == HudPreset.entries.last() && applyCustomStyle()) return null
+        return (current?.next() ?: HudPreset.entries.first()).also { applyPreset(it) }
     }
 
     fun cycleOverspeedTolerance(): Int {
@@ -550,6 +564,15 @@ class CommaConnectionOrchestrator(
         uiState.showHudToast("AUDIO · ${next.displayName.uppercase(Locale.US)}", accentColor = 0xFF00E5FF.toInt())
         logStatus("Co-Pilot Audio -> ${next.displayName}")
         return next
+    }
+
+    /** Plays what the chosen alert sounds are like. False when every sound is off. */
+    fun playTestSound(): Boolean {
+        val mode = activeSettings.audioCopilotMode
+        val spoken = mode == AudioCopilotMode.VOICE_COPILOT || activeSettings.spokenNavGuidance
+        if (mode != AudioCopilotMode.OFF) alertAudio.playTestChime()
+        if (spoken) navSpeechEngine.speakTest()
+        return spoken || mode != AudioCopilotMode.OFF
     }
 
     fun cycleDemoScenario(): DemoScenario {
@@ -884,7 +907,7 @@ class CommaConnectionOrchestrator(
         }
         "bookmark" -> bookmarkMoment().title
         "snapshot" -> captureHudSnapshot()?.fileName ?: "failed"
-        "preset" -> cyclePreset().displayName
+        "preset" -> cyclePreset()?.displayName ?: "Custom"
         "preset_sunny" -> {
             applyPreset(HudPreset.SUNNYPILOT)
             HudPreset.SUNNYPILOT.displayName
@@ -894,30 +917,6 @@ class CommaConnectionOrchestrator(
         "scenario" -> cycleDemoScenario().displayName
         "audio_mode" -> cycleAudioCopilotMode().displayName
         else -> null
-    }
-
-    fun sendDestination(place: SavedPlace): Boolean {
-        val sent = webRtcClient.sendNavDestination(
-            latitude = place.latitude,
-            longitude = place.longitude,
-            placeName = place.name,
-            placeDetails = place.address,
-        )
-        if (sent) {
-            settingsRepo.addRecentPlace(place)
-            logStatus("Sent destination")
-        } else {
-            logStatus("Cannot send destination (WebRTC DataChannel not open)")
-        }
-        return sent
-    }
-
-    fun clearDestination(): Boolean {
-        val cleared = webRtcClient.clearNavDestination()
-        if (cleared) {
-            logStatus("Cleared destination on comma")
-        }
-        return cleared
     }
 
     fun buildDiagnosticsBundle(): String {
@@ -1513,6 +1512,7 @@ class CommaConnectionOrchestrator(
 
     private fun endDrive() {
         val endedTrip = driveInsights.markSessionEnded()
+        uiState.updateLiveTrip(LiveTripMetrics())
         if (endedTrip != null && activeSettings.vehicleLocationEnabled && tripRouteStore.activePointCount() >= 2) {
             tripRouteStore.finalizeTrip(
                 tripId = endedTrip.id,

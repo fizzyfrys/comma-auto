@@ -46,6 +46,10 @@
         <item quantity="one">%1$d trip</item>
         <item quantity="other">%1$d trips</item>
     </plurals>
+    <plurals name="count_disengagements">
+        <item quantity="one">%1$d disengagement</item>
+        <item quantity="other">%1$d disengagements</item>
+    </plurals>
     <string name="unit_km">km</string>
     <string name="unit_mi">mi</string>
     <string name="unit_kmh">km/h</string>
@@ -110,7 +114,6 @@
     <string name="action_rec_sec_fmt">Stop (%1$d s)</string>
     <string name="action_browser">Browser view</string>
     <string name="action_browser_on">Browser view on</string>
-    <string name="action_navigate">Destinations</string>
     <string name="action_bookmark">Mark</string>
     <string name="action_snapshot">Snapshot</string>
     <string name="action_save_loop">Save last 20 s</string>
@@ -119,6 +122,7 @@
     <string name="link_rtt_fmt">delay %1$d ms</string>
     <string name="link_rtt_pending">measuring delay</string>
     <string name="drive_trip_summary_idle">No drive in progress</string>
+    <string name="drive_trip_summary_last_fmt">Last drive: %1$.1f %2$s · %3$d%% assisted · %4$s</string>
     <string name="drive_trip_summary_fmt">This drive: %1$.1f %2$s · %3$d%% engaged · peak %4$.2f g · %5$d marks</string>
 
     <string name="msg_recording_started">Recording</string>
@@ -136,32 +140,6 @@
     <string name="loop_off_confirm">Turn on</string>
     <string name="msg_loop_on">On. You can save the last 20 s from now on.</string>
 
-    <!-- Destinations -->
-    <string name="dest_title">Destinations</string>
-    <string name="dest_enter">Enter a map link or coordinates</string>
-    <string name="dest_send_home_fmt">Send home: %1$s</string>
-    <string name="dest_send_work_fmt">Send work: %1$s</string>
-    <string name="dest_update_home">Change home</string>
-    <string name="dest_update_work">Change work</string>
-    <string name="dest_saved_fmt">Saved: %1$s</string>
-    <string name="dest_recent_fmt">Recent: %1$s</string>
-    <string name="dest_clear">Clear the current destination</string>
-    <string name="dest_set_home_title">Set home</string>
-    <string name="dest_set_work_title">Set work</string>
-    <string name="dest_send_title">Send a destination</string>
-    <string name="dest_input_hint">Google Maps link, or latitude, longitude</string>
-    <string name="dest_input_confirm">Continue</string>
-    <string name="dest_confirm_title">Send to your comma?</string>
-    <string name="dest_confirm_send">Send</string>
-    <string name="dest_confirm_save">Save place</string>
-    <string name="dest_name_home">Home</string>
-    <string name="dest_name_work">Work</string>
-    <string name="dest_name_default">Destination</string>
-    <string name="dest_name_shared">Shared destination</string>
-    <string name="msg_dest_clear">Asked your comma to clear the destination</string>
-    <string name="msg_dest_not_found">No location found in that link</string>
-    <string name="msg_dest_sent_fmt">Sent %1$s</string>
-    <string name="msg_dest_not_connected">Connect to your comma first</string>
     <string name="msg_saved_fmt">Saved %1$s</string>
     <string name="msg_removed_fmt">Removed %1$s</string>
 
@@ -258,6 +236,9 @@
     <string name="sounds_off">Off</string>
     <string name="sounds_chimes">Chimes</string>
     <string name="sounds_voice">Spoken</string>
+    <string name="action_test_sound">Play a test sound</string>
+    <string name="msg_test_sound">Nothing heard? Turn up the volume on the phone and in the car.</string>
+    <string name="msg_test_sound_off">Turn on alert sounds or spoken directions first</string>
     <string name="action_hud_sections">Choose what to show</string>
     <string name="hud_sections_title">Show on the HUD</string>
     <string name="hud_sections_apply">Apply</string>
@@ -576,6 +557,7 @@
     <string name="setup_title">Set up streaming</string>
     <string name="setup_intro">Not yet tested on a real comma. Do this parked, with the car off and SSH turned on in the comma\'s settings.</string>
     <string name="setup_address_fmt">Address: %1$s</string>
+    <string name="setup_address_needed">No address yet. Tap \"Enter address\". The comma shows its IP address in its Wi-Fi settings.</string>
     <string name="setup_no_address">No address yet. Type your comma\'s address on the Device tab and tap Connect.</string>
     <string name="setup_key_missing">1. Key: not made yet</string>
     <string name="setup_key_ready">1. Key: ready</string>
@@ -677,6 +659,7 @@
     <string name="car_camera_fmt">Camera: %1$s</string>
     <string name="car_reconnect">Reconnect</string>
     <string name="car_reconnecting">Reconnecting…</string>
+    <string name="car_needs_key">Needs an access key. Pair on the phone while parked.</string>
     <string name="car_rates_fmt">%1$d pictures and %2$d updates a second</string>
     <string name="car_loop_text">Adds a save button to the road view</string>
     <string name="car_browser_off">Off. Watch in a web browser on the same network.</string>
@@ -920,7 +903,7 @@
     <string name="step_join">Connect the comma to the hotspot</string>
     <string name="step_join_text">On the comma, open Settings, Network, and choose this phone\'s hotspot. The comma remembers it.</string>
     <string name="step_network">Turn on the comma\'s network</string>
-    <string name="step_network_text">In \"Set up and manage\", turn on \"Automatic network\". The car has to be off, and the phone and the comma have to share a Wi-Fi network.\n\nNo SSH key in the app? The installation guide has the command. It shows a new code on your computer: leave that window open, you need it soon.</string>
+    <string name="step_network_text">In \"Set up and manage\", turn on \"Automatic network\". The car has to be off, and the phone and the comma have to share a Wi-Fi network. It first asks for the comma\'s IP address, which is in the comma\'s Wi-Fi settings.\n\nNo SSH key in the app? The installation guide has the command. It shows a new code on your computer: leave that window open, you need it soon.</string>
     <string name="step_car">Turn the car on</string>
     <string name="step_car_text">Stay parked. The comma streams only while the car is on, and needs about a minute.</string>
     <string name="step_free_wifi">Free this phone\'s Wi-Fi</string>
@@ -933,7 +916,7 @@
     <string name="step_wireless">Test it with wireless Android Auto</string>
     <string name="step_wireless_text">Turn this phone\'s Bluetooth on again if you turned it off. Stay parked, with wireless Android Auto running and music playing. Open the setup below and tap \"Test with wireless Android Auto\". It takes two minutes. Don\'t skip it: without it, the link stays off with wireless Android Auto.</string>
     <string name="step_cable">Allow the cable on the comma</string>
-    <string name="step_cable_text">With the car off, open \"Set up and manage\" and turn on \"Allow the USB cable\". It needs the newest streaming script, and streaming has to be started. This also blocks the comma\'s uploads over the cable. Don\'t skip it: without the block, the comma may use your mobile data.\n\nNo SSH key in the app? The installation guide has the command.</string>
+    <string name="step_cable_text">With the car off, open \"Set up and manage\" and turn on \"Allow the USB cable\". It first asks for the comma\'s IP address, which is in the comma\'s Wi-Fi settings. It needs the newest streaming script, and streaming has to be started. This also blocks the comma\'s uploads over the cable. Don\'t skip it: without the block, the comma may use your mobile data.\n\nNo SSH key in the app? The installation guide has the command.</string>
     <string name="step_plug">Plug in the cable</string>
     <string name="step_plug_text">Connect this phone to the comma\'s spare USB port. Leave the cable that goes to the car where it is.</string>
     <string name="step_tether">Turn on USB tethering</string>

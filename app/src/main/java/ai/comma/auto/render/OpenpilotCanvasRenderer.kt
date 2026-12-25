@@ -131,6 +131,7 @@ class OpenpilotCanvasRenderer {
         systemNightMode: Boolean? = null,
         isPipMode: Boolean = false,
         density: Float? = null,
+        connectionNote: String? = null,
     ) {
         if (width <= 0 || height <= 0) return
         canvas.drawColor(BACKGROUND)
@@ -159,7 +160,7 @@ class OpenpilotCanvasRenderer {
             }
 
         if (!snapshot.isConnected && !isDemo) {
-            drawConnectingOverlay(canvas, plan, snapshot)
+            drawConnectingOverlay(canvas, plan, snapshot, connectionNote)
             return
         }
 
@@ -2170,13 +2171,13 @@ class OpenpilotCanvasRenderer {
         else -> "Waiting for openpilot stream…"
     }
 
-    private fun drawConnectingOverlay(canvas: Canvas, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+    private fun drawConnectingOverlay(canvas: Canvas, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot, note: String?) {
         val u = plan.unit
         val area = plan.area
         val maxW = area.width - 24f * u
         textPaint.typeface = typefaceNormal
         val size = 32f * u
-        val title = connectionTitle(snapshot)
+        val title = note ?: connectionTitle(snapshot)
         val lines = HudText.wrap(title, maxW) { textPaint.textSize = size; textPaint.measureText(it) } ?: listOf(title)
         val topology = snapshot.topologySummary
         val room = area.height - 24f * u - lines.size * 40f * u - (if (topology.isEmpty()) 0f else 30f * u)
