@@ -185,4 +185,41 @@ class DriveEventTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun tellsWhenOpenpilotEndedTheEngagementItself() {
+        fun ended(before: String, alertBefore: String, alertAfter: String, typeAfter: String, brake: Boolean = false): DriveEvent {
+            val state = OpenpilotUiState()
+            val detector = DriveEventDetector()
+            state.applyCarState(vEgo = 25.0, vEgoCluster = 25.0, vCruiseCluster = 112.0, brakePressed = brake)
+            state.applySelfdriveState(true, false, "TAKE CONTROL", alertBefore, 2, 1, before)
+            detector.evaluate(state.snapshot(), nowMs = 1_000L)
+            state.applySelfdriveState(false, false, "", alertAfter, 0, 0, "disabled", alertType = typeAfter)
+            return detector.evaluate(state.snapshot(), nowMs = 2_000L).single { it.type == DriveEventType.DISENGAGEMENT }
+        }
+        val fault = ended("enabled", "", "LKAS Fault", "steerUnavailable/immediateDisable")
+        assertEquals("openpilot Stopped Itself", fault.title)
+        assertTrue(fault.detail.endsWith("LKAS Fault"))
+        assertTrue(ended("softDisabling", "Radar Error", "", "").detail.endsWith("Radar Error"))
+
+        val braked = ended("enabled", "", "", "pedalPressed/userDisable", brake = true)
+        assertEquals("openpilot Disengaged", braked.title)
+        assertTrue(braked.detail.endsWith("Brake"))
+    }
+
+    @Test
+    fun bookmarkOnTheCommaCountsOnce() {
+        val detector = DriveEventDetector()
+        val quiet = OpenpilotUiState().snapshot()
+        val confirmed = quiet.copy(alertType = "userBookmark/permanent")
+        assertFalse(detector.commaBookmarked(quiet, 1_000L))
+        assertTrue(detector.commaBookmarked(confirmed, 2_000L))
+        assertFalse(detector.commaBookmarked(confirmed, 2_100L))
+        assertFalse(detector.commaBookmarked(quiet, 4_000L))
+
+        detector.createManualBookmark(quiet, nowMs = 5_000L)
+        assertFalse(detector.commaBookmarked(confirmed, 6_000L))
+        assertFalse(detector.commaBookmarked(quiet, 7_500L))
+        assertTrue(detector.commaBookmarked(confirmed, 9_000L))
+    }
 }

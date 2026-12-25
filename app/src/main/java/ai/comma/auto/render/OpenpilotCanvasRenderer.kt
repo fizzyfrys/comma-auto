@@ -529,8 +529,8 @@ class OpenpilotCanvasRenderer {
         } else {
             null
         }
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, null, snapshot.leadIndicatorStyle, null)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, snapshot::leadDistanceText, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, snapshot::leadDistanceText, null, snapshot.leadIndicatorStyle, null)
     }
 
     private fun drawBlendfulRibbon(
@@ -792,6 +792,7 @@ class OpenpilotCanvasRenderer {
         pathOffsetZ: Double,
         pathZ: DoubleArray,
         lead: LeadVehicleData?,
+        distanceText: (Double) -> String,
         timeGapSec: Double?,
         style: LeadIndicatorStyle,
         closingTtcSec: Double? = null,
@@ -804,7 +805,7 @@ class OpenpilotCanvasRenderer {
         val showTtc = closingTtcSec != null && closingTtcSec <= 6.0
         val ttcUrgent = closingTtcSec != null && closingTtcSec <= 2.5
         val fullLabel = buildString {
-            append("${lead.dRel.roundToInt()}m")
+            append(distanceText(lead.dRel))
             if (timeGapSec != null) {
                 append(" \u00B7 ${String.format(Locale.US, "%.1f", timeGapSec)}s")
             }
@@ -814,7 +815,7 @@ class OpenpilotCanvasRenderer {
                 append(" \u00B7 R")
             }
         }
-        val labels = listOf(fullLabel, if (showTtc) "TTC ${String.format(Locale.US, "%.1f", closingTtcSec)}s" else "${lead.dRel.roundToInt()}m")
+        val labels = listOf(fullLabel, if (showTtc) "TTC ${String.format(Locale.US, "%.1f", closingTtcSec)}s" else distanceText(lead.dRel))
 
         if (style == LeadIndicatorStyle.BOX) {
             val box = CameraProjector.buildLeadBox(lead.dRel, pt, contentRect.height())
@@ -1195,6 +1196,7 @@ class OpenpilotCanvasRenderer {
             snapshot.isLongOnly -> listOf("LONG ONLY") to COLOR_LONG_PURPLE
             snapshot.isMadsLatOnly -> listOf("MADS") to COLOR_LAT_CYAN
             snapshot.isStockAccLong -> listOf("STEER") to COLOR_LAT_CYAN
+            snapshot.status == EngagementStatus.ENGAGED && snapshot.legacyExperimental -> listOf("EXPERIMENTAL", "EXP") to 0xFFFF9E40.toInt()
             snapshot.status == EngagementStatus.ENGAGED && snapshot.autospeedActive -> listOf("AUTO 1.0", "AUTO") to COLOR_ENGAGED
             snapshot.status == EngagementStatus.ENGAGED -> listOf("ENGAGED", "ON") to COLOR_ENGAGED
             snapshot.status == EngagementStatus.OVERRIDE -> when {
@@ -1202,7 +1204,7 @@ class OpenpilotCanvasRenderer {
                 snapshot.brakePressed -> listOf("OVERRIDE \u2022 BRK", "OVERRIDE", "BRAKE") to 0xFFFF5252.toInt()
                 else -> listOf("OVERRIDE") to 0xFFDA6F25.toInt()
             }
-            else -> listOf("STANDBY", "OFF") to COLOR_DISENGAGED
+            else -> listOfNotNull(snapshot.notReadyReason, "STANDBY", "OFF") to COLOR_DISENGAGED
         }
         val u = plan.unit
         val bounds = RectF(rect)
@@ -1442,6 +1444,11 @@ class OpenpilotCanvasRenderer {
             )
             snapshot.isStopped -> Message("STOPPED", 0xFFE53935.toInt())
             snapshot.isStopping -> Message("STOPPING", 0xFFE53935.toInt())
+            snapshot.speedLimitConfirmButton != null -> {
+                val press = "PRESS ${snapshot.speedLimitConfirmButton}"
+                val limit = (snapshot.speedLimitFinalLastMs * snapshot.speedConv).roundToInt()
+                Message("$press FOR $limit", 0xFFFFD54F.toInt(), shorter = listOf("$press $limit"))
+            }
             snapshot.activeSlowdownReason != null -> Message(snapshot.activeSlowdownReason!!, 0xFF00E5FF.toInt())
             snapshot.isEngaged && snapshot.gasPressed -> Message("GAS OVERRIDE", 0xFFFFA000.toInt())
             snapshot.isEngaged && snapshot.brakePressed -> Message("BRAKE", 0xFFFF5252.toInt())
