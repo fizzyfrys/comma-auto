@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import kotlin.coroutines.resume
 
 data class StreamAnswer(
@@ -34,11 +35,7 @@ class WebrtcdException(
 }
 
 class WebrtcdApiClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build(),
+    private val httpClient: OkHttpClient = httpClient(),
     /** Access key shown on the comma; blank for a device that does not use one. */
     private val accessKey: () -> String = { "" },
 ) {
@@ -316,8 +313,19 @@ class WebrtcdApiClient(
         }
     }
 
+    /** Forgets connections made over another network. */
+    fun dropConnections() = httpClient.connectionPool.evictAll()
+
     companion object {
         const val DEFAULT_PORT = 5001
+
+        fun httpClient(sockets: SocketFactory = SocketFactory.getDefault()): OkHttpClient = OkHttpClient.Builder()
+            .socketFactory(sockets)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .build()
+
         private const val MAX_REPLY_BYTES = 1024L * 1024L
         private const val UNTRUSTED_DEVICE =
             "This device did not prove it has your access key, so CommaAuto will not use it. " +

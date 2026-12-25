@@ -29,13 +29,13 @@ You can verify the exact Android Auto head unit UI before plugging into your car
 
 ## 5. Wired vs. Wireless Android Auto Networking
 
-CommaAuto streams H.264 video and cereal telemetry over **local IP** (`webrtcd` on port `5001`), while Android Auto carries screen frames over either USB or a dedicated Wi-Fi Direct link (`p2p0`). Choosing the right Wi-Fi setup avoids wireless conflicts:
+CommaAuto streams H.264 video and cereal telemetry over **local IP** (`webrtcd` on port `5001`), while Android Auto carries screen frames over either USB or the phone's Wi-Fi, normally by joining a network made by the car. Choosing the right Wi-Fi setup avoids wireless conflicts. The app's experimental direct links are described in [ways to connect](LOW_DATA_CONNECTIVITY.md):
 
 | Mode | Recommended Setup | Why It Works | Notes / Tradeoffs |
 |---|---|---|---|
-| **Wired USB AA + Phone Hotspot** | Enable **Phone Mobile Hotspot** (5 GHz recommended); comma joins phone's hotspot; plug phone into USB AA port | Phone's Wi-Fi AP stays completely dedicated to comma; USB carries Android Auto display | Lowest latency, charges phone, works reliably on every Android phone |
-| **Wired USB AA + Comma Hotspot** | Enable hotspot on comma; phone joins comma's Wi-Fi (`192.168.43.1`); plug phone into USB AA port | Direct point-to-point Wi-Fi link with zero AP sharing | Phone uses cellular data or offline cached maps if comma lacks internet |
-| **Wireless AA + Phone Hotspot (STA+AP)** | Enable **Phone Mobile Hotspot** while connected to **Wireless Android Auto** | Modern phones (Pixel, Samsung S21+, etc.) run SoftAP (`swlan*`/`ap*`) and Wi-Fi Direct P2P (`p2p0`) concurrently via dual-band/STA+AP | Do **not** try to make the phone join the *comma's* Wi-Fi hotspot while Wireless AA is active — Wireless AA needs `wlan0` P2P and will drop either AA or comma |
+| **Wired USB AA + Phone Hotspot** | Enable **Phone Mobile Hotspot** (5 GHz recommended); comma joins phone's hotspot; plug phone into USB AA port | Phone's Wi-Fi AP stays completely dedicated to comma; USB carries Android Auto display | Also charges the phone |
+| **Wired USB AA + comma's private network** | Set up [Connect straight to the comma](INSTALL.md#connect-without-the-phones-hotspot) once (experimental, Android 13+); plug phone into USB AA port | Only CommaAuto uses the comma's network; other apps stay on mobile data, and no phone hotspot is needed | The comma can't use home Wi-Fi meanwhile |
+| **Wireless AA + Phone Hotspot (STA+AP)** | Enable **Phone Mobile Hotspot** while connected to **Wireless Android Auto** | Many phones can run a hotspot and stay on the car's Wi-Fi at the same time (STA+AP). It depends on the phone, so test it parked | Do **not** try to make the phone join the *comma's* Wi-Fi network while Wireless AA is active: Wireless AA needs the phone's Wi-Fi, so either may drop |
 | **Wireless AA + In-Car Wi-Fi / Tailscale VPN** | Both phone and comma join an in-car LTE hotspot/router or Tailscale mesh (`100.x.y.z`) | Keeps `webrtcd` reachable over an independent LAN or encrypted WireGuard tunnel | Save Tailscale/fixed host in **Saved Hosts** in CommaAuto's companion UI |
 
 ### How CommaAuto Handles Wireless AA Under the Hood

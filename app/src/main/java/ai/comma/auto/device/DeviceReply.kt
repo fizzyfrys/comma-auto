@@ -1,5 +1,7 @@
 package ai.comma.auto.device
 
+import ai.comma.auto.discovery.PrivateNetwork
+
 /** Takes the marked lines out of what a [DeviceCommands] script printed. */
 internal class DeviceReply(text: String) {
     private val values = HashMap<String, String>()
@@ -36,11 +38,20 @@ internal class DeviceReply(text: String) {
     val streamerResult: Int? get() = this["result"]?.toIntOrNull()
 
     /** The script's own explanation; its last line is the one that says why it stopped. */
-    val streamerMessage: String? get() = section("output").lastOrNull { it.isNotBlank() }?.take(300)
+    val streamerMessage: String? get() = section("output").ifEmpty { section("status") }
+        .lastOrNull { line -> line.isNotBlank() && SECRETS.none { line.startsWith(it) } }?.take(300)
 
     val accessKey: AccessKey?
         get() = section("output").firstNotNullOfOrNull { ACCESS_KEY.matchEntire(it) }
             ?.let { AccessKey(it.groupValues[1].replace("-", "")) }
+
+    /** For joining the private network. Only some commands print it. */
+    val networkLogin: PrivateNetwork?
+        get() {
+            val lines = section("output")
+            fun value(label: String) = lines.firstOrNull { it.startsWith(label) }?.removePrefix(label)
+            return PrivateNetwork.of(value(NETWORK_NAME), value(NETWORK_PASSWORD))
+        }
 
     /** Null when the comma could not say, for example because the script did not run. */
     fun streamer(appSha256: String): StreamerInfo? {
@@ -65,6 +76,25 @@ internal class DeviceReply(text: String) {
         )
     }
 
+    /** Null when the comma's script did not say, for example because it is an older one. */
+    fun network(): NetworkInfo? {
+        val lines = section("status") // after an action, this is what was read back
+        fun value(label: String) = lines.firstOrNull { it.startsWith("$label: ") }?.substringAfter(": ")?.trim()?.ifEmpty { null }
+        val state = when (value("Network")) {
+            "on" -> NetworkState.ON
+            "off" -> NetworkState.OFF
+            "unavailable" -> NetworkState.UNAVAILABLE
+            else -> null
+        }
+        val automatic = when (value("Automatic network")) {
+            "on" -> true
+            "off" -> false
+            else -> null
+        }
+        if (state == null && automatic == null) return null
+        return NetworkInfo(state, value("Network name")?.take(MAX_NETWORK_NAME), automatic)
+    }
+
     fun update() = UpdateInfo(
         state = this["UpdaterState"],
         available = this["UpdaterFetchAvailable"] == "1",
@@ -84,10 +114,15 @@ internal class DeviceReply(text: String) {
             update = update(),
             settings = DeviceSetting.entries.associateWith { this[it.param] == "1" },
             streamer = streamer(appSha256),
+            network = network(),
         )
     }
 
     private companion object {
+        const val MAX_NETWORK_NAME = 32
+        const val NETWORK_NAME = "Network name: "
+        const val NETWORK_PASSWORD = "Network password: "
+        val SECRETS = listOf("Access key:", NETWORK_PASSWORD)
         val ANSI = Regex("\u001B\\[[0-9;]*m")
         val ACCESS_KEY = Regex("Access key: ((?:[A-HJKMNP-Z2-9]{4}-){3}[A-HJKMNP-Z2-9]{4})")
     }

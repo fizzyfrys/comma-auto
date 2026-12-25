@@ -11,6 +11,9 @@ Copy this file to /tmp on the comma, then:
     python3 /tmp/commaauto_stream.py newkey          replace the access key; paired phones must enter the new one
     python3 /tmp/commaauto_stream.py driver-camera on    let paired phones view the driver camera ("off" to stop)
     python3 /tmp/commaauto_stream.py microphone on       let paired phones listen to the microphone ("off" to stop)
+    python3 /tmp/commaauto_stream.py network auto on     experimental: the comma broadcasts a private Wi-Fi
+                                                     network for each drive ("auto off" to stop)
+    python3 /tmp/commaauto_stream.py network on      turn that network on now ("off", "status")
 
 How it stays out of openpilot's way:
   - It edits no openpilot files, and runs outside openpilot, so a crash in it cannot make
@@ -20,7 +23,7 @@ How it stays out of openpilot's way:
   - It uses only spare CPU time, has a memory limit, and is first to go if memory runs out.
 
 It keeps the access key in /data/commaauto.key, and a small file beside it if you allow the
-driver camera or microphone. "autostart on" also keeps a copy of
+driver camera or microphone, or use the private network. "autostart on" also keeps a copy of
 this script in /data and adds one line to /data/continue.sh, the comma's startup file.
 
 Only phones that have the access key can connect. The key itself is never sent: each side
@@ -29,6 +32,14 @@ signs its messages with it, which also protects the keys that encrypt the video.
     above. That can only be done here on the comma, never from a phone or over the network.
   - a phone can pick the camera and picture quality, nothing else
   - only the data CommaAuto displays
+
+The private network lets a phone connect straight to the comma, with no phone hotspot and no mobile
+data. It has its own name and random password. It is off after a reboot, and nothing of it stays in
+the comma's Wi-Fi settings once it is turned off. The built-in hotspot and your saved networks are not changed.
+  - The comma has one Wi-Fi radio, so it leaves your home Wi-Fi while this network is on.
+  - "network auto on" turns it on when the car starts, and off once the car has been off for 5
+    minutes. It works while streaming is ready, so turn on autostart as well to keep it after a reboot.
+  - Phones on it still need the access key.
 """
 import base64
 import ctypes
@@ -67,6 +78,16 @@ SHM = os.environ.get("COMMAAUTO_SHM", "/dev/shm")
 INSTALLED = os.environ.get("COMMAAUTO_INSTALLED", "/data/commaauto_stream.py")
 CONTINUE = os.environ.get("COMMAAUTO_CONTINUE", "/data/continue.sh")
 STREAMING_FLAG = KEY_FILE + ".streaming"
+NETWORK_AUTO_FILE = KEY_FILE + ".network-auto"  # exists while the automatic network is allowed
+NETWORK_MARKER = os.path.join(RUN_DIR, "commaauto_stream.network")  # which network the automatic switch turned on
+NETWORK_DELAY = float(os.environ.get("COMMAAUTO_NETWORK_DELAY", "3"))
+NETWORK_OFF_AFTER = float(os.environ.get("COMMAAUTO_NETWORK_OFF_AFTER", "300"))
+NETWORK_RETRY = float(os.environ.get("COMMAAUTO_NETWORK_RETRY", "60"))
+NETWORK_MAX_TRIES = 3
+NETWORK_HELPER_LIMIT = float(os.environ.get("COMMAAUTO_NETWORK_LIMIT", "90"))  # longer than all its own timeouts together
+NETWORK_FILE = KEY_FILE + ".network"  # name and password of the private network
+NETWORK_AUTO_FILE = KEY_FILE + ".network-auto"  # exists while it may turn itself on for drives
+NETWORK_ADDRESS = "192.168.43.1"
 BOOT_DELAY = float(os.environ.get("COMMAAUTO_BOOT_DELAY", "90"))
 # openpilot's control loops, camera and car connection run on cores 3 to 7. What it runs on 0 to 2
 # has real-time priority, so it always goes ahead of this.
@@ -88,6 +109,10 @@ SERVICES = {
 
 class Unsupported(Exception):
   pass
+
+
+class NetworkError(Exception):
+  """Its text is shown and logged, so it must never hold the password."""
 
 
 # --- what the stream may contain ---
@@ -365,14 +390,18 @@ def print_qr(modules):
     print("\033[30;107m" + "".join(" \u2584\u2580\u2588"[2 * a + b] for a, b in zip(top, bottom, strict=True)) + "\033[0m")
 
 
-def print_key(key):
-  modules = qr_modules(f"commaauto://pair?k={key}")
+def print_key(key, network=None):
+  link = f"commaauto://pair?k={key}" + (f"&n={network[0]}&p={network[1]}" if network else "")
+  modules = qr_modules(link)
   if modules:
     print("Scan this with your phone's camera, or type the key in CommaAuto on the Device tab:")
     print_qr(modules)
   else:
     print("Enter this key in CommaAuto on the Device tab:")
   print(f"Access key: {'-'.join(key[i:i + 4] for i in range(0, 16, 4))}")
+  if network:
+    print(f"Network name: {network[0]}")
+    print(f"Network password: {network[1]}")
   print("Treat it like a password.")
 
 
@@ -594,6 +623,312 @@ def print_privacy_notes():
       print(f"PRIVACY: {note}")
 
 
+# --- a private network just for CommaAuto ---
+
+def read_network():
+  """Returns the name and password of the private network, or None before it was first used."""
+  try:
+    with open(NETWORK_FILE) as f:
+      name, password = f.read().split("\n")
+      return (name, password) if name.startswith("CommaAuto-") and len(password) == 16 else None
+  except (OSError, ValueError):
+    return None
+
+
+def create_network():
+  name = "CommaAuto-" + "".join(secrets.choice(KEY_ALPHABET) for _ in range(4))
+  password = "".join(secrets.choice(KEY_ALPHABET) for _ in range(16))
+  save_choice(NETWORK_FILE, f"{name}\n{password}")
+  return name, password
+
+
+class PrivateNetwork:
+  """A Wi-Fi network made with NetworkManager, in the way openpilot makes its hotspot, but separate from it.
+
+  It is made as a temporary one, but openpilot saves every Wi-Fi connection it sees. So this also deletes
+  the saved copy, and copies left behind by a power cut.
+  """
+  ID = "CommaAuto"
+  BUS = "org.freedesktop.NetworkManager"
+  PATH = "/org/freedesktop/NetworkManager"
+  ACTIVATED, FINISHED = 2, 4
+
+  def __init__(self):
+    try:
+      import jeepney
+      from jeepney.io.blocking import open_dbus_connection
+    except ImportError:
+      raise NetworkError("this version of openpilot is not supported") from None
+    self.jeepney = jeepney
+    try:
+      self.bus = open_dbus_connection(bus="SYSTEM")
+    except Exception:
+      raise NetworkError("the comma's network service did not answer") from None
+
+  def call(self, path, interface, method, signature=None, body=(), timeout=5):
+    address = self.jeepney.DBusAddress(path, bus_name=self.BUS, interface=interface)
+    try:
+      reply = self.bus.send_and_get_reply(self.jeepney.new_method_call(address, method, signature, body), timeout=timeout)
+    except Exception:
+      raise NetworkError("the comma's network service did not answer") from None
+    if reply.header.message_type == self.jeepney.MessageType.error:
+      raise NetworkError("the comma's network service refused")  # its own text could quote the settings
+    return reply.body
+
+  def get(self, path, interface, name):
+    return self.call(path, "org.freedesktop.DBus.Properties", "Get", "ss", (interface, name))[0][1]
+
+  def active(self):
+    """Returns NetworkManager's name for the running private network, which is new every time, or None."""
+    for path in self.get(self.PATH, self.BUS, "ActiveConnections"):
+      try:
+        if self.get(path, self.BUS + ".Connection.Active", "Id") == self.ID:
+          return path
+      except NetworkError:
+        continue  # it ended in the meantime
+    return None
+
+  def state(self, path):
+    return self.get(path, self.BUS + ".Connection.Active", "State")
+
+  def is_wanted(self):
+    return self.active() is not None
+
+  def is_on(self):
+    path = self.active()
+    return path is not None and self.state(path) == self.ACTIVATED
+
+  identity = active
+
+  def delete_saved(self):
+    """Deletes saved copies of this network, and nothing that could be anything else."""
+    settings = self.BUS + ".Settings"
+    for path in self.call(self.PATH + "/Settings", settings, "ListConnections")[0]:
+      try:
+        saved = self.call(path, settings + ".Connection", "GetSettings")[0]
+        ours = (saved["connection"]["id"][1] == self.ID and saved["802-11-wireless"]["mode"][1] == "ap" and
+                bytes(saved["802-11-wireless"]["ssid"][1]).startswith(b"CommaAuto-"))
+        if ours:
+          self.call(path, settings + ".Connection", "Delete")
+      except (NetworkError, KeyError, IndexError, TypeError):
+        continue  # not a Wi-Fi network, or already gone
+
+  def builtin_hotspot_is_on(self):
+    for path in self.get(self.PATH, self.BUS, "ActiveConnections"):
+      try:
+        if self.get(path, self.BUS + ".Connection.Active", "Id") == "Hotspot":
+          return True
+      except NetworkError:
+        continue
+    return False
+
+  def turn_on(self):
+    if self.builtin_hotspot_is_on():
+      raise NetworkError("the comma's own hotspot is on, so it was left alone")
+    self.delete_saved()
+    name, password = read_network() or create_network()
+    profile = {
+      "connection": {"type": ("s", "802-11-wireless"), "id": ("s", self.ID), "autoconnect": ("b", False), "interface-name": ("s", "wlan0")},
+      "802-11-wireless": {"mode": ("s", "ap"), "band": ("s", "bg"), "ssid": ("ay", name.encode())},
+      "802-11-wireless-security": {
+        "key-mgmt": ("s", "wpa-psk"), "proto": ("as", ["rsn"]), "pairwise": ("as", ["ccmp"]), "group": ("as", ["ccmp"]), "psk": ("s", password),
+      },
+      # "shared" is what gives phones an address. Internet sharing is turned off again below.
+      "ipv4": {
+        "method": ("s", "shared"), "never-default": ("b", True),
+        "address-data": ("aa{sv}", [{"address": ("s", NETWORK_ADDRESS), "prefix": ("u", 24)}]),
+      },
+      "ipv6": {"method": ("s", "ignore")},
+    }
+    device = self.call(self.PATH, self.BUS, "GetDeviceByIpIface", "s", ("wlan0",))[0]
+    # volatile: NetworkManager itself does not save it, and forgets it once it is turned off
+    self.finish_turning_on(self.call(self.PATH, self.BUS, "AddAndActivateConnection2", "a{sa{sv}}ooa{sv}",
+                                     (profile, device, "/", {"persist": ("s", "volatile")}), timeout=15)[1])
+
+  def finish_turning_on(self, path):
+    end = time.monotonic() + 25
+    while time.monotonic() < end:
+      try:
+        state = self.state(path)
+      except NetworkError:
+        break  # it failed and was forgotten
+      if state == self.ACTIVATED:
+        self.stop_internet_sharing()
+        return
+      if state >= self.FINISHED:
+        break
+      time.sleep(0.5)
+    if self.is_wanted():
+      self.turn_off()
+    raise NetworkError("the private network did not start")
+
+  @staticmethod
+  def stop_internet_sharing():
+    try:  # openpilot turns sharing off for its own hotspot like this
+      done = subprocess.run(["sudo", "-n", "sysctl", "net.ipv4.ip_forward=0"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False)
+      if done.returncode == 0:
+        return
+    except (OSError, subprocess.TimeoutExpired):
+      pass
+    print("the private network is on, but the comma may share its internet with paired phones", flush=True)
+
+  def turn_off(self):
+    path = self.active()
+    if path is not None:
+      self.call(self.PATH, self.BUS, "DeactivateConnection", "o", (path,), timeout=15)
+    self.delete_saved()
+
+
+def automatic_network():
+  return os.path.exists(NETWORK_AUTO_FILE)
+
+
+PENDING = "pending"
+
+
+def read_marker():
+  try:
+    with open(NETWORK_MARKER) as f:
+      return f.read().strip() or None
+  except (OSError, ValueError):
+    return None
+
+
+def clear_marker():
+  if os.path.exists(NETWORK_MARKER):
+    os.remove(NETWORK_MARKER)
+
+
+def write_marker(text):
+  with open(NETWORK_MARKER, "w") as f:
+    f.write(text)
+
+
+def automatic_on():
+  network = PrivateNetwork()
+  if not network.is_wanted():
+    if car_state() != "on":
+      raise NetworkError("the car was turned off")
+    # noted before switching: if the answer is late or never comes, the network is still known to be ours
+    write_marker(PENDING)
+    network.turn_on()
+  elif read_marker() == PENDING:
+    network.finish_turning_on(network.identity())  # the last try got no answer, but it did come up
+  identity = network.identity()
+  if not identity:
+    raise NetworkError("the private network could not be recognised")
+  if read_marker() == PENDING:
+    write_marker(identity)
+  elif read_marker() != identity:
+    clear_marker()  # the owner turned this one on
+
+
+def automatic_off():
+  network = PrivateNetwork()
+  # a different one means that the owner has switched it since, so it is no longer ours to turn off
+  if network.is_wanted() and read_marker() in (PENDING, network.identity()):
+    if car_state() != "off":
+      raise NetworkError("the car was started")
+    network.turn_off()
+  clear_marker()
+
+
+def manual_switch(on):
+  time.sleep(NETWORK_DELAY)  # the message about it has to arrive before the connection drops
+  if car_state() != "off":
+    raise NetworkError("the car was started, so the network was left as it was")
+  network = PrivateNetwork()
+  if on and not network.is_wanted():
+    network.turn_on()
+  elif not on:
+    network.turn_off()
+  clear_marker()
+
+
+def network_helper():
+  """Runs in its own process, because the comma's network service can take long or hang."""
+  jobs = {"auto-on": automatic_on, "auto-off": automatic_off, "on": lambda: manual_switch(True), "off": lambda: manual_switch(False)}
+  try:
+    yield_to_openpilot(os.getpid())
+    jobs[sys.argv[2]]()
+  except Exception as e:
+    if "quiet" not in sys.argv:
+      print(f"network: {e if isinstance(e, NetworkError) else type(e).__name__}", flush=True)
+    raise SystemExit(1) from None
+
+
+def start_network_helper(*args, **kwargs):
+  # its own session, so that it survives a dropped SSH connection and can be ended together with nmcli
+  return subprocess.Popen([sys.executable, os.path.abspath(__file__), "network-helper", *args],
+                          stdin=subprocess.DEVNULL, start_new_session=True, **kwargs)
+
+
+class AutomaticNetwork:
+  """Decides when to switch, and leaves the switching to a helper so that the supervisor never waits for it."""
+
+  def __init__(self):
+    self.helper = None
+    self.deadline = 0.0
+    self.job = None
+    self.tries = 0
+    self.next_try = 0.0
+    self.off_since = None
+    self.logged = False
+
+  def step(self, car):
+    try:
+      self.decide(car, time.monotonic())
+    except Exception as e:
+      self.log(f"network: {type(e).__name__}")
+
+  def log(self, message):
+    if not self.logged:
+      print(message, flush=True)
+    self.logged = True
+
+  def decide(self, car, now):
+    if car != "off":
+      self.off_since = None
+    elif self.off_since is None:
+      self.off_since = now
+    if self.helper is not None:
+      self.check_helper(now)
+      return
+    if self.job == {"on": "auto-off", "off": "auto-on"}.get(car):
+      self.job = None  # every drive, and every stop, starts afresh
+    if car == "on" and automatic_network():
+      self.run("auto-on", now)
+    elif car == "off":
+      if now - self.off_since >= NETWORK_OFF_AFTER and os.path.exists(NETWORK_MARKER):
+        self.run("auto-off", now)
+
+  def run(self, job, now):
+    if job != self.job:
+      self.job, self.tries, self.next_try = job, 0, now
+      if job == "auto-on":
+        self.logged = False
+    if self.tries >= NETWORK_MAX_TRIES or now < self.next_try:
+      return
+    self.tries += 1
+    self.next_try = now + NETWORK_RETRY
+    self.deadline = now + NETWORK_HELPER_LIMIT
+    self.helper = start_network_helper(job, *(["quiet"] if self.logged else []))
+
+  def check_helper(self, now):
+    result = self.helper.poll()
+    if result is None:
+      if now > self.deadline:
+        self.deadline = now + NETWORK_HELPER_LIMIT
+        self.log("network: the comma's network service hangs")
+        os.killpg(self.helper.pid, signal.SIGKILL)  # do not wait for it: a stuck process may not end
+      return
+    self.helper = None
+    if result == 0:
+      self.tries = NETWORK_MAX_TRIES  # once per drive, so a network that the owner turns off stays off
+    else:
+      self.logged = True
+
+
 # --- background program ---
 
 def stop_children(children):
@@ -684,6 +1019,7 @@ def supervise():
   restarts = 0
   quick_checks = 0
   allowed = read_permissions()
+  network = AutomaticNetwork()
 
   def launch(command, cwd):
     child = subprocess.Popen(command, cwd=cwd, preexec_fn=tie_to_parent)
@@ -704,7 +1040,9 @@ def supervise():
         if len(children) == len(commands):
           stop_children(children[1:])
           children[1:] = [launch(*commands[1])]
-      if car_state() != "on":
+      car = car_state()
+      network.step(car)
+      if car != "on":
         if children:
           stop_all()
         restarts = 0
@@ -792,11 +1130,13 @@ def stop():
   pid = running_pid()
   if pid is None:
     print("Not streaming.")
+    print_network_left_on()
     return 0
   os.kill(pid, signal.SIGTERM)
   for _ in range(150):
     if running_pid() is None:
       print("Stopped.")
+      print_network_left_on()
       return 0
     time.sleep(0.1)
   print("It did not stop. Reboot the comma to stop it.")
@@ -810,22 +1150,27 @@ def check():
   return 0
 
 
-def write_permissions(allowed):
-  if allowed:
-    tmp = ALLOWED_FILE + ".tmp"
+def save_choice(path, text):
+  """Keeps what the owner allowed in a small file, or deletes the file if there is nothing to keep."""
+  if text:
+    tmp = path + ".tmp"
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-      f.write("\n".join(sorted(allowed)))
+      f.write(text)
       f.flush()
       os.fsync(f.fileno())
-    os.replace(tmp, ALLOWED_FILE)
-  elif os.path.exists(ALLOWED_FILE):
-    os.remove(ALLOWED_FILE)
+    os.replace(tmp, path)
+  elif os.path.exists(path):
+    os.remove(path)
   # reach the disk now, so that cutting the power cannot bring an old permission back
-  directory = os.open(os.path.dirname(ALLOWED_FILE), os.O_RDONLY)
+  directory = os.open(os.path.dirname(path), os.O_RDONLY)
   try:
     os.fsync(directory)
   finally:
     os.close(directory)
+
+
+def write_permissions(allowed):
+  save_choice(ALLOWED_FILE, "\n".join(sorted(allowed)))
 
 
 def set_permission(name, setting):
@@ -848,6 +1193,121 @@ def set_permission(name, setting):
   return 0
 
 
+def print_network_left_on():
+  if os.path.exists(NETWORK_MARKER):
+    print("The private network may still be on. To go back to your home Wi-Fi, run: network off")
+
+
+def print_network():
+  try:
+    print(f"Network: {'on' if PrivateNetwork().is_on() else 'off'}")
+  except NetworkError:
+    print("Network: unavailable")
+  if saved := read_network():
+    print(f"Network name: {saved[0]}")
+  print(f"Automatic network: {'on' if automatic_network() else 'off'}")
+
+
+def print_network_pairing():
+  """The phone needs the network and the access key, so one code carries both."""
+  name, password = read_network() or create_network()
+  print_key(read_key(), network=(name, password))
+
+
+def network_command(setting, value=""):
+  if setting == "status":
+    print_network()
+    return 0
+  if setting == "show":
+    if read_key() is None:
+      print("Run start first to get an access key.")
+      return 1
+    print_network_pairing()
+    return 0
+  if setting == "auto" and value in ("on", "off"):
+    return set_automatic_network(value == "on")
+  if setting not in ("on", "off"):
+    print("Use: network on, off, status, show, auto on, or auto off")
+    return 2
+  if refuse_unless_parked():
+    return 1
+  try:
+    wanted = PrivateNetwork().is_wanted()
+  except NetworkError as e:
+    return print_not_changed(e)
+  if setting == "on" and read_key() is None:
+    print("Run start first to get an access key.")
+    return 1
+  if wanted == (setting == "on"):
+    if setting == "off":
+      try:
+        PrivateNetwork().delete_saved()
+      except NetworkError as e:
+        return print_not_changed(e)
+    clear_marker()  # the owner asked for it, so the automatic switch no longer turns it off
+    print(f"The private network is already {setting}.")
+    return 0
+  if setting == "on":
+    print_network_pairing()
+  with open(LOG_FILE, "ab") as log:
+    start_network_helper(setting, stdout=log, stderr=log)
+  if setting == "on":
+    print("The private network turns on in a few seconds, until you run network off or the comma reboots.")
+    print("The comma leaves your home Wi-Fi meanwhile. If you are connected over Wi-Fi, this session drops now.")
+  else:
+    print("The private network turns off in a few seconds, and the comma goes back to your home Wi-Fi.")
+    print("If you are connected over it, this session drops now.")
+  print(f"To see if it worked, connect again and run: network status. Problems are listed in {LOG_FILE}")
+  return 0
+
+
+def print_not_changed(error):
+  print(f"The private network cannot be used on this comma: {error}.")
+  return 1
+
+
+def set_automatic_network(on):
+  if not on:
+    save_choice(NETWORK_AUTO_FILE, "")
+    print("Automatic network: off")
+    if os.path.exists(NETWORK_MARKER):
+      print("The one from this drive goes off once the car has been off for 5 minutes. To do that sooner, park and run: network off")
+    return 0
+  if refuse_unless_parked():
+    return 1
+  try:
+    PrivateNetwork().is_wanted()  # changes nothing, but shows that it can work here
+  except NetworkError as e:
+    return print_not_changed(e)
+  if read_key() is None:
+    print("Run start first to get an access key.")
+    return 1
+  save_choice(NETWORK_AUTO_FILE, "on")
+  print_network_pairing()
+  print("Automatic network: on")
+  print("It turns on when the car does, and off once the car has been off for 5 minutes.")
+  print("The comma leaves your home Wi-Fi while it is on.")
+  pid = running_pid()
+  if pid is None:
+    print("It works only while streaming is ready, so also run: start")
+  elif os.path.getmtime(__file__) > os.path.getmtime(PID_FILE):
+    print("Streaming was started before this file was copied here. Run stop, then start, to use this version.")
+  if not startup_lines()[1]:
+    print("To keep this after a reboot, also run: autostart on")
+  elif not same_file_content(INSTALLED, os.path.abspath(__file__)):
+    print("Autostart uses another version of this file. To update it, run: autostart on")
+  print("This stays on until you run: network auto off")
+  return 0
+
+
+def same_file_content(first, second):
+  try:
+    with open(first, "rb") as a, open(second, "rb") as b:
+      return a.read() == b.read()
+  except OSError:
+    return False
+
+
 def newkey():
   was_running = running_pid() is not None
   if was_running and stop() != 0:
@@ -864,6 +1324,7 @@ def status():
     paused = os.path.exists(STREAMING_FLAG) and not running_pid()
     print("Autostart is paused: the comma restarted while streaming." if paused else "Autostart is on.")
   print_permissions()
+  print_network()
   return 0
 
 
@@ -955,13 +1416,15 @@ def boot():
 
 
 def main(command):
-  internal = {"selftest": load_webrtcd, "serve": serve, "supervise": supervise, "boot": boot}
+  internal = {"selftest": load_webrtcd, "serve": serve, "supervise": supervise, "boot": boot, "network-helper": network_helper}
   public = {"check": check, "start": start, "stop": stop, "status": status, "newkey": newkey}
   if command in internal:
     internal[command]()
     return 0
   if command == "autostart":
     return autostart(sys.argv[2] if len(sys.argv) > 2 else "")
+  if command == "network":
+    return network_command(*[*sys.argv[2:4], ""][:2])
   if command in PERMISSIONS:
     return set_permission(command, sys.argv[2] if len(sys.argv) > 2 else "")
   if command in public:

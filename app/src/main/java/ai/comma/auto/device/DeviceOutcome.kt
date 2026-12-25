@@ -1,6 +1,7 @@
 package ai.comma.auto.device
 
 import ai.comma.auto.R
+import ai.comma.auto.discovery.PrivateNetwork
 import androidx.annotation.StringRes
 
 enum class CarState { PARKED, DRIVING, UNKNOWN }
@@ -37,6 +38,7 @@ data class DeviceInfo(
     /** False also when the comma has never saved the setting, which it treats as off. */
     val settings: Map<DeviceSetting, Boolean>,
     val streamer: StreamerInfo?,
+    val network: NetworkInfo? = null,
 )
 
 data class UpdateInfo(
@@ -46,6 +48,11 @@ data class UpdateInfo(
     /** Ready to install with the next reboot. */
     val downloaded: Boolean,
 )
+
+enum class NetworkState { ON, OFF, UNAVAILABLE }
+
+/** What the comma said about its private network. Anything it left out is null. */
+data class NetworkInfo(val state: NetworkState?, val name: String? = null, val automatic: Boolean? = null)
 
 /** The key phones pair with. Printing the object does not reveal it. */
 class AccessKey internal constructor(val value: String) {
@@ -69,13 +76,35 @@ enum class DeviceProblem(@StringRes val label: Int) {
 }
 
 sealed interface DeviceOutcome {
+    /** There when the comma printed it, for pairing this phone without a QR code. */
+    val accessKey: AccessKey? get() = null
+
+    /** There when the comma printed it, so that nobody has to type it. */
+    val networkLogin: PrivateNetwork? get() = null
+
     data class Info(val info: DeviceInfo) : DeviceOutcome
 
-    /** [accessKey] is there after a start or a new key, for pairing this phone without a QR code. */
-    data class Streamer(val info: StreamerInfo, val accessKey: AccessKey? = null) : DeviceOutcome
+    /** [accessKey] is there after a start or a new key. [network] is null with an older script. */
+    data class Streamer(
+        val info: StreamerInfo,
+        override val accessKey: AccessKey? = null,
+        val network: NetworkInfo? = null,
+    ) : DeviceOutcome
     data object Rebooting : DeviceOutcome
     data class Update(val info: UpdateInfo) : DeviceOutcome
     data class SettingChanged(val setting: DeviceSetting, val on: Boolean) : DeviceOutcome
+
+    data class Network(
+        val info: NetworkInfo,
+        override val networkLogin: PrivateNetwork? = null,
+        override val accessKey: AccessKey? = null,
+    ) : DeviceOutcome
+
+    /**
+     * The comma turns its private network off a few seconds after it was asked. That can cut the connection, so
+     * the result can only be seen after connecting again.
+     */
+    data object NetworkSwitching : DeviceOutcome
 
     /** Refused by the comma, with nothing changed by the refused step. */
     data class NotParked(val car: CarState) : DeviceOutcome

@@ -9,10 +9,12 @@ import ai.comma.auto.device.DeviceInfo
 import ai.comma.auto.device.DeviceOutcome
 import ai.comma.auto.device.DeviceProblem
 import ai.comma.auto.device.DeviceSetting
+import ai.comma.auto.device.NetworkState
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.text.format.Formatter
 import android.view.View
@@ -46,6 +48,7 @@ class CommaControlActivity : AppCompatActivity() {
     private lateinit var changeRows: Map<DeviceAction, MaterialButton>
     private lateinit var btnMetric: MaterialButton
     private lateinit var btnAutostart: MaterialButton
+    private lateinit var btnNetworkAuto: MaterialButton
 
     private var dialog: Dialog? = null
     private var dialogFor: Any? = null
@@ -60,11 +63,14 @@ class CommaControlActivity : AppCompatActivity() {
         txtResult = findViewById(R.id.txtResult)
         btnMetric = findViewById(R.id.btnMetric)
         btnAutostart = findViewById(R.id.btnAutostart)
+        btnNetworkAuto = findViewById(R.id.btnNetworkAuto)
         changeRows = mapOf(
             DeviceAction.CheckForUpdate to findViewById(R.id.btnCheckUpdate),
             DeviceAction.StopStreamer to findViewById(R.id.btnStopStream),
             DeviceAction.NewKey to findViewById(R.id.btnNewKey),
             DeviceAction.Reboot to findViewById(R.id.btnReboot),
+            DeviceAction.NetworkOff to findViewById(R.id.btnNetworkOff),
+            DeviceAction.NetworkLogin to findViewById(R.id.btnNetworkLogin),
         )
 
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
@@ -77,6 +83,10 @@ class CommaControlActivity : AppCompatActivity() {
         btnMetric.setOnClickListener {
             val on = model.state.value.info?.settings?.get(DeviceSetting.METRIC_UNITS) ?: return@setOnClickListener
             confirm(DeviceAction.ChangeSetting(DeviceSetting.METRIC_UNITS, !on))
+        }
+        findViewById<View>(R.id.btnNetworkCheck).setOnClickListener { model.run(DeviceAction.NetworkStatus) }
+        btnNetworkAuto.setOnClickListener {
+            confirm(DeviceAction.SetAutoNetwork(on = !(model.state.value.network?.automatic ?: return@setOnClickListener)))
         }
         findViewById<View>(R.id.btnCopyKey).setOnClickListener { copyKey() }
         findViewById<View>(R.id.btnShareKey).setOnClickListener {
@@ -140,6 +150,7 @@ class CommaControlActivity : AppCompatActivity() {
         val streamer = state.info?.streamer
         for ((action, row) in changeRows) row.isEnabled = state.canChange
         changeRows.getValue(DeviceAction.StopStreamer).isEnabled = state.canChange && streamer?.running == true
+        showNetwork(state)
         val metric = state.info?.settings?.get(DeviceSetting.METRIC_UNITS)
         btnMetric.isEnabled = state.canChange && metric != null
         btnMetric.showSetting(R.string.device_setting_metric, onOff(metric))
@@ -213,14 +224,14 @@ class CommaControlActivity : AppCompatActivity() {
         val message = when {
             state.running != null -> getString(R.string.setup_working_fmt, getString(state.running.label))
             state.keyFailed -> getString(R.string.setup_key_failed)
-            state.finished != null -> resultText(state.finished.second, state.pairing)
+            state.finished != null -> resultText(state.finished.second, state.pairing, state.usesNetwork)
             else -> null
         }
         txtResult.isVisible = message != null
         message?.let { txtResult.setTextIfChanged(it) }
     }
 
-    private fun resultText(outcome: DeviceOutcome, pairing: CommaControlState.Pairing?): String? = when (outcome) {
+    private fun resultText(outcome: DeviceOutcome, pairing: CommaControlState.Pairing?, usesNetwork: Boolean): String? = when (outcome) {
         is DeviceOutcome.Info, is DeviceOutcome.ConfirmComma -> null
         is DeviceOutcome.Streamer -> getString(
             when {
@@ -233,6 +244,8 @@ class CommaControlActivity : AppCompatActivity() {
         is DeviceOutcome.SettingChanged ->
             getString(R.string.setting_value_fmt, getString(outcome.setting.label), onOff(outcome.on))
         is DeviceOutcome.Update -> updateText(outcome.info.available, outcome.info.downloaded, outcome.info.state)
+        is DeviceOutcome.Network -> getString(if (usesNetwork) R.string.result_network_used else R.string.result_network)
+        DeviceOutcome.NetworkSwitching -> getString(R.string.result_network_switching)
         DeviceOutcome.Rebooting -> getString(R.string.result_rebooting)
         is DeviceOutcome.NotParked ->
             getString(if (outcome.car == CarState.DRIVING) R.string.device_not_parked else R.string.device_parked_unknown)
@@ -273,6 +286,38 @@ class CommaControlActivity : AppCompatActivity() {
         setText(R.id.txtInfo, lines.joinToString("\n"))
     }
 
+    private fun showNetwork(state: CommaControlState) {
+        val network = state.network
+        val name = network?.name
+        val switchedOn = when (network?.state) {
+            NetworkState.ON -> R.string.value_on
+            NetworkState.OFF -> R.string.value_off
+            NetworkState.UNAVAILABLE -> R.string.network_unavailable
+            null -> R.string.info_unknown
+        }
+        val lines = listOfNotNull(
+            getString(R.string.network_state_fmt, getString(switchedOn)),
+            name?.let { getString(R.string.network_name_fmt, it) },
+        )
+        val outdated = network == null && state.info?.streamer?.installed == true && !state.info.streamer.matchesApp
+        setText(
+            R.id.txtNetwork,
+            when {
+                outdated -> getString(R.string.info_other_script)
+                network == null -> getString(R.string.network_not_checked)
+                else -> lines.joinToString("\n")
+            },
+        )
+        findViewById<View>(R.id.btnNetworkCheck).isEnabled = state.running == null && state.info != null
+        // The comma can only use it while streaming runs, and says nothing about it with an older script
+        val usable = state.canChange && state.info?.streamer?.running == true && network?.automatic != null &&
+            network.state != NetworkState.UNAVAILABLE
+        btnNetworkAuto.isEnabled = usable || (state.canChange && network?.automatic == true)
+        changeRows.getValue(DeviceAction.NetworkLogin).isEnabled = usable
+        changeRows.getValue(DeviceAction.NetworkOff).isEnabled = state.canChange && network?.automatic != null
+        btnNetworkAuto.showSetting(R.string.network_auto, onOff(network?.automatic))
+    }
+
     private fun updateText(available: Boolean, downloaded: Boolean, state: String?): String = when {
         downloaded -> getString(R.string.info_update_downloaded)
         available -> getString(R.string.info_update_available)
@@ -286,6 +331,11 @@ class CommaControlActivity : AppCompatActivity() {
         getString(if (on == null) R.string.info_unknown else if (on) R.string.value_on else R.string.value_off)
 
     private fun confirm(action: DeviceAction) {
+        val joinsNetwork = action == DeviceAction.NetworkLogin || action == DeviceAction.SetAutoNetwork(true)
+        if (joinsNetwork && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            toast(R.string.link_android_too_old)
+            return
+        }
         val message = when (action) {
             DeviceAction.StartStreamer -> getString(R.string.confirm_start)
             DeviceAction.StopStreamer -> getString(R.string.confirm_stop)
@@ -296,7 +346,11 @@ class CommaControlActivity : AppCompatActivity() {
                 getString(if (action.on) R.string.confirm_autostart_on else R.string.confirm_autostart_off)
             is DeviceAction.ChangeSetting ->
                 getString(R.string.confirm_setting_fmt, onOff(!action.on), onOff(action.on), getString(action.setting.note))
-            DeviceAction.ReadInfo, DeviceAction.StreamerStatus -> return
+            DeviceAction.NetworkOff -> getString(R.string.confirm_network_off)
+            DeviceAction.NetworkLogin -> getString(R.string.confirm_network_login)
+            is DeviceAction.SetAutoNetwork ->
+                getString(if (action.on) R.string.confirm_network_auto_on else R.string.confirm_network_auto_off)
+            DeviceAction.ReadInfo, DeviceAction.StreamerStatus, DeviceAction.NetworkStatus -> return
         }
         ask(action.label, message, action.label) { model.run(action) }
     }
@@ -310,7 +364,7 @@ class CommaControlActivity : AppCompatActivity() {
                 R.string.setup_trust,
                 onClosed = model::finishedHandled,
             ) { model.trust(outcome.key, action) }
-            outcome is DeviceOutcome.Streamer && pairing == CommaControlState.Pairing.ASK -> ask(
+            pairing == CommaControlState.Pairing.ASK -> ask(
                 R.string.pair_title,
                 getString(R.string.pair_replace_message),
                 R.string.pair_confirm,

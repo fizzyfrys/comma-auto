@@ -310,6 +310,66 @@
                         style="@style/Text.CommaAuto.Section"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:text="@string/network_title" />
+
+                    <TextView
+                        style="@style/Text.CommaAuto.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/network_text" />
+
+                    <TextView
+                        android:id="@+id/txtNetwork"
+                        style="@style/Text.CommaAuto.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/network_not_checked"
+                        android:textColor="@color/comma_text_primary" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnNetworkCheck"
+                        style="@style/Widget.CommaAuto.Row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/device_action_network_status" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnNetworkAuto"
+                        style="@style/Widget.CommaAuto.Row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnNetworkLogin"
+                        style="@style/Widget.CommaAuto.Row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/device_action_network_login" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnNetworkOff"
+                        style="@style/Widget.CommaAuto.Row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/device_action_network_off" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.CommaAuto.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp">
+
+                <LinearLayout
+                    style="@style/Widget.CommaAuto.CardBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <TextView
+                        style="@style/Text.CommaAuto.Section"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
                         android:text="@string/access_title" />
 
                     <TextView

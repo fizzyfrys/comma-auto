@@ -10,6 +10,13 @@ All notable changes to **CommaAuto** are documented in this file.
 - Browser View needs a key. Only the real Android Auto can connect to the app. App data is no longer included in Android cloud backup.
 
 ### Added
+- **Experimental, not yet tested in a car: connect without the phone's hotspot.** Under Device, **How to connect**, "Same Wi-Fi" stays the default. There are two direct links:
+  - **Connect straight to the comma**, for wired Android Auto (Android 13+). The comma makes a private network with its own random name and password, and the phone joins it for this app only. It can come on with the car. The comma's built-in hotspot isn't used or changed. [How to set it up](docs/INSTALL.md#connect-without-the-phones-hotspot).
+  - **Phone makes a private link**, the alternative for wireless Android Auto after a parked test. It uses a random password for each phone instead of one public password.
+  - One QR code can hold the access key and the private network. Set up and manage can also turn on the automatic network, and fills in the name and password itself.
+  - Setup ends by itself once the link has worked, when the car moves, or after a few minutes. A network that can't be found is searched for only a few times per drive.
+  - A link starts only next to steady Android Auto or on the setup screen. The phone never joins the comma while its Wi-Fi is in use.
+  - If Android Auto stops within two minutes of a link starting, while it is on or just after, the link is turned off and the app explains it.
 - Works with openpilot `release3` and sunnypilot 0.11, which previously rejected every connection.
 - Hidden demo mode: tap the app title seven times. Simulated data is always labelled.
 - One [install guide](docs/INSTALL.md).

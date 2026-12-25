@@ -130,4 +130,13 @@ class SettingsBackupCodecTest {
         assertTrue(old.telemetryOnly)
         assertEquals("secret-ap", old.commaApPassphrase)
     }
+
+    @Test
+    fun passwordsStayOutOfTheDiagnosticsReport() {
+        val settings = CommaSettings(wifiDirectPassphrase = "secret-direct", commaApPassphrase = "secret-ap", accessKey = "SECRETKEY")
+        val report = DiagnosticsBundleBuilder.buildReport(
+            ai.comma.auto.model.OpenpilotUiState().snapshot(), settings, DriveInsightsSummary(), watchdogStale = false, watchdogRestarts = 0,
+        )
+        for (secret in listOf("secret-direct", "secret-ap", "SECRETKEY")) assertFalse(report.contains(secret))
+    }
 }

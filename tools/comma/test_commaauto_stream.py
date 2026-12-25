@@ -1,5 +1,6 @@
 """Run with: python3 tools/comma/test_commaauto_stream.py (any computer, no comma needed)."""
 import http.client
+import json
 import os
 import signal
 import socket
@@ -44,6 +45,49 @@ class LiveStreamVideoStreamTrack:
 """
 
 
+# Stands in for the library and for NetworkManager, with its state in a file. Nothing touches real Wi-Fi.
+JEEPNEY = """
+import json, os, time, types
+FILE = os.environ["COMMAAUTO_RUN"] + "/nm.json"
+def load(): return json.load(open(FILE)) if os.path.exists(FILE) else {"active": {}, "made": 0, "profiles": []}
+class MessageType: error, method_return = "error", "return"
+class DBusAddress:
+  def __init__(self, path, bus_name=None, interface=None): self.path, self.interface = path, interface
+def new_method_call(address, method, signature=None, body=()): return address, method, body
+class Bus:
+  def send_and_get_reply(self, message, timeout=None):
+    (address, method, body), nm = message, load()
+    kind, answer = "return", ()
+    if nm.get("hang"): time.sleep(60)
+    if method == "Get":
+      name = body[1]
+      if name == "ActiveConnections": answer = (("ao", list(nm["active"])),)
+      elif address.path not in nm["active"]: kind = "error"
+      else: answer = (("x", nm["active"][address.path][name]),)
+    elif method == "GetDeviceByIpIface": answer = ("/device/wlan0",)
+    elif method == "AddAndActivateConnection2":
+      nm["made"] += 1
+      path = f"/active/{nm['made']}"
+      profile, _, _, options = body
+      nm["profiles"].append([profile["connection"], str(profile["802-11-wireless"]["ssid"][1]), profile["802-11-wireless-security"]["psk"][1], options])
+      nm["active"][path] = {"Id": profile["connection"]["id"][1], "State": 2}
+      # openpilot saves every connection that comes up, so it outlives being turned off
+      nm.setdefault("saved", {})[f"/settings/{nm['made']}"] = [profile["connection"]["id"][1], "ap", list(profile["802-11-wireless"]["ssid"][1])]
+      answer = (f"/settings/{nm['made']}", path, {})
+      if nm.pop("late", False): kind = "error"
+    elif method == "DeactivateConnection": nm["active"].pop(body[0], None)
+    elif method == "ListConnections": answer = (list(nm.get("saved", {})),)
+    elif method == "GetSettings":
+      name, mode, ssid = nm["saved"][address.path]
+      answer = ({"connection": {"id": ("s", name)}, "802-11-wireless": {"mode": ("s", mode), "ssid": ("ay", bytes(ssid))}},)
+    elif method == "Delete": del nm["saved"][address.path]
+    else: kind = "error"
+    with open(FILE + ".tmp", "w") as f: json.dump(nm, f)
+    os.replace(FILE + ".tmp", FILE)
+    return types.SimpleNamespace(header=types.SimpleNamespace(message_type=kind), body=answer)
+"""
+
+
 class StreamTest(unittest.TestCase):
   def setUp(self):
     self.tmp = tempfile.TemporaryDirectory()
@@ -74,7 +118,27 @@ class StreamTest(unittest.TestCase):
                 "COMMAAUTO_INSTALLED": str(base / "commaauto_stream.py"), "COMMAAUTO_CONTINUE": str(base / "continue.sh"),
                 "COMMAAUTO_BOOT_DELAY": "0", "COMMAAUTO_MAX_MEMORY": "101",
                 "COMMAAUTO_RUN": str(self.run), "PYTHONDONTWRITEBYTECODE": "1"}
+    library = base / "library/jeepney"
+    (library / "io").mkdir(parents=True)
+    (library / "__init__.py").write_text(JEEPNEY)
+    (library / "io/__init__.py").touch()
+    (library / "io/blocking.py").write_text("from jeepney import Bus\ndef open_dbus_connection(bus): return Bus()\n")
+    self.library = library
+    self.env |= {"PYTHONPATH": str(base / "library"), "COMMAAUTO_NETWORK_DELAY": "0", "COMMAAUTO_NETWORK_OFF_AFTER": "1",
+                 "COMMAAUTO_NETWORK_RETRY": "1", "PATH": f"{base}:{os.environ['PATH']}"}
+    (base / "sudo").write_text(f"#!/bin/sh\necho sudo $* >> {self.run}/sudo\n")
+    (base / "sudo").chmod(0o755)
     self.addCleanup(self.command, "stop")
+
+  def wifi(self, **changes):
+    path = self.run / "nm.json"
+    state = json.loads(path.read_text()) if path.exists() else {"active": {}, "made": 0, "profiles": []}
+    if changes:
+      path.write_text(json.dumps(state | changes))
+    return state
+
+  def broadcasting(self):
+    return "CommaAuto" in [c["Id"] for c in self.wifi()["active"].values()]
 
   def command(self, *name):
     return subprocess.run([sys.executable, str(SCRIPT), *name], env=self.env, capture_output=True, text=True, timeout=60)
@@ -362,6 +426,123 @@ class StreamTest(unittest.TestCase):
        f"runpy.run_path({str(SCRIPT)!r}, run_name='__main__')"], env=self.env, capture_output=True, text=True, timeout=60)
     self.assertIn("both were turned off", full.stdout, full.stderr)
     self.assertEqual(reachable(), "[] [] []")
+
+  def test_private_network(self):
+    self.onroad(True)
+    self.assertEqual(self.command("network", "on").returncode, 1)
+    self.onroad(False)
+    self.command("start")
+    self.command("stop")
+    shown = self.command("network", "on").stdout
+    self.wait(self.broadcasting)
+    name, password = (Path(self.tmp.name) / "key.network").read_text().split("\n")
+    self.assertIn(f"Network password: {password}", shown)
+    self.assertEqual((Path(self.tmp.name) / "key.network").stat().st_mode & 0o777, 0o600)
+    connection, ssid, psk, options = self.wifi()["profiles"][0]
+    self.assertEqual((ssid, psk), (str(name.encode()), password))
+    self.assertEqual(options, {"persist": ["s", "volatile"]})  # NetworkManager must never save it
+    self.assertEqual(connection["autoconnect"], ["b", False])
+    status = self.command("status").stdout
+    self.assertIn(f"Network: on\nNetwork name: {name}\nAutomatic network: off", status)
+    self.assertNotIn(password, status + (self.run / "commaauto_stream.log").read_text())
+    self.command("network", "off")
+    self.wait(lambda: not self.broadcasting())
+    self.command("network", "on")  # the same name and password, so the phone does not need pairing again
+    self.wait(self.broadcasting)
+    self.assertEqual(self.wifi()["profiles"][1][1:3], [ssid, psk])
+
+  def test_nothing_is_left_in_the_wifi_settings(self):
+    others = {"/settings/a": ["Hotspot", "ap", list(b"weedle-1234")], "/settings/b": ["CommaAuto", "infrastructure", list(b"CommaAuto-HOME")],
+              "/settings/c": ["Home", "infrastructure", list(b"Home")], "/settings/d": ["CommaAuto", "ap", list(b"Something")]}
+    self.wifi(saved=others | {"/settings/old": ["CommaAuto", "ap", list(b"CommaAuto-OLDX")]})  # from a power cut
+    self.onroad(False)
+    self.command("start")
+    self.command("network", "auto", "on")
+    for _ in range(2):
+      self.onroad(True)
+      self.wait(self.broadcasting)
+      self.assertNotIn("/settings/old", self.wifi()["saved"])
+      self.onroad(False)
+      self.wait(lambda: self.wifi()["saved"] == others)
+    self.assertFalse(self.broadcasting())
+    self.wifi(saved=others | {"/settings/old": ["CommaAuto", "ap", list(b"CommaAuto-OLDX")]})
+    self.command("network", "off")  # also tidies up when it is off already
+    self.assertEqual(self.wifi()["saved"], others)
+
+  def test_a_late_answer_does_not_leave_the_network_on(self):
+    self.wifi(late=True)
+    self.onroad(False)
+    self.command("start")
+    self.command("network", "auto", "on")
+    self.onroad(True)
+    self.wait(self.broadcasting)
+    self.wait(lambda: self.lines("sudo") == ["sudo -n sysctl net.ipv4.ip_forward=0"])  # and its internet is not shared
+    self.onroad(False)
+    self.wait(lambda: not self.broadcasting())
+
+  def test_private_network_needs_a_key_first(self):
+    self.onroad(False)
+    for command in (("on",), ("auto", "on"), ("show",)):
+      result = self.command("network", *command)
+      self.assertEqual((result.returncode, "Run start first" in result.stdout), (1, True))
+    self.assertEqual(self.wifi()["made"], 0)
+
+  def test_private_network_leaves_the_built_in_hotspot_alone(self):
+    self.wifi(active={"/active/9": {"Id": "Hotspot", "State": 2}})
+    self.onroad(False)
+    self.command("start")
+    self.command("network", "auto", "on")
+    self.onroad(True)
+    log = self.run / "commaauto_stream.log"
+    self.wait(lambda: "was left alone" in log.read_text())
+    self.wait(lambda: len(self.lines("served")) == 1)
+    self.assertEqual(list(self.wifi()["active"]), ["/active/9"])
+    self.assertEqual(self.wifi()["profiles"], [])
+
+  def test_automatic_private_network(self):
+    self.onroad(False)
+    self.command("start")
+    self.assertIn("Automatic network: on", self.command("network", "auto", "on").stdout)
+    time.sleep(1.5)
+    self.assertFalse(self.broadcasting())
+    self.onroad(True)
+    self.wait(self.broadcasting)
+    self.onroad(False)
+    self.wait(lambda: not self.broadcasting())
+
+    self.command("network", "on")  # one that the owner turned on stays on after a drive
+    self.wait(self.broadcasting)
+    self.onroad(True)
+    time.sleep(2)
+    self.onroad(False)
+    time.sleep(3)
+    self.assertTrue(self.broadcasting())
+    self.command("network", "off")
+    self.wait(lambda: not self.broadcasting())
+    self.command("network", "auto", "off")
+    self.onroad(True)
+    self.wait(lambda: len(self.lines("served")) == 3)
+    time.sleep(1)
+    self.assertFalse(self.broadcasting())
+
+  def test_network_trouble_never_affects_the_stream(self):
+    self.onroad(False)
+    self.command("start")
+    self.command("network", "auto", "on")
+    self.wifi(hang=True)
+    self.onroad(True)
+    self.wait(lambda: len(self.lines("served")) == 1)
+    self.onroad(False)
+    self.wait(lambda: len(self.children()) <= 2)  # it still notices that the car is off
+    self.assertIn("Stopped", self.command("stop").stdout)
+
+  def test_versions_without_the_library_say_so(self):
+    for path in self.library.rglob("*.py"):
+      path.write_text("raise ImportError\n")
+    self.onroad(False)
+    self.assertIn("Network: unavailable", self.command("status").stdout)
+    self.assertIn("not supported", self.command("network", "on").stdout)
+    self.assertEqual(self.command("network", "auto", "on").returncode, 1)
 
   def test_refuses_to_start_while_the_car_is_on(self):
     self.onroad(True)

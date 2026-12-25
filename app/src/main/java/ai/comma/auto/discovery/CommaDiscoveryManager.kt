@@ -50,10 +50,9 @@ class CommaDiscoveryManager(
     suspend fun discover(
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
         cachedHost: String? = null,
-        allowP2pSubnet: Boolean = false,
         onProgress: (String) -> Unit = {},
     ): DiscoveredCommaDevice? = withContext(Dispatchers.IO) {
-        val localIps = getLocalIpv4Addresses(allowP2pSubnet = allowP2pSubnet)
+        val localIps = getLocalIpv4Addresses()
         apiClient.lockedHost = null
 
         if (!cachedHost.isNullOrBlank() && isSameSubnet24(cachedHost, localIps)) {
@@ -110,6 +109,22 @@ class CommaDiscoveryManager(
         // Nothing answered to our key, but something asked for one: connect to it so the error says so.
         apiClient.lockedHost?.let { DiscoveredCommaDevice(it, "comma ($it)", "locked") }
     }
+
+    /** Looks only at the comma's own address, or only at the phone-made link, and never at other networks. */
+    suspend fun discoverOnLink(link: DirectLink, port: Int, cachedHost: String?): DiscoveredCommaDevice? = withContext(Dispatchers.IO) {
+        apiClient.lockedHost = null
+        val hosts = linkHosts(link, cachedHost)
+        // The last known address first, on its own, so that a busy scan cannot hide it
+        val host = probeBatch(hosts.take(1), port, timeoutMs = 1200)
+            ?: probeBatch(hosts.drop(1), port, timeoutMs = 700, maxConcurrency = 32)
+        host?.let { DiscoveredCommaDevice(it, "comma ($it)", "direct link") }
+            ?: apiClient.lockedHost?.let { DiscoveredCommaDevice(it, "comma ($it)", "locked") }
+    }
+
+    /** Names of every interface with any address, or null when Android does not say. */
+    fun interfacesInUse(): List<String>? = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList()?.filter { it.isUp && it.inetAddresses.hasMoreElements() }?.map { it.name }
+    }.getOrNull()
 
     fun selectBestLanIpv4(): String? = selectBestLanIpv4(collectInterfaceIpv4Pairs())
 
@@ -293,9 +308,9 @@ class CommaDiscoveryManager(
         return result
     }
 
-    private fun getLocalIpv4Addresses(allowP2pSubnet: Boolean = false): List<String> {
+    private fun getLocalIpv4Addresses(): List<String> {
         return collectInterfaceIpv4Pairs()
-            .filterNot { (name, _) -> isExcludedInterface(name, allowP2p = allowP2pSubnet) }
+            .filterNot { (name, _) -> isExcludedInterface(name) }
             .sortedBy { (name, _) -> interfacePriority(name) }
             .map { it.second }
             .distinct()
@@ -379,6 +394,13 @@ class CommaDiscoveryManager(
     }
 
     companion object {
+        internal fun linkHosts(link: DirectLink, cachedHost: String?): List<String> {
+            link.commaHost?.let { return listOf(it) }
+            val prefix = subnetPrefix24(link.phoneAddress) ?: return emptyList()
+            val known = cachedHost?.takeIf { subnetPrefix24(it) == prefix }
+            return (listOfNotNull(known) + (1..254).map { "$prefix.$it" }).distinct() - link.phoneAddress
+        }
+
         private val BRACKET_REGEX = Regex("""\[(.*?)]""")
         private val COMMON_COMMA_IPS = listOf(
             "192.168.5.1",
@@ -387,7 +409,7 @@ class CommaDiscoveryManager(
             "10.0.0.1",
         )
 
-        internal fun isExcludedInterface(name: String, allowP2p: Boolean = false): Boolean {
+        internal fun isExcludedInterface(name: String): Boolean {
             val n = name.lowercase()
             return n == "lo" ||
                 n.startsWith("rmnet") ||
@@ -400,7 +422,7 @@ class CommaDiscoveryManager(
                 n.startsWith("ppp") ||
                 n.startsWith("wg") ||
                 n.startsWith("tap") ||
-                (!allowP2p && n.startsWith("p2p"))
+                n.startsWith("p2p")
         }
 
         internal fun interfacePriority(name: String): Int {

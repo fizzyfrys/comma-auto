@@ -9,14 +9,20 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.ByteBuffer
+import javax.net.SocketFactory
 
 /** SSH through JSch, limited to algorithms every Android version since 10 has built in. */
 class JschTransport(
     private val port: Int = SshTransport.DEFAULT_PORT,
     private val user: String = "comma",
     private val connectTimeoutMs: Int = 8000,
+    private val sockets: SocketFactory = SocketFactory.getDefault(),
 ) : SshTransport {
 
     override fun connect(host: String, privateKey: ByteArray, pinned: HostKey?): SshSession {
@@ -29,6 +35,7 @@ class JschTransport(
             val opened = jsch.getSession(user, host.trim().removeSurrounding("[", "]"), port)
             session = opened
             for ((name, value) in CONFIG) opened.setConfig(name, value)
+            opened.setSocketFactory(Sockets())
             opened.setDaemonThread(true)
             opened.serverAliveInterval = KEEP_ALIVE_MS
             opened.connect(connectTimeoutMs)
@@ -37,6 +44,23 @@ class JschTransport(
             session?.disconnect()
             throw SshException(problemOf(e, hostKeys), e.message, hostKeys.presented, e)
         }
+    }
+
+    /** JSch leaves the timeout to whoever opens the socket. */
+    private inner class Sockets : com.jcraft.jsch.SocketFactory {
+        override fun createSocket(host: String, port: Int): Socket {
+            val socket = sockets.createSocket()
+            try {
+                socket.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            } catch (e: IOException) {
+                socket.close()
+                throw e
+            }
+            return socket
+        }
+
+        override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
+        override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
     }
 
     private fun problemOf(e: JSchException, hostKeys: PinnedHostKey): SshException.Problem = when {

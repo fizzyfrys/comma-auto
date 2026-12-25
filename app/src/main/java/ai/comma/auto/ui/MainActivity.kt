@@ -8,6 +8,8 @@ import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.service.CommaSettings
 import android.app.Dialog
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -93,7 +95,7 @@ class MainActivity : AppCompatActivity() {
         bottomNav.selectedItemId = savedInstanceState?.getInt(STATE_TAB) ?: currentTab
         showSelectedTab()
         savedInstanceState?.getStringArray(STATE_LINK)?.let { link ->
-            if (link[0] == LINK_PAIR) confirmPairing(link[1]) else openSharedPlace(link[1], link[2])
+            if (link[0] == LINK_PAIR) confirmPairing(Uri.parse(link[1])) else openSharedPlace(link[1], link[2])
         }
         handleIncomingIntent(intent)
     }
@@ -135,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
         openLiveViewOnConnect(snap, settings)
+        explainLinkUndo()
         preview.refresh(settings)
         preview.hud.describe(R.string.desc_car_preview, snap)
         preview.hud.invalidate()
@@ -144,6 +147,18 @@ class MainActivity : AppCompatActivity() {
             R.id.nav_library -> libraryTab.refresh(settings)
             R.id.nav_device -> deviceTab.refresh(snap, settings)
         }
+    }
+
+    /** Android Auto dropped soon after a direct link started. Shown once, whenever the user next sees the app. */
+    private fun explainLinkUndo() {
+        if (!orchestrator.settingsRepo.linkUndoPending || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (openDialog?.isShowing == true) return
+        openDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.link_undo_title)
+            .setMessage(R.string.link_undo_message)
+            .setPositiveButton(R.string.action_ok) { _, _ -> orchestrator.settingsRepo.linkUndoPending = false }
+            .setOnCancelListener { orchestrator.settingsRepo.linkUndoPending = false }
+            .show()
     }
 
     private fun openDevice(field: Int?) {
@@ -219,9 +234,8 @@ class MainActivity : AppCompatActivity() {
         } ?: return
         intent.action = null
         pendingLink = null
-        if (intent.data?.scheme == "commaauto") {
-            val link = intent.data?.takeIf { it.isHierarchical && it.host == "pair" } // other apps can send anything
-            confirmPairing(link?.getQueryParameter("k").orEmpty())
+        intent.data?.takeIf { it.scheme == "commaauto" }?.let {
+            confirmPairing(it)
             return
         }
         val name = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { getString(R.string.dest_name_shared) }
@@ -234,22 +248,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Any app or web page can open this link, so nothing changes until the user agrees. */
-    private fun confirmPairing(key: String) {
-        if (!PAIRING_KEY.matches(key)) {
+    private fun confirmPairing(uri: Uri) {
+        val link = PairingLink.parse(uri)
+        if (link == null) {
             Toast.makeText(this, R.string.pair_invalid, Toast.LENGTH_LONG).show()
             return
         }
-        pendingLink = arrayOf(LINK_PAIR, key)
+        pendingLink = arrayOf(LINK_PAIR, uri.toString())
+        val canJoin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val message = getString(
+            when {
+                link.network == null -> R.string.pair_message
+                canJoin -> R.string.pair_network_message
+                else -> R.string.pair_network_too_old
+            },
+        )
         openDialog?.dismiss()
         openDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pair_title)
-            .setMessage(R.string.pair_message)
+            .setMessage(message)
             .setNegativeButton(R.string.action_cancel) { _, _ -> pendingLink = null }
             .setOnCancelListener { pendingLink = null }
             .setPositiveButton(R.string.pair_confirm) { _, _ ->
                 pendingLink = null
-                orchestrator.updateSettings(forceReconnect = true) { it.copy(accessKey = key, demoMode = false) }
+                orchestrator.updateSettings(forceReconnect = true) { it.copy(accessKey = link.key, demoMode = false) }
+                val joins = link.network != null && orchestrator.usePrivateNetwork(link.network)
                 refresh()
+                if (joins) startActivity(DirectLinkActivity.connectIntent(this))
             }
             .show()
     }
@@ -258,7 +283,6 @@ class MainActivity : AppCompatActivity() {
         const val SHORT_SCREEN_DP = 480
         const val LARGE_TEXT_SCALE = 1.3f
         const val TITLE_TAPS_TO_UNLOCK = 7
-        val PAIRING_KEY = Regex("[A-Z2-9]{16}")
         const val TITLE_TAP_WINDOW_MS = 1_500L
         const val STATE_TAB = "tab"
         const val STATE_LINK = "link"

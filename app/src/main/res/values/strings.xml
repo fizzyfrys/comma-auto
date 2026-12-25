@@ -52,11 +52,13 @@
     <string name="unit_mph">mph</string>
 
     <!-- Foreground service notifications -->
-    <string name="fgs_channel_name">Recording and Browser view</string>
-    <string name="fgs_channel_desc">Shown while CommaAuto records or shares the view in the background</string>
+    <string name="fgs_channel_name">Recording, Browser view and direct link</string>
+    <string name="fgs_channel_desc">Shown while CommaAuto records, shares the view or keeps the link to your comma in the background</string>
     <string name="fgs_title_rec_and_browser">Recording, and Browser view is on</string>
     <string name="fgs_title_rec">Recording</string>
     <string name="fgs_title_browser">Browser view is on</string>
+    <string name="fgs_title_link">Direct link to your comma</string>
+    <string name="fgs_text_link">Keeps the connection to your comma\'s private network</string>
     <string name="fgs_text_both">Watch at %1$s</string>
     <string name="fgs_text_rec">Saving the road view to this phone</string>
     <string name="fgs_action_stop_rec">Stop recording</string>
@@ -171,6 +173,8 @@
     <string name="switch_auto_discover">Find my comma automatically</string>
     <string name="pair_title">Pair with this comma?</string>
     <string name="pair_message">Only continue if you just scanned the code from your own comma. This replaces any access key you saved before.</string>
+    <string name="pair_network_message">Only continue if you just scanned the code from your own comma, and only while parked.\n\nThis replaces any access key you saved before, adds the comma\'s private network, and sets \"How to connect\" to \"Connect straight to the comma\". Android then asks once whether CommaAuto may join that network.</string>
+    <string name="pair_network_too_old">Only continue if you just scanned the code from your own comma. This replaces any access key you saved before.\n\nThe code also holds the comma\'s private network, but joining it needs Android 13 or newer. How this phone connects stays as it is.</string>
     <string name="pair_confirm">Pair</string>
     <string name="pair_invalid">That pairing code is not valid. Scan it again.</string>
     <string name="switch_listen">Listen to the comma\'s microphone (use headphones in the car, or it will echo)</string>
@@ -486,7 +490,7 @@
     <string name="device_ssh_key_help">Add this key to your GitHub account. Then, on the comma, enter your GitHub username again in the SSH settings.</string>
     <string name="device_ssh_key_warning">This key gives full access to your comma. If you lose this phone, remove the key from GitHub, then enter your username on the comma again.</string>
     <string name="device_problem_no_ssh_key">Create an SSH key first.</string>
-    <string name="device_problem_unreachable">Can\'t connect. Check that SSH is on and both devices are on the same network.</string>
+    <string name="device_problem_unreachable">Can\'t connect. Check that SSH is on and both devices are on the same network. If you use the comma\'s private network, wait about 5 minutes after parking.</string>
     <string name="device_problem_login">The comma does not know this phone\'s key. Add it to GitHub, then enter your username on the comma again.</string>
     <string name="device_problem_interrupted">The connection was lost or took too long. Refresh to see what happened before trying again.</string>
     <string name="device_problem_streamer">The comma did not do this:</string>
@@ -638,7 +642,7 @@
     <string name="access_delete_message">This phone can no longer manage the comma. Remove the key from GitHub as well.</string>
 
     <!-- Drives on the comma -->
-    <string name="drives_intro">For sunnypilot, parked, with copyparty turned on in its Developer settings. Turn it off again afterwards: anyone on the network can use it too.</string>
+    <string name="drives_intro">For sunnypilot, parked, with copyparty turned on in its Developer settings. Turn it off again afterwards: anyone on the network can use it too.\n\nThe phone and the comma must share a Wi-Fi network. If you use the comma\'s private network, wait about 5 minutes after parking.</string>
     <string name="drives_show">Show drives</string>
     <string name="drives_reading">Reading from the comma…</string>
     <string name="drives_none">The comma has no drives to show.</string>
@@ -683,5 +687,103 @@
     <string name="car_more_text">Framing, night dimming and more</string>
     <string name="car_more_title">More display settings</string>
     <string name="install_guide_url" translatable="false">https://github.com/fizzyfrys/comma-auto/blob/main/docs/INSTALL.md</string>
+    <!-- How the phone and the comma connect -->
+    <string name="connect_by">How to connect</string>
+    <string name="connect_by_wifi">Same Wi-Fi</string>
+    <string name="connect_by_comma">Connect straight to the comma (experimental)</string>
+    <string name="connect_by_phone">Phone makes a private link (experimental)</string>
+    <string name="connect_by_wifi_help">Both devices are on one Wi-Fi or on this phone\'s hotspot.\n\nWant to do without the hotspot? With wired Android Auto, choose \"Connect straight to the comma\". With wireless Android Auto, try \"Phone makes a private link\".</string>
+    <string name="link_setup">Set up the direct link</string>
+    <string name="link_log_fmt">Direct link: %1$s</string>
+    <string name="link_ready">On</string>
+    <string name="link_starting">Starting…</string>
+    <string name="link_state_waiting">The link is on. Waiting for the comma to join.</string>
+    <string name="link_state_joined">The link is on and a device has joined.</string>
+    <string name="link_state_on_network">This phone is on the comma\'s private network.</string>
+    <string name="link_state_streaming">Connected to your comma over the direct link.</string>
+    <string name="link_off">Off</string>
+    <string name="link_not_set_up">The direct link is not set up on this phone, or Android has to ask again. Set it up once, while parked.</string>
+    <string name="link_android_too_old">Connecting straight to the comma needs Android 13 or newer.</string>
+    <string name="link_needs_permission">Android\'s permission is missing. Open the direct link setup and allow it.</string>
+    <string name="link_car_unknown">Android has not said yet whether Android Auto is running, so no link is started.</string>
+    <string name="link_no_car">Starts by itself once Android Auto is running and this app is open.</string>
+    <string name="link_car_settling">Waiting until Android Auto has been running for 15 seconds.</string>
+    <string name="link_checking_wifi">Checking that nothing else uses this phone\'s Wi-Fi…</string>
+    <string name="link_car_may_use_wifi">Android Auto may be using this phone\'s Wi-Fi, so no link is started. To allow it, run the wireless test in the direct link setup.</string>
+    <string name="link_wifi_busy">This phone\'s Wi-Fi is in use, so nothing was changed.\n\nWith a cable: leave Wi-Fi on, but disconnect from the network it uses.\n\nWith wireless Android Auto: this option can\'t work. Choose \"Phone makes a private link\" instead.</string>
+    <string name="link_already_connected">Not needed: your comma is already connected over a shared network.</string>
+    <string name="link_open_app_once">Android did not let the app join from the background. Open CommaAuto once on the phone.</string>
+    <string name="link_not_supported">This phone can\'t make such a link.</string>
+    <string name="link_other_group">Another app or the car already uses Wi-Fi Direct, so no link is started.</string>
+    <string name="link_group_failed">This phone could not start the link. Check that Wi-Fi is on. Android 12 and older also need Location to be on.</string>
+    <string name="link_wifi_off">This phone\'s Wi-Fi is off. Turn it on. It doesn\'t have to join a network.</string>
+    <string name="link_not_found">Can\'t find the comma\'s private network. Normally it is on only while the car is on. The app tries a few times, and again the next time Android Auto starts.</string>
+    <string name="link_not_accepted">Could not join the comma\'s private network. Android may be asking again whether this app may join. While parked, open the direct link setup and tap \"Connect\".</string>
+    <string name="link_not_joined">Could not join the comma\'s private network. The app tries again after a pause.</string>
+    <string name="link_lost">The link was lost. The app tries again after a pause.</string>
+    <string name="link_setup_worked">It works! This phone reached the comma over the direct link, so the link is off again. In the car it starts by itself once Android Auto is running and CommaAuto is open on the car screen.</string>
+    <string name="link_setup_moving">The car is moving, so the setup has stopped. Try again while parked.</string>
+    <string name="link_setup_no_picture">The link worked, but nothing came from the comma, so the link is off again. Check that the car is on and that streaming was started, then try again.</string>
+    <string name="link_setup_timeout">The setup took too long, so it has stopped. Leave this phone\'s Wi-Fi on, disconnect it from other networks, then try again.</string>
+    <string name="link_setup_not_joined">Could not join the comma\'s private network. Check that the car is on, that the name and password are right, and that you accept Android\'s question. Then tap \"Connect\" again.</string>
+    <string name="link_setup_lost">The link was lost. Try again.</string>
+    <string name="link_undo_title">Direct link turned off</string>
+    <string name="link_undo_message">Android Auto stopped less than two minutes after the direct link started. The link may have caused that, so the app now uses \"Same Wi-Fi\" again.\n\nIf you unplugged the phone or turned the car off yourself, you can choose the link again under Device, How to connect.</string>
+
+    <string name="link_title">Direct link</string>
+    <string name="link_experimental">Experimental</string>
+    <string name="link_intro_phone">This phone makes a small Wi-Fi network that the comma joins. It shares no mobile data. While joined, the comma may lose its own internet connection.</string>
+    <string name="link_intro_comma">The comma makes its own Wi-Fi network and this phone joins it, for this app only. No phone hotspot is needed, the video uses no mobile data, and your other apps stay on mobile data.\n\nFor wired Android Auto. While its network is on, the comma can\'t use your home Wi-Fi.</string>
+    <string name="link_intro_care">Not yet tested in a car. If Android Auto stops within two minutes of the link starting, the app turns the link off by itself.</string>
+    <string name="link_setup_title">Set up once, while parked</string>
+    <string name="link_steps_phone">1. Turn the car on and stay parked.\n2. Tap \"Turn on the link\". It stays on for up to 10 minutes.\n3. On the comma, open the Wi-Fi settings, choose the name below and type the password.\n4. Wait here until the app says that it works. The link then turns off by itself.\n\nAfter that the comma should join by itself whenever Android Auto is running and this app is open. Coming from home Wi-Fi this can take a minute.</string>
+    <string name="link_steps_comma">1. Turn the car on and stay parked. The comma turns its network on within a minute.\n2. Leave this phone\'s Wi-Fi on, but disconnect from other networks.\n3. Tap \"Connect\" and accept Android\'s question. It normally asks only once.\n4. Wait until the app says that it works. The link then turns off by itself.\n\nThe name and password fill in by themselves when you scan the comma\'s code, or when you turn on \"Automatic network\" under Device, Set up and manage.</string>
+    <string name="link_name">Network name</string>
+    <string name="link_password">Password</string>
+    <string name="link_password_hidden">••••••••••••</string>
+    <string name="link_password_show">Show password</string>
+    <string name="link_password_hide">Hide password</string>
+    <string name="link_password_copy">Copy password</string>
+    <string name="msg_password_copied">Password copied</string>
+    <string name="link_turn_on">Turn on the link</string>
+    <string name="link_turn_off">Turn off the link</string>
+    <string name="link_allow">Allow in Android</string>
+    <string name="link_permission_denied">Android did not allow it. In the phone\'s settings, open the CommaAuto app and allow nearby devices (Android 12 and older: precise location).</string>
+    <string name="link_enter_both">Type both exactly as the comma shows them. The name looks like CommaAuto-AB23 and the password has 16 letters and digits.</string>
+    <string name="link_only_parked">Do this only while parked.</string>
+    <string name="link_wireless_title">Wireless Android Auto</string>
+    <string name="link_wireless_text">Wireless Android Auto uses this phone\'s Wi-Fi, so the link stays off with it until you have tested it. Do this parked, with wireless Android Auto running and music playing. It takes two minutes. Android Auto may stop during the test.</string>
+    <string name="link_wireless_test">Test with wireless Android Auto</string>
+    <string name="link_wireless_confirm">Are you parked? The app starts the link next to wireless Android Auto for two minutes. If Android Auto stops, the app turns the link off.</string>
+    <string name="link_wireless_start">Start the test</string>
+    <string name="link_wireless_running_fmt">Testing, %1$d seconds left. Watch and listen to the car screen.</string>
+    <string name="link_wireless_need_car">Start wireless Android Auto first and wait 15 seconds. With a cable the test is not needed.</string>
+    <string name="link_wireless_ask_title">Did Android Auto stay smooth?</string>
+    <string name="link_wireless_ask_message">If the picture, the sound or the touch screen stuttered at any point, choose No.</string>
+    <string name="link_wireless_yes">Yes, smooth</string>
+    <string name="link_wireless_no">No</string>
+    <string name="link_wireless_passed">You tested this phone with wireless Android Auto and it stayed smooth. The link may start next to it. Another car can behave differently.</string>
+    <string name="link_wireless_revoke">Stop using it with wireless Android Auto</string>
+
+    <!-- The comma's private network, in Set up and manage -->
+    <string name="device_action_network_status">Check the private network</string>
+    <string name="device_action_network_login">Use it on this phone</string>
+    <string name="device_action_network_off">Turn off the private network</string>
+    <string name="device_action_network_auto_on">Turn on the automatic network</string>
+    <string name="device_action_network_auto_off">Turn off the automatic network</string>
+    <string name="network_title">Comma\'s private network (experimental)</string>
+    <string name="network_text">Lets this phone connect straight to the comma, without a hotspot. For wired Android Auto. Start streaming first, then turn on \"Automatic network\".\n\nThis screen and downloading drives need a Wi-Fi network that the phone and the comma share. After parking, the comma goes back to one in about 5 minutes.</string>
+    <string name="network_not_checked">Not checked yet</string>
+    <string name="network_state_fmt">Network: %1$s</string>
+    <string name="network_name_fmt">Name: %1$s</string>
+    <string name="network_unavailable">not available on this version of openpilot</string>
+    <string name="network_auto">Automatic network</string>
+    <string name="confirm_network_login">This phone gets the name and password of the comma\'s private network, and connects that way from now on.</string>
+    <string name="confirm_network_off">The comma goes back to a Wi-Fi network it knows. If this phone is on the private network, this connection drops after a few seconds.\n\nThis does not turn off \"Automatic network\".</string>
+    <string name="confirm_network_auto_on">The comma turns its private network on when the car turns on, and off once the car has been off for 5 minutes. Meanwhile it can\'t use home Wi-Fi.\n\nThis phone connects straight to the comma from now on. To keep this after the comma reboots, turn on autostart too.</string>
+    <string name="confirm_network_auto_off">The comma no longer turns its private network on with the car. On this phone, set \"How to connect\" back to \"Same Wi-Fi\".</string>
+    <string name="result_network">Done.</string>
+    <string name="result_network_used">Done. This phone has the name and password. Last step: turn the car on and stay parked. Then open Device, \"Set up the direct link\", and tap \"Connect\".</string>
+    <string name="result_network_switching">The private network turns off in a few seconds, which can cut this connection. Once the phone and the comma share a Wi-Fi network again, connect to see the result.</string>
 </resources>
 

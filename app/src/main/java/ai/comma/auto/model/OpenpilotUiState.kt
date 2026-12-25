@@ -48,7 +48,7 @@ enum class CameraMode(val displayName: String) {
 enum class ConnectivityMode(val displayName: String, val shortLabel: String) {
     AUTO_LAN("Auto LAN / Hotspot", "Auto LAN"),
     WIFI_DIRECT_AP("Wi-Fi Direct Virtual AP", "P2P AP"),
-    COMMA_AP_SCOPED("Comma AP (App-Scoped)", "Comma AP");
+    COMMA_AP_SCOPED("Comma's private network", "Comma network");
 
     fun next(): ConnectivityMode = when (this) {
         AUTO_LAN -> WIFI_DIRECT_AP

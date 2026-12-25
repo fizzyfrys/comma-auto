@@ -17,6 +17,7 @@ import ai.comma.auto.device.SshKeyPair
 import ai.comma.auto.device.SshKeyStore
 import ai.comma.auto.device.SshTransport
 import ai.comma.auto.device.WORKING_STREAMER
+import ai.comma.auto.model.ConnectivityMode
 import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
@@ -139,7 +140,12 @@ class CommaScreensTest {
             val opened = openControls()
             waitFor("info") { opened.text(R.id.txtInfo).startsWith("Car:") }
             if (value == "1") {
-                assertEquals(listOf("btnCheckUpdate", "btnMetric", "btnNewKey", "btnReboot", "btnNextStep"), opened.enabledChanges())
+                assertEquals(
+                    listOf(
+                        "btnCheckUpdate", "btnMetric", "btnNewKey", "btnReboot", "btnNetworkOff", "btnNextStep",
+                    ),
+                    opened.enabledChanges(),
+                )
             } else {
                 assertEquals(emptyList<String>(), opened.enabledChanges())
             }
@@ -151,6 +157,7 @@ class CommaScreensTest {
     @Test
     fun setupAsksForTheFingerprintThenStartsAndPairs() {
         needShell()
+        assertTrue("a comma that never had the script", comma.script.delete())
         comma.setParam("IsOffroad", "1")
         val activity = openControls()
         waitFor("key store") { activity.view(R.id.btnNextStep).isEnabled }
@@ -178,6 +185,8 @@ class CommaScreensTest {
         assertEquals("Streaming is ready and this phone is paired. It works whenever the car is on.", activity.text(R.id.txtResult))
         assertTrue(activity.view(R.id.btnAutostart).isEnabled)
         assertTrue(activity.view(R.id.btnStopStream).isEnabled)
+        assertTrue("the next step, without a refresh", activity.view(R.id.btnNetworkAuto).isEnabled)
+        assertEquals("Automatic network: Off", activity.text(R.id.btnNetworkAuto))
     }
 
     @Test
@@ -210,6 +219,43 @@ class CommaScreensTest {
         controller.pause().stop().restart().start().resume()
         waitFor("new info") { controller.get().text(R.id.txtInfo).startsWith("Car: on") }
         assertFalse(controller.get().view(R.id.btnReboot).isEnabled)
+    }
+
+    @Test
+    fun thePrivateNetworkIsSwitchedOnlyAfterAskingAndFillsItselfIn() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        val activity = openControls()
+        waitFor("info") { activity.view(R.id.btnNetworkOff).isEnabled }
+        assertFalse("streaming has to run first", activity.view(R.id.btnNetworkAuto).isEnabled)
+        File(temp.root, "tmp/running").createNewFile()
+        activity.view(R.id.btnRefresh).performClick()
+        waitFor("streaming") { activity.view(R.id.btnNetworkAuto).isEnabled }
+        assertEquals("Network: Off\nName: CommaAuto-AB23", activity.text(R.id.txtNetwork))
+        assertEquals(ConnectivityMode.AUTO_LAN, orchestrator.currentSettings().connectivityMode)
+        val before = comma.commands.size
+
+        activity.view(R.id.btnNetworkAuto).performClick()
+        assertTrue(dialog()!!.findViewById<TextView>(android.R.id.message)!!.text.contains("autostart"))
+        assertEquals(before, comma.commands.size)
+        confirm()
+        waitFor("automatic") { activity.text(R.id.btnNetworkAuto) == "Automatic network: On" }
+        val settings = orchestrator.currentSettings()
+        assertEquals("CommaAuto-AB23", settings.commaApSsid)
+        assertEquals("QRSTUVWXYZ234567", settings.commaApPassphrase)
+        assertEquals("ABCDEFGHJKMNPQRS", settings.accessKey)
+        assertEquals(ConnectivityMode.COMMA_AP_SCOPED, settings.connectivityMode)
+        assertTrue(activity.text(R.id.txtResult).contains("Last step"))
+        assertFalse(activity.text(R.id.txtResult).contains("QRSTUVWX"))
+
+        File(temp.root, "tmp/running.network").createNewFile()
+        activity.view(R.id.btnNetworkOff).performClick()
+        assertTrue(dialog()!!.findViewById<TextView>(android.R.id.message)!!.text.contains("this connection drops"))
+        confirm()
+        waitFor("switching") { activity.text(R.id.txtResult).startsWith("The private network turns off") }
+        assertFalse("nothing is known about the comma any more", activity.view(R.id.btnNetworkOff).isEnabled)
     }
 
     @Test
@@ -271,7 +317,8 @@ class CommaScreensTest {
     private companion object {
         const val SEGMENT = "00000012--0a1b2c3d4e--0"
         val CHANGES = listOf(
-            R.id.btnCheckUpdate, R.id.btnMetric, R.id.btnStopStream, R.id.btnNewKey, R.id.btnReboot, R.id.btnAutostart, R.id.btnNextStep,
+            R.id.btnCheckUpdate, R.id.btnMetric, R.id.btnStopStream, R.id.btnNewKey, R.id.btnReboot,
+            R.id.btnNetworkOff, R.id.btnNetworkLogin, R.id.btnNetworkAuto, R.id.btnAutostart, R.id.btnNextStep,
         )
     }
 }
