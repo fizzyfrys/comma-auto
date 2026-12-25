@@ -9,8 +9,10 @@ import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -101,8 +103,47 @@ internal val SpeedLimitStyle.labelRes: Int
 @get:StringRes
 internal val VideoScaleMode.labelRes: Int
     get() = when (this) {
+        VideoScaleMode.AUTOMATIC -> R.string.framing_auto
         VideoScaleMode.FILL_SCREEN -> R.string.framing_fill
         VideoScaleMode.FULL_CAMERA -> R.string.framing_full
+    }
+
+@get:StringRes
+internal val VideoScaleMode.helpRes: Int
+    get() = when (this) {
+        VideoScaleMode.AUTOMATIC -> R.string.framing_auto_help
+        VideoScaleMode.FILL_SCREEN -> R.string.framing_fill_help
+        VideoScaleMode.FULL_CAMERA -> R.string.framing_full_help
+    }
+
+@get:StringRes
+internal val HudSize.labelRes: Int
+    get() = when (this) {
+        HudSize.SMALL -> R.string.hud_size_small
+        HudSize.NORMAL -> R.string.hud_size_normal
+        HudSize.LARGE -> R.string.hud_size_large
+    }
+
+@get:StringRes
+internal val HudSize.helpRes: Int
+    get() = when (this) {
+        HudSize.SMALL -> R.string.hud_size_small_help
+        HudSize.NORMAL -> R.string.hud_size_normal_help
+        HudSize.LARGE -> R.string.hud_size_large_help
+    }
+
+@get:StringRes
+internal val DriverSide.labelRes: Int
+    get() = when (this) {
+        DriverSide.LEFT -> R.string.driver_side_left
+        DriverSide.RIGHT -> R.string.driver_side_right
+    }
+
+@get:StringRes
+internal val DriverSide.helpRes: Int
+    get() = when (this) {
+        DriverSide.LEFT -> R.string.driver_side_left_help
+        DriverSide.RIGHT -> R.string.driver_side_right_help
     }
 
 @get:StringRes

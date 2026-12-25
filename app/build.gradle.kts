@@ -69,6 +69,8 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // With the default 512 MB the whole suite spends its time on garbage collection and stalls.
+            all { it.maxHeapSize = "2g" }
         }
     }
 }

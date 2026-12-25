@@ -162,6 +162,22 @@ class CameraProjectorTest {
         assertNotNull(CameraProjector.mapToScreen(matrix, clip, 10.0, 0.0, 0.0))
     }
 
+    /** Beside other information the video is neither centred nor full size, and the overlay has to follow it. */
+    @Test
+    fun overlayFollowsTheVideoWhereverItIs() {
+        val state = OpenpilotUiState()
+        state.applyLiveCalibration(doubleArrayOf(0.0, 0.0, 0.0), DoubleArray(0), "calibrated", doubleArrayOf(1.22))
+        val camera = CameraProjector.DEFAULT_DEVICE_CAMERA.fcam
+        val frame = RectF(300f, -20f, 300f + camera.width / 2f, -20f + camera.height / 2f)
+        val everywhere = RectF(-9999f, -9999f, 9999f, 9999f)
+        val matrix = CameraProjector.frameMatrix(frame, state.snapshot())
+        val ahead = CameraProjector.mapToScreen(matrix, everywhere, 20.0, 0.0, 0.0)!!
+        assertEquals(frame.centerX(), ahead.x, 0.5f)
+        assertEquals(frame.centerY(), ahead.y, 0.5f)
+        val right = CameraProjector.mapToScreen(matrix, everywhere, 20.0, 1.0, 0.0)!!
+        assertEquals((camera.focalLength / 20.0 / 2.0).toFloat(), right.x - ahead.x, 0.5f)
+    }
+
     /** A point must land where the same pixel lands when the renderer scales the frame to fill the screen. */
     @Test
     fun overlayUsesTheSameScaleAsTheVideo() {

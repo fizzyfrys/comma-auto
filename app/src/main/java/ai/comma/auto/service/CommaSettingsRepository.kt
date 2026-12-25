@@ -5,9 +5,11 @@ import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -17,9 +19,9 @@ import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.webrtc.WebrtcdApiClient
 import android.content.Context
 import android.content.SharedPreferences
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.abs
 
 data class SavedCommaHost(
     val name: String,
@@ -59,7 +61,9 @@ data class CommaSettings(
     val hudLayout: HudLayout = HudLayout.FULL,
     val nightMode: NightMode = NightMode.AUTO,
     val generation: OpenpilotGeneration = OpenpilotGeneration.V1_AUTOSPEED,
-    val videoScaleMode: VideoScaleMode = VideoScaleMode.FILL_SCREEN,
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.AUTOMATIC,
+    val hudSize: HudSize = HudSize.NORMAL,
+    val driverSide: DriverSide = DriverSide.LEFT,
     val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
     val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
     val clockMode: ClockMode = ClockMode.HOUR_12,
@@ -93,7 +97,7 @@ data class CommaSettings(
             nightMode = NightMode.AUTO,
             cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.AUTOSPEED,
-            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
             showTelemetryBadges = true,
             hudSections = HudSectionVisibility(),
@@ -104,7 +108,7 @@ data class CommaSettings(
             nightMode = NightMode.OFF,
             cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
-            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
             showTelemetryBadges = true,
             hudSections = HudSectionVisibility(),
@@ -115,7 +119,7 @@ data class CommaSettings(
             nightMode = NightMode.AUTO,
             cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
-            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
             showTelemetryBadges = true,
             hudSections = HudSectionVisibility(),
@@ -126,7 +130,7 @@ data class CommaSettings(
             nightMode = NightMode.ALWAYS,
             cameraMode = CameraMode.ROAD,
             pathTheme = PathColorTheme.STOCK_GREEN,
-            videoScaleMode = VideoScaleMode.FILL_SCREEN,
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
             showTelemetryBadges = false,
             hudSections = HudSectionVisibility(
@@ -150,7 +154,7 @@ data class CommaSettings(
             nightMode = NightMode.AUTO,
             cameraMode = CameraMode.WIDE_ROAD,
             pathTheme = PathColorTheme.DRAGON_RAINBOW,
-            videoScaleMode = VideoScaleMode.FULL_CAMERA,
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
             showTelemetryBadges = true,
             hudSections = HudSectionVisibility(),
@@ -222,7 +226,14 @@ class CommaSettingsRepository(context: Context) {
             generation = runCatching { OpenpilotGeneration.valueOf(prefs.getString(KEY_GENERATION, "")!!) }
                 .getOrDefault(OpenpilotGeneration.V1_AUTOSPEED),
             videoScaleMode = runCatching { VideoScaleMode.valueOf(prefs.getString(KEY_VIDEO_SCALE, "")!!) }
-                .getOrDefault(VideoScaleMode.FILL_SCREEN),
+                .getOrDefault(
+                    // Settings saved before framing could be chosen always filled the screen.
+                    if (prefs.contains(KEY_CAMERA_MODE)) VideoScaleMode.FILL_SCREEN else VideoScaleMode.AUTOMATIC,
+                ),
+            hudSize = runCatching { HudSize.valueOf(prefs.getString(KEY_HUD_SIZE, "")!!) }
+                .getOrDefault(HudSize.NORMAL),
+            driverSide = runCatching { DriverSide.valueOf(prefs.getString(KEY_DRIVER_SIDE, "")!!) }
+                .getOrDefault(DriverSide.LEFT),
             speedLimitStyle = runCatching { SpeedLimitStyle.valueOf(prefs.getString(KEY_SPEED_LIMIT_STYLE, "")!!) }
                 .getOrDefault(SpeedLimitStyle.AUTO),
             leadIndicatorStyle = runCatching { LeadIndicatorStyle.valueOf(prefs.getString(KEY_LEAD_STYLE, "")!!) }
@@ -308,6 +319,8 @@ class CommaSettingsRepository(context: Context) {
             .putString(KEY_NIGHT_MODE, next.nightMode.name)
             .putString(KEY_GENERATION, next.generation.name)
             .putString(KEY_VIDEO_SCALE, next.videoScaleMode.name)
+            .putString(KEY_HUD_SIZE, next.hudSize.name)
+            .putString(KEY_DRIVER_SIDE, next.driverSide.name)
             .putString(KEY_SPEED_LIMIT_STYLE, next.speedLimitStyle.name)
             .putString(KEY_LEAD_STYLE, next.leadIndicatorStyle.name)
             .putString(KEY_CLOCK_MODE, next.clockMode.name)
@@ -365,6 +378,12 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_WELCOME_DISMISSED, true).apply()
     }
 
+    fun isFramingHintDismissed(): Boolean = prefs.getBoolean(KEY_FRAMING_HINT_DISMISSED, false)
+
+    fun setFramingHintDismissed() {
+        prefs.edit().putBoolean(KEY_FRAMING_HINT_DISMISSED, true).apply()
+    }
+
     fun wasNotificationPermissionAsked(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
 
     fun setNotificationPermissionAsked() {
@@ -392,6 +411,11 @@ class CommaSettingsRepository(context: Context) {
     var linkUndoPending: Boolean
         get() = prefs.getBoolean(KEY_LINK_UNDO_PENDING, false)
         set(value) = prefs.edit().putBoolean(KEY_LINK_UNDO_PENDING, value).apply()
+
+    /** Answers and progress of the connection guide, in its own format. */
+    var connectGuide: String
+        get() = prefs.getString(KEY_CONNECT_GUIDE, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_CONNECT_GUIDE, value).apply()
 
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
@@ -610,6 +634,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_DEMO_UNLOCKED = "demo_unlocked"
         private const val KEY_NOTIFICATIONS_ASKED = "notification_permission_asked"
         private const val KEY_WELCOME_DISMISSED = "welcome_dismissed"
+        private const val KEY_FRAMING_HINT_DISMISSED = "framing_hint_dismissed"
         private const val KEY_IS_METRIC = "is_metric"
         private const val KEY_CAMERA_MODE = "camera_mode"
         private const val KEY_PATH_THEME = "path_theme"
@@ -619,6 +644,8 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_NIGHT_MODE = "night_mode"
         private const val KEY_GENERATION = "openpilot_generation"
         private const val KEY_VIDEO_SCALE = "video_scale_mode"
+        private const val KEY_HUD_SIZE = "hud_size"
+        private const val KEY_DRIVER_SIDE = "driver_side"
         private const val KEY_SPEED_LIMIT_STYLE = "speed_limit_style"
         private const val KEY_LEAD_STYLE = "lead_indicator_style"
         private const val KEY_CLOCK_MODE = "clock_mode"
@@ -653,6 +680,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_WIFI_DIRECT_PASS = "wifi_direct_passphrase"
         private const val KEY_WIRELESS_LINK_PASSED = "wireless_link_test_passed"
         private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
+        private const val KEY_CONNECT_GUIDE = "connect_guide"
         private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
         private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"

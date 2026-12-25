@@ -4,6 +4,8 @@ import ai.comma.auto.math.CameraProjector
 import ai.comma.auto.model.CameraStreamType
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.DriverSide
+import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.EngagementStatus
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.KM_TO_MILE
@@ -17,7 +19,6 @@ import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
 import ai.comma.auto.model.PathColorTheme
 import ai.comma.auto.model.SpeedLimitStyle
-import ai.comma.auto.model.VideoScaleMode
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -33,6 +34,7 @@ import android.graphics.Typeface
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.EnumSet
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -64,25 +66,25 @@ class OpenpilotCanvasRenderer {
     }
     private val pathObj = Path()
     private val arcRect = RectF()
-    private val safeRectScratch = RectF()
-    private val insetRectScratch = RectF()
-    private val modelContentRect = RectF()
     private val modelClipRect = RectF()
-    private val bannerRectScratch = RectF()
+    private val videoRect = RectF()
+    private val frameRect = RectF()
+    private val pictureRect = RectF()
+    private val borderRect = RectF()
+    private val zoneRect = RectF()
+    private val cardRect = RectF()
+    private val pillRect = RectF()
+    private val noteRect = RectF()
 
     private val typefaceBold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val typefaceNormal = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     private val typefaceMonoBold = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     private val typefaceMonoNormal = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
 
-    private var cachedDemoW: Float = -1f
-    private var cachedDemoH: Float = -1f
+    private val cachedRoadRect = RectF()
+    private var cachedHorizon = 0f
     private var cachedSkyShader: LinearGradient? = null
     private var cachedRoadShader: LinearGradient? = null
-
-    private var cachedHeaderTop: Float = Float.NaN
-    private var cachedHeaderHeight: Float = Float.NaN
-    private var cachedHeaderShader: LinearGradient? = null
 
     private val clockCalendar = Calendar.getInstance()
     private val clockDate = Date()
@@ -97,10 +99,26 @@ class OpenpilotCanvasRenderer {
     private val expHsl = FloatArray(3)
     private var expStops = FloatArray(64)
     private var expColors = IntArray(64)
+    private var planKey: PlanKey? = null
+    private var plan: HudLayoutPlan? = null
+
+    private data class PlanKey(
+        val width: Int,
+        val height: Int,
+        val visible: HudRect?,
+        val stable: HudRect?,
+        val density: Float?,
+        val content: HudContent,
+    )
 
     /** Clock used for animations and automatic night dimming; overridable for tests. */
     var timeProvider: () -> Long = { System.currentTimeMillis() }
 
+    private var lastFrame: Bitmap? = null
+    private var lastFrameGeneration = 0
+    private var lastFrameMs = 0L
+
+    /** [density] is pixels per dp of the real screen, or null when there is none, as in a recording. */
     fun render(
         canvas: Canvas,
         width: Int,
@@ -112,100 +130,238 @@ class OpenpilotCanvasRenderer {
         stableArea: Rect? = null,
         systemNightMode: Boolean? = null,
         isPipMode: Boolean = false,
+        density: Float? = null,
     ) {
         if (width <= 0 || height <= 0) return
+        canvas.drawColor(BACKGROUND)
 
-        val safeRect = computeSafeRect(width, height, visibleArea, safeRectScratch)
-        val insetRect = computeSafeRect(width, height, stableArea ?: visibleArea, insetRectScratch)
-        val hudScale = min(safeRect.height() / 1080f, safeRect.width() / 1440f).coerceIn(0.28f, 2.5f)
-        val isCompactTile = (safeRect.width() / safeRect.height().coerceAtLeast(1f)) < 1.35f || safeRect.width() < 560f
-        val detailedActive = !isPipMode && snapshot.hudLayout == HudLayout.DETAILED
-        val bottomBarReserve = if (detailedActive && snapshot.hudSections.showStatusBar &&
-            (snapshot.isConnected || snapshot.phase == ConnectionPhase.DEMO_SIMULATION)
-        ) {
-            66f * hudScale
-        } else {
-            0f
-        }
-
-        // 1. Background road video or synthetic demo twilight highway
-        canvas.drawColor(Color.BLACK)
-        if (videoBitmap != null && !videoBitmap.isRecycled) {
-            if (snapshot.videoScaleMode == VideoScaleMode.FULL_CAMERA) {
-                drawFitBitmap(canvas, videoBitmap, width.toFloat(), height.toFloat())
-            } else {
-                drawCoverBitmap(canvas, videoBitmap, width.toFloat(), height.toFloat())
-            }
-        } else if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) {
-            drawDemoBackdrop(canvas, width.toFloat(), height.toFloat())
-        }
-
-        if (isNightDimActive(snapshot.nightMode, systemNightMode)) {
-            fillPaint.shader = null
-            fillPaint.color = 0x66000000
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
-        }
-
-        // 2. 3D projected road overlays (lanes, road edges, path, 3D nav chevrons, lead vehicle)
-        val isDriverCam = snapshot.streamType == CameraStreamType.DRIVER
-        if (!isDriverCam && snapshot.pathX.isNotEmpty() && snapshot.rpyCalib.isNotEmpty()) {
-            drawModelOverlays(canvas, width.toFloat(), height.toFloat(), hudScale, snapshot, isPipMode)
-        }
-
-        // 2b. Edge glows & inward ripples for blind spots
-        if (!isPipMode) {
-            drawBlindspotGlow(canvas, safeRect, hudScale, snapshot)
-        }
-
-        // 3. Engagement border inside safe area
-        drawEngagementBorder(canvas, safeRect, hudScale, snapshot)
+        val picture = videoBitmap?.takeUnless { it.isRecycled || snapshot.statsOnly || isFrozen(it, snapshot) }
+        val isDemo = snapshot.phase == ConnectionPhase.DEMO_SIMULATION
+        val hasVideo = picture != null || (isDemo && !snapshot.statsOnly)
+        val camera = CameraProjector.cameraFor(snapshot)
+        val aspect = if (picture != null) picture.width.toFloat() / picture.height else camera.width.toFloat() / camera.height
+        val night = isNightDimActive(snapshot.nightMode, systemNightMode)
 
         if (isPipMode) {
-            drawPipOverlay(canvas, safeRect, hudScale, snapshot)
-            drawDemoLabel(canvas, safeRect, hudScale, snapshot)
-            if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
-                drawConnectingOverlay(canvas, safeRect, hudScale, snapshot)
-            }
+            renderSmallWindow(canvas, width, height, snapshot, picture, hasVideo, aspect, night)
             return
         }
 
-        // 4. Header gradient, road name tab, MAX cruise card, speed limit sign, centered speed, wheel & telemetry pills
-        drawHeaderHud(canvas, safeRect, hudScale, isCompactTile, snapshot, showTelemetryBadges)
+        val notes = if (snapshot.hudLayout == HudLayout.MINIMAL) emptyList() else notes(snapshot)
+        val key = PlanKey(
+            width, height, visibleArea?.toHudRect(), stableArea?.toHudRect(), density,
+            content(snapshot, showTelemetryBadges, hasVideo, aspect),
+        )
+        val plan = plan?.takeIf { planKey == key }
+            ?: HudLayoutPlan.compute(key.width, key.height, key.visible, key.stable, key.density, key.content).also {
+                planKey = key
+                plan = it
+            }
 
-        // 4b. Nav turn-by-turn banner below left cruise/limit cards
-        val showNavBanner = snapshot.hudSections.showNavGuidance &&
-            snapshot.navValid &&
-            snapshot.hudLayout != HudLayout.MINIMAL &&
-            snapshot.effectiveAlertSize != OpenpilotUiState.ALERT_SIZE_FULL
-        if (showNavBanner) {
-            drawNavTurnBanner(canvas, safeRect, hudScale, isCompactTile, snapshot)
+        if (!snapshot.isConnected && !isDemo) {
+            drawConnectingOverlay(canvas, plan, snapshot)
+            return
         }
 
-        // 4c. Glanceable status widgets (blinkers, center pill, DM + confidence ball, personality, accel, torque arc, detailed pills & status bar)
-        drawStatusWidgets(canvas, safeRect, insetRect, bottomBarReserve, hudScale, isCompactTile, snapshot, isDriverCam)
-
-        // 5. Alert overlays (small, mid, full)
-        if (snapshot.effectiveAlertSize != OpenpilotUiState.ALERT_SIZE_NONE &&
-            snapshot.effectiveAlertText1.isNotEmpty()
-        ) {
-            drawAlertBanner(canvas, safeRect, insetRect, bottomBarReserve, hudScale, isCompactTile, snapshot)
+        val u = plan.unit
+        val alertOnly = plan[HudZone.ALERT] != null && plan[HudZone.SPEED] == null
+        if (!alertOnly) {
+            drawRoad(canvas, plan.video, plan.frame, plan.clearView, plan.labelBelowRoad, u, snapshot, picture, hasVideo, night, isPipMode = false)
+            val edge = plan.video.intersect(plan.area).toRectF(borderRect)
+            drawBlindspotGlow(canvas, edge, u, snapshot)
+            drawEngagementBorder(canvas, edge, u, snapshot)
         }
-
-        // 6. Connecting / Discovering overlay
-        if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
-            drawConnectingOverlay(canvas, safeRect, hudScale, snapshot)
+        for ((zone, bounds) in plan.zones) {
+            val rect = bounds.toRectF(zoneRect)
+            when (zone) {
+                HudZone.ALERT -> drawAlert(canvas, rect, plan, snapshot)
+                HudZone.SPEED -> drawSpeed(canvas, rect, plan, snapshot)
+                HudZone.LIMITS -> drawLimits(canvas, rect, plan, snapshot)
+                HudZone.NOTICE -> drawNotice(canvas, rect, plan, snapshot)
+                HudZone.MESSAGE -> drawMessage(canvas, rect, plan, snapshot)
+                HudZone.BLINKER_LEFT -> if (snapshot.leftBlinker) drawBlinker(canvas, rect, pointLeft = true)
+                HudZone.BLINKER_RIGHT -> if (snapshot.rightBlinker) drawBlinker(canvas, rect, pointLeft = false)
+                HudZone.STATUS -> drawStatus(canvas, rect, plan, snapshot)
+                HudZone.MONITOR -> drawMonitor(canvas, rect, plan, snapshot)
+                HudZone.NAVIGATION -> drawNavigation(canvas, rect, plan, snapshot)
+                HudZone.LEAD -> if (snapshot.hudLayout == HudLayout.DETAILED || snapshot.leadOne?.status == true) {
+                    drawRows(canvas, rect, plan, leadRows(snapshot))
+                }
+                HudZone.NOTES -> drawNotes(canvas, rect, plan, snapshot, notes)
+                HudZone.ROAD -> drawRoadName(canvas, rect, plan, snapshot)
+                HudZone.TORQUE -> drawCurvedTorqueArc(canvas, rect, u, snapshot)
+                HudZone.ACCEL -> drawAccelGauge(canvas, rect, u, snapshot)
+                HudZone.BOTTOM_BAR -> drawBottomBar(canvas, rect, plan, snapshot)
+                HudZone.STEERING -> drawRows(canvas, rect, plan, steeringRows(snapshot))
+                HudZone.G_METER -> drawGForceMeter(canvas, rect, plan, snapshot)
+                HudZone.TRIP -> drawTrip(canvas, rect, plan, snapshot)
+                HudZone.LINK -> drawLink(canvas, rect, plan, snapshot)
+            }
         }
-        drawDemoLabel(canvas, safeRect, hudScale, snapshot)
     }
 
+    /** A picture that stopped changing shows a road that is no longer there. */
+    private fun isFrozen(bitmap: Bitmap, snapshot: OpenpilotUiSnapshot): Boolean {
+        val now = timeProvider()
+        if (bitmap !== lastFrame || bitmap.generationId != lastFrameGeneration || now < lastFrameMs) {
+            lastFrame = bitmap
+            lastFrameGeneration = bitmap.generationId
+            lastFrameMs = now
+        }
+        return snapshot.isConnected && now - lastFrameMs > FROZEN_AFTER_MS
+    }
+
+    internal fun content(
+        snapshot: OpenpilotUiSnapshot,
+        showBadges: Boolean,
+        hasVideo: Boolean,
+        aspect: Float,
+    ): HudContent {
+        val sections = snapshot.hudSections
+        val minimal = snapshot.hudLayout == HudLayout.MINIMAL
+        val detailed = snapshot.hudLayout == HudLayout.DETAILED
+        val isDriverCam = hasVideo && snapshot.streamType == CameraStreamType.DRIVER
+        val showLimit = showsLimit(snapshot)
+        val limitCards = (if (snapshot.isCruiseAvailable) 1 else 0) + (if (showLimit) 1 else 0)
+        val hasAlert = snapshot.effectiveAlertSize != OpenpilotUiState.ALERT_SIZE_NONE && snapshot.effectiveAlertText1.isNotEmpty()
+        val zones = EnumSet.of(
+            HudZone.SPEED, HudZone.STATUS, HudZone.MESSAGE, HudZone.BLINKER_LEFT, HudZone.BLINKER_RIGHT,
+        )
+        fun show(zone: HudZone, condition: Boolean) {
+            if (condition) zones += zone
+        }
+        show(HudZone.ALERT, hasAlert)
+        show(HudZone.LIMITS, limitCards > 0)
+        show(HudZone.NOTICE, noticeText(snapshot, hasVideo) != null)
+        if (!minimal) {
+            // These keep their place while there is nothing to say, so the picture does not jump when that changes.
+            show(HudZone.LEAD, true)
+            show(HudZone.NOTES, true)
+            show(HudZone.ROAD, sections.showRoadName || sections.showCompass)
+            show(HudZone.MONITOR, snapshot.dmSeen || sections.showConfidenceBall)
+            show(HudZone.NAVIGATION, sections.showNavGuidance && snapshot.navValid)
+            show(HudZone.TORQUE, sections.showTorqueBar)
+            show(HudZone.ACCEL, snapshot.isEngaged && snapshot.hasOpenpilotLong)
+            show(HudZone.LINK, showBadges)
+        }
+        if (detailed) {
+            show(HudZone.STEERING, true)
+            show(HudZone.BOTTOM_BAR, sections.showStatusBar)
+            show(HudZone.G_METER, sections.showGForceMeter && !isDriverCam)
+            show(HudZone.TRIP, sections.showTripStrip && snapshot.liveTrip.active)
+        }
+        return HudContent(
+            zones = zones,
+            hasVideo = hasVideo,
+            videoAspect = aspect,
+            framing = snapshot.videoScaleMode,
+            size = snapshot.hudSize,
+            driverSide = snapshot.driverSide,
+            twoColumns = !minimal,
+            limitCards = limitCards,
+            leadOverVideo = detailed,
+            navLanes = snapshot.navLanes.isNotEmpty(),
+            stale = snapshot.telemetryStale,
+            alertSize = if (hasAlert) snapshot.effectiveAlertSize else OpenpilotUiState.ALERT_SIZE_NONE,
+            alertTitleLength = if (hasAlert) snapshot.effectiveAlertText1.length else 0,
+            alertTextLength = if (hasAlert) snapshot.effectiveAlertText2.length else 0,
+        )
+    }
+
+    private fun Rect.toHudRect() = HudRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+
+    private fun HudRect.toRectF(out: RectF): RectF = out.apply { set(this@toRectF.left, this@toRectF.top, this@toRectF.right, this@toRectF.bottom) }
+
+    /** Picture-in-picture and the small card in Details: the road, with only the speed on top. */
+    private fun renderSmallWindow(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        snapshot: OpenpilotUiSnapshot,
+        picture: Bitmap?,
+        hasVideo: Boolean,
+        aspect: Float,
+        night: Boolean,
+    ) {
+        val whole = HudRect(0f, 0f, width.toFloat(), height.toFloat())
+        val (video, frame) = if (hasVideo) HudLayoutPlan.fitVideo(whole, aspect, snapshot.videoScaleMode) else whole to whole
+        val u = min(width / 480f, height / 270f)
+        drawRoad(canvas, video, frame, video, false, u, snapshot, picture, hasVideo, night, isPipMode = true)
+        drawEngagementBorder(canvas, video.toRectF(borderRect), u, snapshot)
+        if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) {
+            fillPaint.shader = null
+            fillPaint.color = 0xCC06090F.toInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
+            textPaint.typeface = typefaceBold
+            drawText(canvas, connectionTitle(snapshot), whole.centerX, whole.centerY, 30f * u, 14f * u, width * 0.9f, Color.WHITE)
+            return
+        }
+        val speed = "${snapshot.displaySpeed.roundToInt()} ${if (snapshot.isMetric) "km/h" else "mph"}"
+        val text = when {
+            snapshot.telemetryStale -> listOf("DATA PAUSED")
+            snapshot.isCruiseSet -> listOf("$speed  MAX ${snapshot.setSpeed.roundToInt()}", speed)
+            else -> listOf(speed)
+        }
+        zoneRect.set(width * 0.5f - 150f * u, 12f * u, width * 0.5f + 150f * u, 56f * u)
+        drawPill(canvas, zoneRect, text, 32f * u, 18f * u, Color.WHITE, outline = 0)
+        if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) {
+            textPaint.typeface = typefaceBold
+            drawText(canvas, "DEMO \u00B7 NOT LIVE", whole.centerX, 76f * u, 22f * u, 14f * u, width * 0.9f, 0xB3FFFFFF.toInt())
+        }
+    }
+
+    /** The picture or the drawn road, with lanes, path and lead car placed by the same transform and kept inside it. */
+    private fun drawRoad(
+        canvas: Canvas,
+        video: HudRect,
+        frame: HudRect,
+        clearView: HudRect,
+        labelBelow: Boolean,
+        u: Float,
+        snapshot: OpenpilotUiSnapshot,
+        picture: Bitmap?,
+        hasVideo: Boolean,
+        night: Boolean,
+        isPipMode: Boolean,
+    ) {
+        val target = video.toRectF(videoRect)
+        val whole = frame.toRectF(frameRect)
+        canvas.save()
+        canvas.clipRect(target)
+        if (picture != null) {
+            bitmapMatrix.setRectToRect(
+                pictureRect.apply { set(0f, 0f, picture.width.toFloat(), picture.height.toFloat()) }, whole, Matrix.ScaleToFit.CENTER,
+            )
+            canvas.drawBitmap(picture, bitmapMatrix, bitmapPaint)
+        } else {
+            drawRoadBackdrop(canvas, target, if (hasVideo) whole.centerY() else target.top + target.height() * CameraProjector.DRAWN_HORIZON)
+        }
+        if (night && hasVideo) {
+            fillPaint.shader = null
+            fillPaint.color = 0x66000000
+            canvas.drawRect(target, fillPaint)
+        }
+        val isDriverCam = hasVideo && snapshot.streamType == CameraStreamType.DRIVER
+        if (!isDriverCam && snapshot.pathX.isNotEmpty() && (snapshot.rpyCalib.isNotEmpty() || !hasVideo)) {
+            val transform = if (hasVideo) CameraProjector.frameMatrix(whole, snapshot) else CameraProjector.drawnRoadMatrix(target)
+            drawModelOverlays(canvas, transform, target, clearView, labelBelow, u, snapshot, isPipMode)
+        }
+        canvas.restore()
+    }
+
+    private fun showsLimit(snapshot: OpenpilotUiSnapshot): Boolean = snapshot.hudSections.showSpeedLimit &&
+        snapshot.speedLimitStyle != SpeedLimitStyle.OFF && snapshot.activeSpeedLimitMs != null
+
     /** Simulated speeds must never be mistaken for real ones, whatever the layout hides. */
-    private fun drawDemoLabel(canvas: Canvas, safeRect: RectF, scale: Float, snapshot: OpenpilotUiSnapshot) {
-        if (snapshot.phase != ConnectionPhase.DEMO_SIMULATION) return
-        textPaint.typeface = typefaceBold
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.color = 0xB3FFFFFF.toInt()
-        textPaint.textSize = max(14f, 40f * scale)
-        canvas.drawText("DEMO \u00B7 NOT LIVE", safeRect.centerX(), safeRect.centerY() - 120f * scale, textPaint)
+    private fun noticeText(snapshot: OpenpilotUiSnapshot, hasVideo: Boolean): String? = when {
+        snapshot.phase == ConnectionPhase.DEMO_SIMULATION -> "DEMO \u00B7 NOT LIVE"
+        !hasVideo && !snapshot.statsOnly && snapshot.isConnected -> "NO VIDEO"
+        else -> null
+    }
+
+    private fun drawNotice(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val texts = if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) listOf("DEMO \u00B7 NOT LIVE", "DEMO") else listOf("NO VIDEO")
+        drawPill(canvas, rect, texts, 20f * plan.unit, plan.minDetail, 0xE6FFFFFF.toInt(), outline = 0)
     }
 
     private fun isNightDimActive(mode: NightMode, systemNightMode: Boolean?): Boolean = when (mode) {
@@ -224,57 +380,13 @@ class OpenpilotCanvasRenderer {
         }
     }
 
-    private fun computeSafeRect(width: Int, height: Int, visibleArea: Rect?, out: RectF): RectF {
-        if (visibleArea == null || visibleArea.isEmpty) {
-            out.set(0f, 0f, width.toFloat(), height.toFloat())
-            return out
-        }
-        val left = visibleArea.left.coerceIn(0, width - 1).toFloat()
-        val top = visibleArea.top.coerceIn(0, height - 1).toFloat()
-        val right = visibleArea.right.coerceIn(left.toInt() + 1, width).toFloat()
-        val bottom = visibleArea.bottom.coerceIn(top.toInt() + 1, height).toFloat()
-        out.set(left, top, right, bottom)
-        return out
-    }
-
-    private fun drawCoverBitmap(canvas: Canvas, bitmap: Bitmap, dstW: Float, dstH: Float) {
-        val bw = bitmap.width.toFloat()
-        val bh = bitmap.height.toFloat()
-        if (bw <= 0f || bh <= 0f) return
-
-        val scale = max(dstW / bw, dstH / bh)
-        val dx = (dstW - bw * scale) * 0.5f
-        val dy = (dstH - bh * scale) * 0.5f
-
-        bitmapMatrix.reset()
-        bitmapMatrix.setScale(scale, scale)
-        bitmapMatrix.postTranslate(dx, dy)
-        canvas.drawBitmap(bitmap, bitmapMatrix, bitmapPaint)
-    }
-
-    private fun drawFitBitmap(canvas: Canvas, bitmap: Bitmap, dstW: Float, dstH: Float) {
-        val bw = bitmap.width.toFloat()
-        val bh = bitmap.height.toFloat()
-        if (bw <= 0f || bh <= 0f) return
-
-        val scale = min(dstW / bw, dstH / bh)
-        val dx = (dstW - bw * scale) * 0.5f
-        val dy = (dstH - bh * scale) * 0.5f
-
-        bitmapMatrix.reset()
-        bitmapMatrix.setScale(scale, scale)
-        bitmapMatrix.postTranslate(dx, dy)
-        canvas.drawBitmap(bitmap, bitmapMatrix, bitmapPaint)
-    }
-
-    private fun drawDemoBackdrop(canvas: Canvas, w: Float, h: Float) {
-        val horizonY = h * 0.44f
-        if (w != cachedDemoW || h != cachedDemoH || cachedSkyShader == null || cachedRoadShader == null) {
-            cachedDemoW = w
-            cachedDemoH = h
+    private fun drawRoadBackdrop(canvas: Canvas, rect: RectF, horizonY: Float) {
+        if (rect != cachedRoadRect || horizonY != cachedHorizon || cachedSkyShader == null || cachedRoadShader == null) {
+            cachedRoadRect.set(rect)
+            cachedHorizon = horizonY
             cachedSkyShader = LinearGradient(
                 0f,
-                0f,
+                rect.top,
                 0f,
                 horizonY,
                 intArrayOf(0xFF0A1424.toInt(), 0xFF182A44.toInt(), 0xFF283E59.toInt()),
@@ -285,39 +397,39 @@ class OpenpilotCanvasRenderer {
                 0f,
                 horizonY,
                 0f,
-                h,
+                rect.bottom,
                 intArrayOf(0xFF1E222A.toInt(), 0xFF13161C.toInt(), 0xFF0B0D11.toInt()),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
         fillPaint.shader = cachedSkyShader
-        canvas.drawRect(0f, 0f, w, horizonY, fillPaint)
+        canvas.drawRect(rect.left, rect.top, rect.right, horizonY, fillPaint)
 
         fillPaint.shader = cachedRoadShader
-        canvas.drawRect(0f, horizonY, w, h, fillPaint)
+        canvas.drawRect(rect.left, horizonY, rect.right, rect.bottom, fillPaint)
         fillPaint.shader = null
 
         strokePaint.color = 0x33FFFFFF
         strokePaint.strokeWidth = 2f
-        canvas.drawLine(0f, horizonY, w, horizonY, strokePaint)
+        canvas.drawLine(rect.left, horizonY, rect.right, horizonY, strokePaint)
     }
 
     private fun drawModelOverlays(
         canvas: Canvas,
-        screenW: Float,
-        screenH: Float,
+        transform: Array<DoubleArray>,
+        contentRect: RectF,
+        clearView: HudRect,
+        labelBelow: Boolean,
         scale: Float,
         snapshot: OpenpilotUiSnapshot,
         isPipMode: Boolean,
     ) {
-        val transform = CameraProjector.calcFrameMatrix(screenW, screenH, snapshot)
         if (CameraProjector.isZeroTransform(transform)) return
 
-        modelContentRect.set(0f, 0f, screenW, screenH)
-        val contentRect = modelContentRect
         modelClipRect.set(contentRect)
-        modelClipRect.inset(-CameraProjector.CLIP_MARGIN, -CameraProjector.CLIP_MARGIN)
+        // Points just outside still shape the lines; the canvas clip cuts them off at the edge.
+        modelClipRect.inset(-max(CameraProjector.CLIP_MARGIN, contentRect.width()), -max(CameraProjector.CLIP_MARGIN, contentRect.height()))
         val clipRegion = modelClipRect
         val pathOffsetZ = if (snapshot.calibHeight.isNotEmpty()) {
             snapshot.calibHeight[0]
@@ -417,8 +529,8 @@ class OpenpilotCanvasRenderer {
         } else {
             null
         }
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
-        drawLeadVehicle(canvas, transform, clipRegion, contentRect, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, null, snapshot.leadIndicatorStyle, null)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadOne, gapLabel, snapshot.leadIndicatorStyle, ttcLabel)
+        drawLeadVehicle(canvas, transform, clipRegion, contentRect, clearView, labelBelow, scale, pathX, pathOffsetZ, snapshot.pathZ, snapshot.leadTwo, null, snapshot.leadIndicatorStyle, null)
     }
 
     private fun drawBlendfulRibbon(
@@ -673,6 +785,8 @@ class OpenpilotCanvasRenderer {
         transform: Array<DoubleArray>,
         clipRegion: RectF,
         contentRect: RectF,
+        clearView: HudRect,
+        labelBelow: Boolean,
         scale: Float,
         pathX: DoubleArray,
         pathOffsetZ: Double,
@@ -689,7 +803,7 @@ class OpenpilotCanvasRenderer {
 
         val showTtc = closingTtcSec != null && closingTtcSec <= 6.0
         val ttcUrgent = closingTtcSec != null && closingTtcSec <= 2.5
-        val distLabel = buildString {
+        val fullLabel = buildString {
             append("${lead.dRel.roundToInt()}m")
             if (timeGapSec != null) {
                 append(" \u00B7 ${String.format(Locale.US, "%.1f", timeGapSec)}s")
@@ -700,6 +814,7 @@ class OpenpilotCanvasRenderer {
                 append(" \u00B7 R")
             }
         }
+        val labels = listOf(fullLabel, if (showTtc) "TTC ${String.format(Locale.US, "%.1f", closingTtcSec)}s" else "${lead.dRel.roundToInt()}m")
 
         if (style == LeadIndicatorStyle.BOX) {
             val box = CameraProjector.buildLeadBox(lead.dRel, pt, contentRect.height())
@@ -710,51 +825,62 @@ class OpenpilotCanvasRenderer {
             }
             fillPaint.shader = null
             fillPaint.color = Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent))
-            val corner = 14f * scale
+            val corner = 7f * scale
             canvas.drawRoundRect(box, corner, corner, fillPaint)
 
             strokePaint.color = accent
-            strokePaint.strokeWidth = max(2.2f, 4.5f * scale)
+            strokePaint.strokeWidth = 2.2f * scale
             canvas.drawRoundRect(box, corner, corner, strokePaint)
 
-            textPaint.textSize = max(12f, 28f * scale)
+            textPaint.textSize = 22f * scale
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.typeface = typefaceBold
-            val pillW = textPaint.measureText(distLabel) + 24f * scale
-            val pillH = 38f * scale
-            val pillRect = RectF(
-                box.centerX() - pillW / 2f,
-                box.top - pillH - 6f * scale,
-                box.centerX() + pillW / 2f,
-                box.top - 6f * scale,
-            )
+            val distLabel = pickText(labels, textPaint.textSize, clearView.width - 16f * scale)
+            val pillW = textPaint.measureText(distLabel) + 16f * scale
+            val pillH = 30f * scale
+            val labelX = labelCenter(box.centerX(), pillW, clearView) ?: return
+            val labelTop = HudText.beside(box.top, box.bottom, pillH, 4f * scale, clearView.top, clearView.bottom, below = false)
+                // A close car fills the picture, and then its distance matters most.
+                ?: clearView.top.takeIf { it + pillH <= clearView.bottom } ?: return
+            pillRect.set(labelX - pillW / 2f, labelTop, labelX + pillW / 2f, labelTop + pillH)
             fillPaint.color = 0xCC0D1118.toInt()
             canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, fillPaint)
             strokePaint.color = accent
-            strokePaint.strokeWidth = max(1.5f, 2.5f * scale)
+            strokePaint.strokeWidth = 1.5f * scale
             canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, strokePaint)
             textPaint.color = if (ttcUrgent) 0xFFFF8A80.toInt() else if (showTtc) 0xFFFFD180.toInt() else Color.WHITE
             canvas.drawText(distLabel, pillRect.centerX(), pillRect.centerY() + textPaint.textSize * 0.35f, textPaint)
             return
         }
 
+        val tip = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height()).chevron.maxOf { it.y } - pt.y
+        // Holds the arrow above a label at the bottom of the road. Without one, or with an alert there, it keeps its true place.
+        if (labelBelow) pt.y = min(pt.y, clearView.bottom - tip)
         val proj = CameraProjector.buildLeadVehicle(lead.dRel, lead.vRel, pt, contentRect.height())
         drawPolygon(canvas, proj.glow, LEAD_GLOW_COLOR)
         val chevronColor = Color.argb(proj.fillAlpha, 201, 34, 49)
         drawPolygon(canvas, proj.chevron, chevronColor)
 
         strokePaint.color = if (ttcUrgent) 0xFFFF5252.toInt() else LEAD_BORDER_COLOR
-        strokePaint.strokeWidth = max(2f, 3.5f * scale)
+        strokePaint.strokeWidth = 2f * scale
         buildPath(proj.chevron)
         canvas.drawPath(pathObj, strokePaint)
 
         textPaint.color = if (ttcUrgent) 0xFFFF8A80.toInt() else if (showTtc) 0xFFFFD180.toInt() else Color.WHITE
-        textPaint.textSize = max(14f, 34f * scale)
+        textPaint.textSize = 22f * scale
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.typeface = typefaceBold
-        val yOffset = (proj.chevron.maxOf { it.y }) + textPaint.textSize * 1.15f
-        canvas.drawText(distLabel, pt.x, yOffset, textPaint)
+        val distLabel = pickText(labels, textPaint.textSize, clearView.width)
+        val x = labelCenter(pt.x, textPaint.measureText(distLabel), clearView) ?: return
+        val top = HudText.beside(
+            proj.chevron.minOf { it.y }, proj.chevron.maxOf { it.y }, textPaint.textSize, 3f * scale, clearView.top, clearView.bottom, below = true,
+        ) ?: return
+        canvas.drawText(distLabel, x, top + textPaint.textSize * 0.87f, textPaint)
     }
+
+    /** Keeps a label of the lead car clear of the information next to it, or returns null if there is no room. */
+    private fun labelCenter(x: Float, width: Float, clearView: HudRect): Float? =
+        if (width > clearView.width) null else x.coerceIn(clearView.left + width / 2f, clearView.right - width / 2f)
 
     private fun drawEngagementBorder(
         canvas: Canvas,
@@ -770,7 +896,7 @@ class OpenpilotCanvasRenderer {
             snapshot.status == EngagementStatus.OVERRIDE -> 0xFFDA6F25.toInt()
             else -> 0x44000000
         }
-        val strokeW = max(6f, 22f * scale)
+        val strokeW = 6f * scale
         strokePaint.color = borderColor
         strokePaint.strokeWidth = strokeW
         val half = strokeW * 0.5f
@@ -783,520 +909,564 @@ class OpenpilotCanvasRenderer {
         )
     }
 
-    private fun drawPipOverlay(
+    private val HudLayoutPlan.labelBelowRoad: Boolean get() = HudZone.NOTICE in zones && HudZone.ALERT !in zones
+    private val HudLayoutPlan.minSupport: Float get() = HudLayoutPlan.MIN_SUPPORT_DP * density
+    private val HudLayoutPlan.minDetail: Float get() = HudLayoutPlan.MIN_DETAIL_DP * density
+
+    /** Draws [text] around a middle line, smaller if needed, and cut off with "…" once it would become unreadable. */
+    private fun drawText(
         canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
+        text: String,
+        x: Float,
+        centerY: Float,
+        size: Float,
+        minSize: Float,
+        maxWidth: Float,
+        color: Int,
+        align: Paint.Align = Paint.Align.CENTER,
     ) {
-        val speedStr = "${snapshot.displaySpeed.roundToInt()} ${if (snapshot.isMetric) "km/h" else "mph"}"
-        val maxStr = if (snapshot.isCruiseSet) "  MAX ${snapshot.setSpeed.roundToInt()}" else ""
-        val text = if (snapshot.telemetryStale) "DATA PAUSED" else speedStr + maxStr
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(14f, 44f * scale)
+        textPaint.textSize = fitTextSize(text, size, minSize, maxWidth)
+        textPaint.textAlign = align
+        textPaint.color = color
+        // Rounding may leave a fitted text a hair too wide, which must not cost it its last digit.
+        canvas.drawText(ellipsizeText(text, maxWidth * 1.02f), x, centerY + textPaint.textSize * 0.35f, textPaint)
         textPaint.textAlign = Paint.Align.CENTER
-        val w = textPaint.measureText(text) + 42f * scale
-        val h = 70f * scale
-        val rect = RectF(
-            safeRect.centerX() - w / 2f,
-            safeRect.top + 22f * scale,
-            safeRect.centerX() + w / 2f,
-            safeRect.top + 22f * scale + h,
-        )
-        fillPaint.shader = null
-        fillPaint.color = 0xCC0D1118.toInt()
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, fillPaint)
-        textPaint.color = Color.WHITE
-        canvas.drawText(text, rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
     }
 
-    private fun drawHeaderHud(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-        showTelemetryBadges: Boolean,
-    ) {
-        val headerHeight = 300f * scale
-        val headerTop = safeRect.top
-        if (headerTop != cachedHeaderTop || headerHeight != cachedHeaderHeight || cachedHeaderShader == null) {
-            cachedHeaderTop = headerTop
-            cachedHeaderHeight = headerHeight
-            cachedHeaderShader = LinearGradient(
-                0f,
-                headerTop,
-                0f,
-                headerTop + headerHeight,
-                0x80000000.toInt(),
-                0x00000000,
-                Shader.TileMode.CLAMP,
-            )
-        }
-        fillPaint.shader = cachedHeaderShader
-        canvas.drawRect(safeRect.left, headerTop, safeRect.right, headerTop + headerHeight, fillPaint)
+    /** The first of [options] that fits without going below [minSize]; the last one if none does. */
+    private fun pickText(options: List<String>, minSize: Float, maxWidth: Float): String {
+        textPaint.textSize = minSize
+        return options.firstOrNull { textPaint.measureText(it) <= maxWidth } ?: options.last()
+    }
+
+    private fun fitTextSize(text: String, desiredPx: Float, minPx: Float, maxWidthPx: Float): Float {
+        textPaint.textSize = desiredPx
+        val measured = textPaint.measureText(text)
+        return if (measured > maxWidthPx) (desiredPx * maxWidthPx / measured).coerceAtLeast(min(minPx, desiredPx)) else desiredPx
+    }
+
+    /** Dark enough to read on top of the video, and a quiet panel next to it. */
+    private fun drawCard(canvas: Canvas, rect: RectF, u: Float, outline: Int = 0, radius: Float = 14f * u) {
         fillPaint.shader = null
+        fillPaint.color = if (RectF.intersects(rect, videoRect)) 0xB80B0E14.toInt() else 0xFF171C25.toInt()
+        canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        if (outline == 0) return
+        strokePaint.color = outline
+        strokePaint.strokeWidth = 2f * u
+        val half = strokePaint.strokeWidth / 2f
+        cardRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
+        canvas.drawRoundRect(cardRect, radius, radius, strokePaint)
+    }
 
-        val hasRoad = snapshot.hudSections.showRoadName && snapshot.roadName.isNotEmpty()
-        val cardinal = if (snapshot.hudSections.showCompass) snapshot.compassCardinal else ""
-        val showRoadTab = snapshot.hudLayout != HudLayout.MINIMAL && (hasRoad || cardinal.isNotEmpty())
-        if (showRoadTab) {
-            drawRoadNameTab(
-                canvas = canvas,
-                safeRect = safeRect,
-                scale = scale,
-                roadName = if (hasRoad) snapshot.roadName else "",
-                compassCardinal = cardinal,
-                bearingDeg = snapshot.gpsBearingDeg,
-            )
-        }
-
-        val boxTop = safeRect.top + 42f * scale
-        val boxLeft = safeRect.left + (if (isCompactTile) 28f else 48f) * scale
-        val boxW = (if (snapshot.isMetric) 200f else 178f) * scale
-        val boxH = 204f * scale
-        var leftEdgeAfterMax = boxLeft
-
-        // MAX / Set Speed Card + openpilot 1.0 Autospeed planned speed pill on top-left
-        if (snapshot.isCruiseAvailable) {
-            val boxRect = RectF(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
-            val corner = 34f * scale
-
-            fillPaint.color = 0xB3000000.toInt()
-            canvas.drawRoundRect(boxRect, corner, corner, fillPaint)
-
-            strokePaint.color = if (snapshot.legacyExperimental) 0xCCDA6F25.toInt() else 0x55FFFFFF
-            strokePaint.strokeWidth = max(2f, 6f * scale)
-            canvas.drawRoundRect(boxRect, corner, corner, strokePaint)
-
-            val labelColor = when {
-                !snapshot.isCruiseSet -> if (snapshot.isMadsLatOnly) COLOR_LAT_CYAN else if (snapshot.isMadsPaused) 0xFFFFB020.toInt() else 0xFFA6A6A6.toInt()
-                snapshot.legacyExperimental -> 0xFFFF9E40.toInt()
-                snapshot.isMadsLatOnly -> COLOR_LAT_CYAN
-                snapshot.isMadsPaused -> 0xFFFFB020.toInt()
-                snapshot.status == EngagementStatus.LONG_ONLY -> COLOR_LONG_PURPLE
-                snapshot.status == EngagementStatus.ENGAGED -> COLOR_ENGAGED
-                snapshot.status == EngagementStatus.OVERRIDE -> 0xFFDA6F25.toInt()
-                else -> COLOR_DISENGAGED
-            }
-            val topLabel = when {
-                snapshot.isMadsLatOnly && snapshot.hudSections.showSunnypilotHud -> "MADS"
-                snapshot.hasActiveReducedTarget -> "TGT"
-                snapshot.legacyExperimental -> "EXP"
-                else -> "MAX"
-            }
-
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = typefaceBold
-            textPaint.color = labelColor
-            textPaint.textSize = max(14f, 40f * scale)
-            canvas.drawText(topLabel, boxRect.centerX(), boxRect.top + boxH * 0.34f, textPaint)
-
-            textPaint.color = if (snapshot.isCruiseSet) Color.WHITE else 0xFF727272.toInt()
-            textPaint.textSize = max(22f, 88f * scale)
-            val setText = if (snapshot.isCruiseSet) "${snapshot.setSpeed.roundToInt()}" else "–"
-            canvas.drawText(setText, boxRect.centerX(), boxRect.top + boxH * 0.78f, textPaint)
-
-            var headerPillBottom = boxRect.bottom
-            snapshot.autospeedTargetDisplay?.let { targetVal ->
-                val autoText = "AUTO $targetVal"
-                val pillTop = headerPillBottom + 12f * scale
-                val pillH = 50f * scale
-                val pillAccent = if (!snapshot.allowThrottle) 0xFFFF9E40.toInt() else COLOR_LAT_CYAN
-                textPaint.textAlign = Paint.Align.CENTER
-                textPaint.typeface = typefaceBold
-                textPaint.textSize = max(11f, 30f * scale)
-                val pillW = max(boxW, textPaint.measureText(autoText) + 32f * scale)
-                val pillRect = RectF(
-                    boxRect.centerX() - pillW / 2f,
-                    pillTop,
-                    boxRect.centerX() + pillW / 2f,
-                    pillTop + pillH,
-                )
-                fillPaint.shader = null
-                fillPaint.color = 0xCC000000.toInt()
-                canvas.drawRoundRect(pillRect, pillH * 0.45f, pillH * 0.45f, fillPaint)
-                strokePaint.color = pillAccent
-                strokePaint.strokeWidth = max(1.5f, 3f * scale)
-                canvas.drawRoundRect(pillRect, pillH * 0.45f, pillH * 0.45f, strokePaint)
-                textPaint.color = pillAccent
-                canvas.drawText(
-                    autoText,
-                    pillRect.centerX(),
-                    pillRect.centerY() + textPaint.textSize * 0.35f,
-                    textPaint,
-                )
-                headerPillBottom = pillRect.bottom
-            }
-            if (snapshot.hudSections.showSunnypilotHud && snapshot.sunnypilotDetected && snapshot.hudLayout != HudLayout.MINIMAL) {
-                drawSunnypilotHeaderPills(canvas, boxRect.centerX(), boxW, headerPillBottom + 10f * scale, scale, snapshot)
-            }
-            leftEdgeAfterMax = boxRect.right + 18f * scale
-        }
-
-        // Regional Speed Limit Sign + ahead chip (stacked below MAX on compact Coolwalk tiles)
-        if (snapshot.hudSections.showSpeedLimit &&
-            snapshot.speedLimitStyle != SpeedLimitStyle.OFF &&
-            snapshot.activeSpeedLimitMs != null
-        ) {
-            if (isCompactTile && snapshot.isCruiseAvailable) {
-                val stackedTop = boxTop + boxH + (if (snapshot.autospeedTargetDisplay != null) 74f else 14f) * scale
-                drawSpeedLimitSign(canvas, boxLeft, stackedTop, 148f * scale, scale, snapshot)
-            } else {
-                drawSpeedLimitSign(canvas, leftEdgeAfterMax, boxTop, boxH, scale, snapshot)
-            }
-        }
-
-        // Centered current speed + unit (shifted slightly down when Road Name Tab hangs from top)
-        val speedOffsetY = if (showRoadTab) 18f * scale else 0f
-        val speedText = "${snapshot.displaySpeed.roundToInt()}"
-        val unitText = if (snapshot.isMetric) "km/h" else "mph"
-        textPaint.textAlign = Paint.Align.CENTER
+    /** A pill around the widest of [options] that fits, centred in [bounds]. */
+    private fun drawPill(
+        canvas: Canvas,
+        bounds: RectF,
+        options: List<String>,
+        size: Float,
+        minSize: Float,
+        color: Int,
+        outline: Int = color,
+    ) {
+        val pad = bounds.height() * 0.42f
         textPaint.typeface = typefaceBold
-        textPaint.color = Color.WHITE
-        textPaint.textSize = max(36f, 172f * scale)
-        canvas.drawText(speedText, safeRect.centerX(), safeRect.top + 178f * scale + speedOffsetY, textPaint)
+        val text = pickText(options, minSize, bounds.width() - 2 * pad)
+        textPaint.textSize = fitTextSize(text, size, minSize, bounds.width() - 2 * pad)
+        val w = min(bounds.width(), textPaint.measureText(text) + 2 * pad)
+        pillRect.set(bounds.centerX() - w / 2f, bounds.top, bounds.centerX() + w / 2f, bounds.bottom)
+        drawCard(canvas, pillRect, size / 22f, outline, radius = bounds.height() / 2f)
+        drawText(canvas, text, pillRect.centerX(), pillRect.centerY(), size, minSize, bounds.width() - 2 * pad, color)
+    }
 
+    private fun drawSpeed(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        if (RectF.intersects(rect, videoRect)) drawCard(canvas, rect, u)
+        val unitSize = max(HudLayoutPlan.SUPPORT_TEXT * u, rect.height() * 0.24f)
+        val numberH = rect.height() - unitSize * 1.05f - 8f * u
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = 100f
+        // Sized for three digits, so the number does not jump at 100.
+        val size = min(numberH / 0.72f, (rect.width() - 16f * u) / textPaint.measureText("000") * 100f)
+        val top = rect.top + (rect.height() - size * 0.72f - unitSize * 1.05f) / 2f
+        textPaint.textSize = size
+        textPaint.color = Color.WHITE
+        textPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("${snapshot.displaySpeed.roundToInt()}", rect.centerX(), top + size * 0.72f, textPaint)
         textPaint.typeface = typefaceNormal
-        textPaint.color = 0xCCFFFFFF.toInt()
-        textPaint.textSize = max(14f, 58f * scale)
-        canvas.drawText(unitText, safeRect.centerX(), safeRect.top + 242f * scale + speedOffsetY, textPaint)
-
-        // Top-right steering wheel + telemetry & status pills + recording badge
-        if (snapshot.isConnected || snapshot.phase == ConnectionPhase.DEMO_SIMULATION) {
-            val topRightBottom = if (showTelemetryBadges && snapshot.hudLayout != HudLayout.MINIMAL) {
-                drawTelemetryPills(canvas, safeRect, scale, snapshot)
-            } else {
-                val r = 34f * scale
-                drawSteeringWheel(
-                    canvas = canvas,
-                    cx = safeRect.right - (if (isCompactTile) 26f else 42f) * scale - r,
-                    cy = safeRect.top + 40f * scale + r,
-                    radius = r,
-                    scale = scale,
-                    angleDeg = snapshot.steeringAngleDeg.toFloat(),
-                    color = steeringWheelColor(snapshot),
-                )
-                safeRect.top + 40f * scale + r * 2f
-            }
-            if (snapshot.isRecording) {
-                drawRecordingBadge(canvas, safeRect.right - (if (isCompactTile) 26f else 42f) * scale, topRightBottom + 12f * scale, scale, snapshot.recordingDurationSec)
-            }
-        }
-    }
-
-    private fun drawRoadNameTab(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        roadName: String,
-        compassCardinal: String,
-        bearingDeg: Double,
-    ) {
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(11f, 30f * scale)
-        val maxW = safeRect.width() * 0.44f
-        val padH = 26f * scale
-        val tabH = 48f * scale
-
-        val prefix = when {
-            compassCardinal.isNotEmpty() && roadName.isNotEmpty() -> "$compassCardinal \u00B7 "
-            compassCardinal.isNotEmpty() -> compassCardinal
-            else -> ""
-        }
-        val suffix = when {
-            roadName.isNotEmpty() -> roadName
-            compassCardinal.isNotEmpty() -> " ${(((bearingDeg % 360.0) + 360.0) % 360.0).roundToInt()}\u00B0"
-            else -> ""
-        }
-
-        val prefixW = if (prefix.isNotEmpty()) textPaint.measureText(prefix) else 0f
-        val maxSuffixW = (maxW - padH * 1.6f - prefixW).coerceAtLeast(40f * scale)
-        val clippedSuffix = if (suffix.isNotEmpty()) ellipsizeText(suffix, maxSuffixW) else ""
-        val suffixW = if (clippedSuffix.isNotEmpty()) textPaint.measureText(clippedSuffix) else 0f
-        val contentW = prefixW + suffixW
-        val tabW = (contentW + padH * 2f).coerceIn(180f * scale, maxW)
-
-        val rect = RectF(
-            safeRect.centerX() - tabW / 2f,
-            safeRect.top + 10f * scale,
-            safeRect.centerX() + tabW / 2f,
-            safeRect.top + 10f * scale + tabH,
+        val unitText = if (snapshot.isMetric) "km/h" else "mph"
+        drawText(
+            canvas, unitText, rect.centerX(), top + size * 0.72f + unitSize * 0.62f, unitSize, plan.minSupport, rect.width(), 0xCCFFFFFF.toInt(),
         )
-        fillPaint.shader = null
-        fillPaint.color = 0xAA0D1118.toInt()
-        canvas.drawRoundRect(rect, 14f * scale, 14f * scale, fillPaint)
-        strokePaint.color = 0x33FFFFFF
-        strokePaint.strokeWidth = max(1f, 2f * scale)
-        canvas.drawRoundRect(rect, 14f * scale, 14f * scale, strokePaint)
-
-        val textY = rect.centerY() + textPaint.textSize * 0.35f
-        val startX = rect.centerX() - contentW * 0.5f
-        textPaint.textAlign = Paint.Align.LEFT
-        if (prefix.isNotEmpty()) {
-            textPaint.color = COLOR_LAT_CYAN
-            canvas.drawText(prefix, startX, textY, textPaint)
-        }
-        if (clippedSuffix.isNotEmpty()) {
-            textPaint.color = 0xEAFFFFFF.toInt()
-            canvas.drawText(clippedSuffix, startX + prefixW, textY, textPaint)
-        }
-        textPaint.textAlign = Paint.Align.CENTER
     }
 
-    private fun drawSpeedLimitSign(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        height: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val limitMs = snapshot.activeSpeedLimitMs ?: return
-        val conv = snapshot.speedConv
-        val valNum = (limitMs * conv).roundToInt()
-        val valText = "$valNum"
+    /** Set speed and speed limit next to each other, or below each other in a narrow place. */
+    private fun drawLimits(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val gap = 8f * plan.unit
+        val showSet = snapshot.isCruiseAvailable
+        val showLimit = showsLimit(snapshot)
+        val bounds = RectF(rect)
+        if (!showSet || !showLimit) {
+            val w = min(bounds.width(), bounds.height() * 1.1f)
+            val one = RectF(bounds.centerX() - w / 2f, bounds.top, bounds.centerX() + w / 2f, bounds.bottom)
+            if (showSet) drawSetSpeed(canvas, one, plan, snapshot) else drawSpeedLimitSign(canvas, one, plan, snapshot)
+            return
+        }
+        if (bounds.width() >= bounds.height()) {
+            val w = min((bounds.width() - gap) / 2f, bounds.height() * 1.1f)
+            val left = bounds.centerX() - w - gap / 2f
+            drawSetSpeed(canvas, RectF(left, bounds.top, left + w, bounds.bottom), plan, snapshot)
+            drawSpeedLimitSign(canvas, RectF(left + w + gap, bounds.top, left + 2 * w + gap, bounds.bottom), plan, snapshot)
+        } else {
+            val h = (bounds.height() - gap) / 2f
+            val w = min(bounds.width(), h * 1.1f)
+            val left = bounds.centerX() - w / 2f
+            drawSetSpeed(canvas, RectF(left, bounds.top, left + w, bounds.top + h), plan, snapshot)
+            drawSpeedLimitSign(canvas, RectF(left, bounds.bottom - h, left + w, bounds.bottom), plan, snapshot)
+        }
+    }
 
-        val resolvedStyle = if (snapshot.speedLimitStyle == SpeedLimitStyle.AUTO) {
+    private fun drawSetSpeed(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        drawCard(canvas, rect, u, outline = if (snapshot.legacyExperimental) 0xCCDA6F25.toInt() else 0x55FFFFFF)
+        val labelColor = when {
+            !snapshot.isCruiseSet -> if (snapshot.isMadsLatOnly) COLOR_LAT_CYAN else if (snapshot.isMadsPaused) 0xFFFFB020.toInt() else 0xFFA6A6A6.toInt()
+            snapshot.legacyExperimental -> 0xFFFF9E40.toInt()
+            snapshot.isMadsLatOnly -> COLOR_LAT_CYAN
+            snapshot.isMadsPaused -> 0xFFFFB020.toInt()
+            snapshot.status == EngagementStatus.LONG_ONLY -> COLOR_LONG_PURPLE
+            snapshot.status == EngagementStatus.ENGAGED -> COLOR_ENGAGED
+            snapshot.status == EngagementStatus.OVERRIDE -> 0xFFDA6F25.toInt()
+            else -> COLOR_DISENGAGED
+        }
+        val label = when {
+            snapshot.isMadsLatOnly && snapshot.hudSections.showSunnypilotHud -> "MADS"
+            snapshot.hasActiveReducedTarget -> "TGT"
+            snapshot.legacyExperimental -> "EXP"
+            else -> "MAX"
+        }
+        val number = if (snapshot.isCruiseSet) "${snapshot.setSpeed.roundToInt()}" else "–"
+        drawLabelledNumber(canvas, rect, plan, listOf(label), number, labelColor, if (snapshot.isCruiseSet) Color.WHITE else 0xFF727272.toInt())
+    }
+
+    /** Label lines above a number, which gets the rest of the height. */
+    private fun drawLabelledNumber(
+        canvas: Canvas,
+        rect: RectF,
+        plan: HudLayoutPlan,
+        label: List<String>,
+        number: String,
+        labelColor: Int,
+        numberColor: Int,
+    ) {
+        val u = plan.unit
+        val inside = rect.width() - 12f * u
+        val labelSize = max(HudLayoutPlan.SUPPORT_TEXT * u, rect.height() * 0.26f / label.size)
+        textPaint.typeface = typefaceBold
+        var y = rect.top + 6f * u + labelSize * 0.45f
+        for (line in label) {
+            drawText(canvas, line, rect.centerX(), y, labelSize, plan.minSupport, inside, labelColor)
+            y += labelSize * 0.88f
+        }
+        val top = y - labelSize * 0.40f
+        val numberH = rect.bottom - 8f * u - top
+        drawText(canvas, number, rect.centerX(), top + numberH / 2f, numberH / 0.74f, plan.minSupport, inside, numberColor)
+    }
+
+    private fun drawSpeedLimitSign(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val limitMs = snapshot.activeSpeedLimitMs ?: return
+        val u = plan.unit
+        val value = "${(limitMs * snapshot.speedConv).roundToInt()}"
+        val style = if (snapshot.speedLimitStyle == SpeedLimitStyle.AUTO) {
             if (snapshot.isMetric) SpeedLimitStyle.VIENNA_EU else SpeedLimitStyle.MUTCD_US
         } else {
             snapshot.speedLimitStyle
         }
-
-        val preActive = snapshot.speedLimitAssistState == "preActive"
-        val pulseAlpha = if (preActive) {
+        val alpha = if (snapshot.speedLimitAssistState == "preActive") {
             val phase = (timeProvider() % 1000L) / 1000.0
             if (phase < 0.75) 255 else (255.0 * exp(-(phase - 0.75) / 0.05)).roundToInt().coerceIn(80, 255)
         } else {
             255
         }
-
-        val signColor = when {
+        fun faded(color: Int) = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+        val numberColor = when {
             snapshot.isOverspeed -> 0xFFD92B2B.toInt()
-            !snapshot.speedLimitValid -> 0xFF7B8580.toInt()
+            !snapshot.speedLimitValid -> 0xFF5F6864.toInt()
             else -> 0xFF14161A.toInt()
         }
-
-        val signW = if (resolvedStyle == SpeedLimitStyle.VIENNA_EU) height else 166f * scale
-        val signRect = RectF(left, top, left + signW, top + height)
-
-        if (resolvedStyle == SpeedLimitStyle.VIENNA_EU) {
-            val cx = signRect.centerX()
-            val cy = signRect.centerY()
-            val r = height * 0.48f
-            fillPaint.shader = null
-            fillPaint.color = Color.argb(pulseAlpha, 255, 255, 255)
-            canvas.drawCircle(cx, cy, r, fillPaint)
-            strokePaint.color = Color.argb(pulseAlpha, 217, 43, 43)
-            strokePaint.strokeWidth = max(4f, 18f * scale)
-            canvas.drawCircle(cx, cy, r - strokePaint.strokeWidth * 0.5f, strokePaint)
-
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = typefaceBold
-            textPaint.color = Color.argb(pulseAlpha, Color.red(signColor), Color.green(signColor), Color.blue(signColor))
-            textPaint.textSize = max(20f, 78f * scale)
-            canvas.drawText(valText, cx, cy + textPaint.textSize * 0.35f, textPaint)
-        } else {
-            val corner = 24f * scale
-            fillPaint.shader = null
-            fillPaint.color = Color.argb(pulseAlpha, 246, 248, 250)
-            canvas.drawRoundRect(signRect, corner, corner, fillPaint)
-
-            val innerRect = RectF(signRect).apply { inset(8f * scale, 8f * scale) }
-            strokePaint.color = Color.argb(pulseAlpha, 20, 22, 26)
-            strokePaint.strokeWidth = max(1.5f, 4f * scale)
-            canvas.drawRoundRect(innerRect, corner * 0.72f, corner * 0.72f, strokePaint)
-
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = typefaceBold
-            textPaint.color = Color.argb(pulseAlpha, 20, 22, 26)
-            if (resolvedStyle == SpeedLimitStyle.CANADA_MAX) {
-                textPaint.textSize = max(10f, 24f * scale)
-                canvas.drawText("MAXIMUM", signRect.centerX(), signRect.top + height * 0.27f, textPaint)
-            } else {
-                textPaint.textSize = max(9f, 22f * scale)
-                canvas.drawText("SPEED", signRect.centerX(), signRect.top + height * 0.21f, textPaint)
-                canvas.drawText("LIMIT", signRect.centerX(), signRect.top + height * 0.34f, textPaint)
-            }
-
-            textPaint.color = Color.argb(pulseAlpha, Color.red(signColor), Color.green(signColor), Color.blue(signColor))
-            textPaint.textSize = max(22f, 84f * scale)
-            canvas.drawText(valText, signRect.centerX(), signRect.top + height * 0.80f, textPaint)
-        }
-
-        // Offset micro-badge
-        val offsetConverted = (snapshot.speedLimitOffsetMs * conv).roundToInt()
-        if (offsetConverted != 0) {
-            val badgeText = if (offsetConverted > 0) "+$offsetConverted" else "$offsetConverted"
-            textPaint.textSize = max(9f, 22f * scale)
-            textPaint.typeface = typefaceBold
-            val bw = max(46f * scale, textPaint.measureText(badgeText) + 16f * scale)
-            val bh = 34f * scale
-            val badgeRect = RectF(signRect.right - bw * 0.75f, signRect.bottom - bh * 0.75f, signRect.right + bw * 0.25f, signRect.bottom + bh * 0.25f)
-            fillPaint.color = 0xEE182230.toInt()
-            canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, fillPaint)
-            strokePaint.color = COLOR_LAT_CYAN
-            strokePaint.strokeWidth = max(1.2f, 2f * scale)
-            canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, strokePaint)
-            textPaint.color = COLOR_LAT_CYAN
-            textPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText(badgeText, badgeRect.centerX(), badgeRect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        }
-
-        // Upcoming limit chip underneath
-        if (snapshot.speedLimitAheadValid && snapshot.speedLimitAheadMs > 0.0 && snapshot.speedLimitAheadDistanceM > 0.0) {
-            val nextLimit = (snapshot.speedLimitAheadMs * conv).roundToInt()
-            val nextDist = formatDistanceShort(snapshot.speedLimitAheadDistanceM, snapshot.isMetric)
-            val chipText = "$nextLimit \u00B7 $nextDist"
-            textPaint.textSize = max(9f, 24f * scale)
-            textPaint.typeface = typefaceBold
-            val chipW = max(signW, textPaint.measureText(chipText) + 22f * scale)
-            val chipH = 42f * scale
-            val chipRect = RectF(
-                signRect.centerX() - chipW / 2f,
-                signRect.bottom + 12f * scale,
-                signRect.centerX() + chipW / 2f,
-                signRect.bottom + 12f * scale + chipH,
-            )
-            fillPaint.color = 0xCC12161E.toInt()
-            canvas.drawRoundRect(chipRect, chipH * 0.45f, chipH * 0.45f, fillPaint)
-            strokePaint.color = 0x66FFFFFF
-            strokePaint.strokeWidth = max(1f, 2f * scale)
-            canvas.drawRoundRect(chipRect, chipH * 0.45f, chipH * 0.45f, strokePaint)
-            textPaint.color = 0xFFE8EEF2.toInt()
-            canvas.drawText(chipText, chipRect.centerX(), chipRect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        }
-    }
-
-    private fun sunnypilotHeaderPillReserve(snapshot: OpenpilotUiSnapshot): Float {
-        if (!snapshot.hudSections.showSunnypilotHud || !snapshot.sunnypilotDetected || snapshot.hudLayout == HudLayout.MINIMAL) {
-            return 0f
-        }
-        val hasPill = snapshot.madsEnabled || snapshot.scc.visionActive || snapshot.scc.mapActive ||
-            (snapshot.icbm.available && snapshot.icbm.state != "inactive")
-        return if (hasPill) 54f else 0f
-    }
-
-    private fun drawSunnypilotHeaderPills(
-        canvas: Canvas,
-        centerX: Float,
-        boxW: Float,
-        topY: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val pills = ArrayList<Pair<String, Int>>(2)
-        when {
-            snapshot.isMadsLatOnly -> pills.add("MADS" to COLOR_LAT_CYAN)
-            snapshot.isMadsPaused -> pills.add("MADS \u00B7 PAUSED" to 0xFFFFB020.toInt())
-            snapshot.madsEnabled && snapshot.isEngaged -> pills.add("MADS \u00B7 READY" to 0xFF4DD0E1.toInt())
-            snapshot.madsEnabled -> pills.add("MADS \u00B7 STBY" to 0xFF8A949E.toInt())
-        }
-        when {
-            snapshot.scc.visionActive -> {
-                val tgt = snapshot.scc.visionTargetKph?.let {
-                    val v = if (snapshot.isMetric) it else it * KM_TO_MILE
-                    " ${v.roundToInt()}"
-                }.orEmpty()
-                pills.add("SCC-V$tgt" to COLOR_LAT_CYAN)
-            }
-            snapshot.scc.mapActive -> {
-                val tgt = snapshot.scc.mapTargetKph?.let {
-                    val v = if (snapshot.isMetric) it else it * KM_TO_MILE
-                    " ${v.roundToInt()}"
-                }.orEmpty()
-                pills.add("SCC-M$tgt" to 0xFFB388FF.toInt())
-            }
-            snapshot.icbm.available && snapshot.icbm.state != "inactive" -> {
-                pills.add("ICBM \u00B7 ${snapshot.icbm.state.uppercase(Locale.US)}" to COLOR_ENGAGED)
-            }
-        }
-        if (pills.isEmpty()) return
-
-        val pillH = 40f * scale
-        val gap = 8f * scale
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textPaint.textSize = max(9.5f, 22f * scale)
-        val widths = pills.map { max(boxW * 0.48f, textPaint.measureText(it.first) + 22f * scale) }
-        val totalW = widths.sum() + gap * (pills.size - 1)
-        var x = max(centerX - boxW * 0.5f, centerX - totalW * 0.5f)
-        for ((idx, item) in pills.withIndex()) {
-            val w = widths[idx]
-            val rect = RectF(x, topY, x + w, topY + pillH)
-            fillPaint.shader = null
-            fillPaint.color = 0xCC0B1018.toInt()
-            canvas.drawRoundRect(rect, pillH * 0.45f, pillH * 0.45f, fillPaint)
-            strokePaint.color = item.second
-            strokePaint.strokeWidth = max(1.2f, 2.4f * scale)
-            canvas.drawRoundRect(rect, pillH * 0.45f, pillH * 0.45f, strokePaint)
-            textPaint.color = item.second
-            canvas.drawText(item.first, rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-            x += w + gap
-        }
-    }
-
-    private fun drawNavTurnBanner(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val left = safeRect.left + (if (isCompactTile) 28f else 48f) * scale
-        val speedLimitShown = snapshot.hudSections.showSpeedLimit &&
-            snapshot.speedLimitStyle != SpeedLimitStyle.OFF &&
-            snapshot.activeSpeedLimitMs != null
-        val stackedLimitHeight = if (isCompactTile && snapshot.isCruiseAvailable && speedLimitShown) {
-            162f + (if (snapshot.speedLimitAheadValid && snapshot.speedLimitAheadMs > 0.0) 56f else 0f)
-        } else {
-            0f
-        }
-        val baseOffset = if (snapshot.autospeedTargetDisplay != null || (!isCompactTile && snapshot.speedLimitAheadValid)) 318f else 264f
-        val top = safeRect.top + (baseOffset + stackedLimitHeight + sunnypilotHeaderPillReserve(snapshot)) * scale
-        val bannerW = min(360f * scale, safeRect.width() * 0.46f)
-        val bannerH = if (snapshot.navLanes.isNotEmpty()) 134f * scale else 104f * scale
-        val rect = RectF(left, top, left + bannerW, top + bannerH)
-        val corner = 22f * scale
-
         fillPaint.shader = null
-        fillPaint.color = 0xD80D141F.toInt()
-        canvas.drawRoundRect(rect, corner, corner, fillPaint)
-        strokePaint.color = 0x9900E5FF.toInt()
-        strokePaint.strokeWidth = max(1.5f, 3f * scale)
-        canvas.drawRoundRect(rect, corner, corner, strokePaint)
-
-        // Maneuver glyph on left
-        val glyphCx = rect.left + 46f * scale
-        val glyphCy = rect.top + 48f * scale
-        drawManeuverGlyph(canvas, glyphCx, glyphCy, 24f * scale, snapshot.navManeuverType, snapshot.navManeuverModifier)
-
-        // Distance & street text
-        val textLeft = rect.left + 86f * scale
-        val maxTextW = rect.right - textLeft - 16f * scale
-        textPaint.textAlign = Paint.Align.LEFT
         textPaint.typeface = typefaceBold
-        textPaint.color = COLOR_LAT_CYAN
-        textPaint.textSize = max(12f, 32f * scale)
-        val distText = formatDistanceShort(snapshot.navManeuverDistanceM, snapshot.isMetric)
-        val etaText = if (snapshot.navTimeRemainingS > 30.0) {
-            " \u00B7 ${(snapshot.navTimeRemainingS / 60.0).roundToInt()} min"
+        if (style == SpeedLimitStyle.VIENNA_EU) {
+            val r = min(rect.width(), rect.height()) / 2f
+            fillPaint.color = faded(Color.WHITE)
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r, fillPaint)
+            strokePaint.color = faded(0xFFD92B2B.toInt())
+            strokePaint.strokeWidth = r * 0.18f
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r * 0.91f, strokePaint)
+            drawText(canvas, value, rect.centerX(), rect.centerY(), r * 0.95f, plan.minSupport, r * 1.5f, faded(numberColor))
+            return
+        }
+        val corner = 12f * u
+        fillPaint.color = faded(0xFFF6F8FA.toInt())
+        canvas.drawRoundRect(rect, corner, corner, fillPaint)
+        strokePaint.color = faded(0xFF14161A.toInt())
+        strokePaint.strokeWidth = 2f * u
+        cardRect.set(rect.left + 3f * u, rect.top + 3f * u, rect.right - 3f * u, rect.bottom - 3f * u)
+        canvas.drawRoundRect(cardRect, corner * 0.75f, corner * 0.75f, strokePaint)
+        val label = if (style == SpeedLimitStyle.CANADA_MAX) {
+            listOf(pickText(listOf("MAXIMUM", "MAX"), plan.minSupport, rect.width() - 12f * u))
         } else {
-            ""
+            // The full wording only where it stays readable.
+            val roomy = rect.height() >= 112f * u && pickText(listOf("SPEED", ""), plan.minSupport, rect.width() - 12f * u).isNotEmpty()
+            if (roomy) listOf("SPEED", "LIMIT") else listOf("LIMIT")
         }
-        canvas.drawText("$distText$etaText", textLeft, rect.top + 38f * scale, textPaint)
+        drawLabelledNumber(canvas, rect, plan, label, value, faded(0xFF14161A.toInt()), faded(numberColor))
+    }
 
-        val primary = snapshot.navPrimary.ifEmpty { snapshot.navSecondary }
-        if (primary.isNotEmpty()) {
-            textPaint.color = Color.WHITE
-            textPaint.textSize = max(11f, 27f * scale)
-            canvas.drawText(ellipsizeText(primary, maxTextW), textLeft, rect.top + 72f * scale, textPaint)
+    /** Short facts next to the limits, most important first. What does not fit is left out. */
+    private fun notes(snapshot: OpenpilotUiSnapshot): List<Pair<String, Int>> {
+        val notes = ArrayList<Pair<String, Int>>(5)
+        if (snapshot.isRecording) {
+            val dot = if ((timeProvider() / 500L) % 2L == 0L) 0xFFFF5252.toInt() else 0xCCFF8A80.toInt()
+            notes += String.format(Locale.US, "\u25CF REC %02d:%02d", snapshot.recordingDurationSec / 60, snapshot.recordingDurationSec % 60) to dot
         }
+        snapshot.autospeedTargetDisplay?.let {
+            notes += "AUTO $it" to if (!snapshot.allowThrottle) 0xFFFF9E40.toInt() else COLOR_LAT_CYAN
+        }
+        if (showsLimit(snapshot)) {
+            if (snapshot.speedLimitAheadValid && snapshot.speedLimitAheadMs > 0.0 && snapshot.speedLimitAheadDistanceM > 0.0) {
+                val next = (snapshot.speedLimitAheadMs * snapshot.speedConv).roundToInt()
+                notes += "$next in ${formatDistanceShort(snapshot.speedLimitAheadDistanceM, snapshot.isMetric)}" to 0xFFE8EEF2.toInt()
+            }
+            val offset = (snapshot.speedLimitOffsetMs * snapshot.speedConv).roundToInt()
+            if (offset != 0) notes += "LIMIT ${if (offset > 0) "+" else ""}$offset" to COLOR_LAT_CYAN
+        }
+        if (snapshot.hudSections.showSunnypilotHud && snapshot.sunnypilotDetected) addSunnypilotNotes(notes, snapshot)
+        return notes
+    }
 
-        if (snapshot.navLanes.isNotEmpty()) {
-            drawNavLaneRow(canvas, textLeft, rect.top + 88f * scale, scale, snapshot.navLanes)
+    private fun addSunnypilotNotes(notes: MutableList<Pair<String, Int>>, snapshot: OpenpilotUiSnapshot) {
+        fun speed(kph: Double?) = kph?.let { " ${(if (snapshot.isMetric) it else it * KM_TO_MILE).roundToInt()}" }.orEmpty()
+        when {
+            snapshot.scc.visionActive -> notes += "SCC-V${speed(snapshot.scc.visionTargetKph)}" to COLOR_LAT_CYAN
+            snapshot.scc.mapActive -> notes += "SCC-M${speed(snapshot.scc.mapTargetKph)}" to 0xFFB388FF.toInt()
+            snapshot.icbm.available && snapshot.icbm.state != "inactive" ->
+                notes += "ICBM \u00B7 ${snapshot.icbm.state.uppercase(Locale.US)}" to COLOR_ENGAGED
+        }
+        when {
+            snapshot.isMadsLatOnly -> notes += "MADS" to COLOR_LAT_CYAN
+            snapshot.isMadsPaused -> notes += "MADS \u00B7 PAUSED" to 0xFFFFB020.toInt()
+            snapshot.madsEnabled && snapshot.isEngaged -> notes += "MADS \u00B7 READY" to 0xFF4DD0E1.toInt()
+            snapshot.madsEnabled -> notes += "MADS \u00B7 STBY" to 0xFF8A949E.toInt()
+        }
+    }
+
+    private fun drawNotes(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot, notes: List<Pair<String, Int>>) {
+        val bounds = RectF(rect)
+        val h = 32f * plan.unit
+        val gap = 8f * plan.unit
+        val size = HudLayoutPlan.DETAIL_TEXT * plan.unit
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = size
+        val widths = notes.map { min(textPaint.measureText(it.first) + 2 * h * 0.42f + 1f, bounds.width()) }
+        val overVideo = RectF.intersects(bounds, videoRect)
+        var first = 0
+        var y = bounds.top
+        while (first < notes.size && y + h <= bounds.bottom + 0.5f) {
+            var end = first + 1
+            var rowW = widths[first]
+            while (end < notes.size && rowW + gap + widths[end] <= bounds.width()) rowW += gap + widths[end++]
+            var x = when {
+                !overVideo -> bounds.centerX() - rowW / 2f
+                snapshot.driverSide == DriverSide.RIGHT -> bounds.right - rowW
+                else -> bounds.left
+            }
+            for (i in first until end) {
+                noteRect.set(x, y, x + widths[i], y + h)
+                drawPill(canvas, noteRect, listOf(notes[i].first), size, plan.minDetail, notes[i].second)
+                x += widths[i] + gap
+            }
+            first = end
+            y += h + gap
+        }
+    }
+
+    private fun drawStatus(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val (labels, accent) = when {
+            snapshot.isLongOnly -> listOf("LONG ONLY") to COLOR_LONG_PURPLE
+            snapshot.isMadsLatOnly -> listOf("MADS") to COLOR_LAT_CYAN
+            snapshot.isStockAccLong -> listOf("STEER") to COLOR_LAT_CYAN
+            snapshot.status == EngagementStatus.ENGAGED && snapshot.autospeedActive -> listOf("AUTO 1.0", "AUTO") to COLOR_ENGAGED
+            snapshot.status == EngagementStatus.ENGAGED -> listOf("ENGAGED", "ON") to COLOR_ENGAGED
+            snapshot.status == EngagementStatus.OVERRIDE -> when {
+                snapshot.gasPressed -> listOf("OVERRIDE \u2022 GAS", "OVERRIDE", "GAS") to 0xFFDA6F25.toInt()
+                snapshot.brakePressed -> listOf("OVERRIDE \u2022 BRK", "OVERRIDE", "BRAKE") to 0xFFFF5252.toInt()
+                else -> listOf("OVERRIDE") to 0xFFDA6F25.toInt()
+            }
+            else -> listOf("STANDBY", "OFF") to COLOR_DISENGAGED
+        }
+        val u = plan.unit
+        val bounds = RectF(rect)
+        val h = bounds.height()
+        // Wheel and label sit together in the middle of a wide place.
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = 26f * u
+        val gap = 8f * u
+        val labelW = min(textPaint.measureText(labels.first()) + h * 0.84f, bounds.width() - h - gap)
+        val left = bounds.centerX() - (h + gap + labelW) / 2f
+        drawSteeringWheel(canvas, left + h / 2f, bounds.centerY(), h / 2f - 1.5f * u, u, snapshot.steeringAngleDeg.toFloat(), steeringWheelColor(snapshot))
+        noteRect.set(left + h + gap, bounds.top, left + h + gap + labelW, bounds.bottom)
+        drawPill(canvas, noteRect, labels, 26f * u, plan.minSupport, accent)
+    }
+
+    /** Heading and road name, as far as there are any. */
+    private fun roadText(snapshot: OpenpilotUiSnapshot): Pair<String, String> {
+        val road = if (snapshot.hudSections.showRoadName) snapshot.roadName else ""
+        val compass = if (snapshot.hudSections.showCompass) snapshot.compassCardinal else ""
+        val degrees = (((snapshot.gpsBearingDeg % 360.0) + 360.0) % 360.0)
+        return when {
+            compass.isEmpty() -> "" to road
+            road.isEmpty() -> compass to "${degrees.roundToInt()}\u00B0"
+            else -> compass to road
+        }
+    }
+
+    private fun drawRoadName(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        val (compass, road) = roadText(snapshot)
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = 20f * u
+        val prefix = if (compass.isEmpty()) "" else "$compass \u00B7 "
+        val prefixW = textPaint.measureText(prefix)
+        val pad = 14f * u
+        val name = ellipsizeText(road, rect.width() - 2 * pad - prefixW)
+        val w = prefixW + textPaint.measureText(name) + 2 * pad
+        noteRect.set(rect.centerX() - w / 2f, rect.top, rect.centerX() + w / 2f, rect.bottom)
+        drawCard(canvas, noteRect, u, outline = 0x33FFFFFF)
+        val y = noteRect.centerY() + textPaint.textSize * 0.35f
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = COLOR_LAT_CYAN
+        canvas.drawText(prefix, noteRect.left + pad, y, textPaint)
+        textPaint.color = 0xEAFFFFFF.toInt()
+        canvas.drawText(name, noteRect.left + pad + prefixW, y, textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+    }
+
+    private fun drawNavigation(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        drawCard(canvas, rect, u, outline = 0x9900E5FF.toInt())
+        val lanesH = if (snapshot.navLanes.isNotEmpty() && rect.height() >= HudLayoutPlan.NAV_LANES_H * u - 0.5f) 36f * u else 0f
+        val mainH = rect.height() - lanesH
+        val r = min(mainH * 0.34f, 30f * u)
+        val glyphX = rect.left + 14f * u + r
+        fillPaint.shader = null
+        drawManeuverGlyph(canvas, glyphX, rect.top + mainH / 2f, r, snapshot.navManeuverType, snapshot.navManeuverModifier)
+
+        val left = glyphX + r + 14f * u
+        val maxW = rect.right - left - 12f * u
+        val distance = formatDistanceShort(snapshot.navManeuverDistanceM, snapshot.isMetric)
+        val minutes = (snapshot.navTimeRemainingS / 60.0).roundToInt()
+        val street = snapshot.navPrimary.ifEmpty { snapshot.navSecondary }
+        textPaint.typeface = typefaceBold
+        val options = if (snapshot.navTimeRemainingS > 30.0) listOf("$distance \u00B7 $minutes min", distance) else listOf(distance)
+        val line = pickText(options, plan.minSupport, maxW)
+        val lineY = rect.top + mainH * if (street.isEmpty()) 0.5f else 0.34f
+        drawText(canvas, line, left, lineY, HudLayoutPlan.SUPPORT_TEXT * u, plan.minSupport, maxW, COLOR_LAT_CYAN, Paint.Align.LEFT)
+        if (street.isNotEmpty()) {
+            drawText(canvas, street, left, rect.top + mainH * 0.70f, 21f * u, plan.minDetail, maxW, Color.WHITE, Paint.Align.LEFT)
+        }
+        if (lanesH > 0f) drawNavLaneRow(canvas, rect.left + 14f * u, rect.right - 12f * u, rect.bottom - lanesH, u, snapshot.navLanes)
+    }
+
+    private fun drawNavLaneRow(canvas: Canvas, startX: Float, endX: Float, top: Float, u: Float, lanes: List<NavLaneData>) {
+        val boxW = 26f * u
+        val boxH = 28f * u
+        val gap = 6f * u
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 20f * u
+        textPaint.typeface = typefaceBold
+        lanes.take(((endX - startX + gap) / (boxW + gap)).toInt()).forEachIndexed { idx, lane ->
+            val x = startX + idx * (boxW + gap)
+            noteRect.set(x, top, x + boxW, top + boxH)
+            fillPaint.color = if (lane.active) 0x4400E5FF else 0x22FFFFFF
+            canvas.drawRoundRect(noteRect, 5f * u, 5f * u, fillPaint)
+            val sym = when {
+                lane.directions.any { it.contains("left", ignoreCase = true) } -> "\u21B0"
+                lane.directions.any { it.contains("right", ignoreCase = true) } -> "\u21B1"
+                else -> "\u2191"
+            }
+            textPaint.color = if (lane.active) COLOR_LAT_CYAN else 0x77FFFFFF
+            canvas.drawText(sym, noteRect.centerX(), noteRect.centerY() + textPaint.textSize * 0.35f, textPaint)
+        }
+    }
+
+    /** How the comma and the connection are doing. Drops the least useful parts in a narrow place. */
+    private fun drawLink(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val white = 0xDDFFFFFF.toInt()
+        val parts = ArrayList<Pair<String, Int>>(5)
+        if (snapshot.maxTempC > 0.0) {
+            val tempColor = when {
+                snapshot.maxTempC >= 92.0 || snapshot.thermalStatus == "red" || snapshot.thermalStatus == "danger" -> 0xFFFF5252.toInt()
+                snapshot.maxTempC >= 80.0 || snapshot.thermalStatus == "yellow" -> 0xFFFFB74D.toInt()
+                else -> white
+            }
+            parts += "${snapshot.maxTempC.roundToInt()}°C" to tempColor
+        }
+        if (snapshot.linkStats.rttMs >= 0) parts += "${snapshot.linkStats.rttMs}ms" to linkQualityColor(snapshot.linkQuality)
+        parts += (if (snapshot.videoFps > 0) "${snapshot.videoFps} FPS" else "${snapshot.telemetryFps} Hz") to white
+        if (!snapshot.statsOnly) parts += snapshot.streamType.label to white
+        if (snapshot.friendlyDeviceName.isNotEmpty()) parts += snapshot.friendlyDeviceName to white
+        drawParts(canvas, rect, plan, parts, typefaceMonoNormal)
+    }
+
+    /** One line of [parts], as many from the start as fit. */
+    private fun drawParts(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, parts: List<Pair<String, Int>>, typeface: Typeface) {
+        val u = plan.unit
+        textPaint.typeface = typeface
+        textPaint.textSize = max(16f * u, plan.minDetail)
+        val dot = " \u00B7 "
+        val dotW = textPaint.measureText(dot)
+        val pad = 10f * u
+        val shown = ArrayList<Pair<String, Int>>(parts.size)
+        var used = 0f
+        for (part in parts) {
+            val w = textPaint.measureText(part.first) + if (shown.isEmpty()) 0f else dotW
+            if (used + w > rect.width() - 2 * pad) break
+            shown += part
+            used += w
+        }
+        if (shown.isEmpty()) return
+        noteRect.set(rect.centerX() - used / 2f - pad, rect.top, rect.centerX() + used / 2f + pad, rect.bottom)
+        if (RectF.intersects(rect, videoRect)) drawCard(canvas, noteRect, u)
+        val y = rect.centerY() + textPaint.textSize * 0.35f
+        var x = rect.centerX() - used / 2f
+        textPaint.textAlign = Paint.Align.LEFT
+        for ((i, part) in shown.withIndex()) {
+            if (i > 0) {
+                textPaint.color = 0x88FFFFFF.toInt()
+                canvas.drawText(dot, x, y, textPaint)
+                x += dotW
+            }
+            textPaint.color = part.second
+            canvas.drawText(part.first, x, y, textPaint)
+            x += textPaint.measureText(part.first)
         }
         textPaint.textAlign = Paint.Align.CENTER
+    }
+
+    private fun drawTrip(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val trip = snapshot.liveTrip
+        val white = 0xEAFFFFFF.toInt()
+        val distance = if (snapshot.isMetric) trip.distanceKm else trip.distanceMiles
+        val parts = arrayListOf(
+            String.format(Locale.US, "%.1f %s", distance, if (snapshot.isMetric) "km" else "mi") to white,
+            "${trip.engagementPercent}% ENG" to COLOR_ENGAGED,
+        )
+        if (trip.madsLatSec > 0L) parts += "${trip.assistedPercent}% AST" to COLOR_LAT_CYAN
+        parts += "C${snapshot.comfortScore}" to white
+        drawParts(canvas, rect, plan, parts, typefaceBold)
+    }
+
+    private fun drawAlert(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        val full = snapshot.effectiveAlertSize == OpenpilotUiState.ALERT_SIZE_FULL
+        val bounds = RectF(rect)
+        fillPaint.shader = null
+        fillPaint.color = when (snapshot.effectiveAlertStatus) {
+            OpenpilotUiState.ALERT_STATUS_USER_PROMPT -> 0xF1DA6F25.toInt()
+            OpenpilotUiState.ALERT_STATUS_CRITICAL -> 0xF1C92231.toInt()
+            else -> 0xF1151515.toInt()
+        }
+        val radius = if (bounds.contains(plan.area.left + 1f, plan.area.bottom - 1f)) 0f else 14f * u
+        canvas.drawRoundRect(bounds, radius, radius, fillPaint)
+
+        fun measure(typeface: Typeface) = { text: String, size: Float ->
+            textPaint.typeface = typeface
+            textPaint.textSize = size
+            textPaint.measureText(text)
+        }
+        val roomy = full || bounds.height() > 200f * u
+        val (title, text) = HudText.fitAlert(
+            title = snapshot.effectiveAlertText1,
+            text = snapshot.effectiveAlertText2,
+            titleSize = (if (roomy) 84f else 40f) * u,
+            textSize = (if (roomy) 46f else 30f) * u,
+            maxWidth = bounds.width() - 24f * u,
+            maxHeight = bounds.height() - 16f * u,
+            titleWidth = measure(typefaceBold),
+            textWidth = measure(typefaceNormal),
+        )
+        val total = (title.lines.size * title.size + text.lines.size * text.size) * HudText.LINE_HEIGHT
+        var y = bounds.centerY() - total / 2f
+        textPaint.color = Color.WHITE
+        textPaint.textAlign = Paint.Align.CENTER
+        for ((part, face) in listOf(title to typefaceBold, text to typefaceNormal)) {
+            textPaint.typeface = face
+            textPaint.textSize = part.size
+            for (line in part.lines) {
+                y += part.size * HudText.LINE_HEIGHT
+                canvas.drawText(line, bounds.centerX(), y - part.size * 0.25f, textPaint)
+            }
+        }
+    }
+
+    private fun drawBlinker(canvas: Canvas, rect: RectF, pointLeft: Boolean) {
+        if ((timeProvider() / 400L) % 2L != 0L) return
+        fillPaint.color = 0xFF7CFF6B.toInt()
+        drawArrow(canvas, rect.centerX(), rect.centerY(), min(rect.width(), rect.height()) / 2f, pointLeft)
+    }
+
+    private class Message(val text: String, val color: Int, val urgent: Boolean = false, val shorter: List<String> = emptyList())
+
+    /** One line about what is happening right now, in order of importance. */
+    private fun message(snapshot: OpenpilotUiSnapshot): Message? {
+        val ttc = snapshot.leadTtcSec
+        return when {
+            snapshot.telemetryStale -> Message("TELEMETRY PAUSED", 0xFFFFA000.toInt(), urgent = true, shorter = listOf("DATA PAUSED", "PAUSED"))
+            snapshot.isCalibrating -> Message("CALIBRATING ${snapshot.calPerc}%", 0xFFFFA000.toInt())
+            snapshot.isBlindspotDangerLeft -> Message("\u25C0 BLIND SPOT", 0xFFFF4040.toInt(), urgent = true)
+            snapshot.isBlindspotDangerRight -> Message("BLIND SPOT \u25B6", 0xFFFF4040.toInt(), urgent = true)
+            snapshot.isRoadEdgeBlockedLeft -> Message("\u25C0 EDGE BLOCK", 0xFFFF6D00.toInt(), urgent = true)
+            snapshot.isRoadEdgeBlockedRight -> Message("EDGE BLOCK \u25B6", 0xFFFF6D00.toInt(), urgent = true)
+            snapshot.greenLightAlert -> Message("GREEN LIGHT \u25B2", 0xFF0DF87A.toInt(), urgent = true)
+            snapshot.hudSections.showClosingTtc && ttc != null && ttc <= 2.5 ->
+                Message("CLOSING \u00B7 TTC ${String.format(Locale.US, "%.1f", ttc)}s", 0xFFFF5252.toInt(), urgent = true)
+            snapshot.lateralSaturated -> Message("STEER SATURATED", 0xFFFFA000.toInt(), urgent = true)
+            snapshot.isLaneChanging -> {
+                val label = if (snapshot.laneChangeState == 1) "PRE-LANE CHANGE" else "LANE CHANGE"
+                Message(if (snapshot.laneChangeDirection == 1) "\u25C0 $label" else "$label \u25B6", 0xFF2EA8FF.toInt())
+            }
+            snapshot.leadDeparting || snapshot.spLeadDepartAlert -> Message("LEAD MOVING \u25B2", 0xFF3ADB6D.toInt())
+            snapshot.standstillDurationSec >= 3 -> Message(
+                String.format(Locale.US, "STOPPED %d:%02d", snapshot.standstillDurationSec / 60, snapshot.standstillDurationSec % 60),
+                0xFF90A4AE.toInt(),
+            )
+            snapshot.isStopped -> Message("STOPPED", 0xFFE53935.toInt())
+            snapshot.isStopping -> Message("STOPPING", 0xFFE53935.toInt())
+            snapshot.activeSlowdownReason != null -> Message(snapshot.activeSlowdownReason!!, 0xFF00E5FF.toInt())
+            snapshot.isEngaged && snapshot.gasPressed -> Message("GAS OVERRIDE", 0xFFFFA000.toInt())
+            snapshot.isEngaged && snapshot.brakePressed -> Message("BRAKE", 0xFFFF5252.toInt())
+            snapshot.streamType == CameraStreamType.DRIVER -> Message("DRIVER CAMERA", 0xFF7E8A97.toInt())
+            snapshot.microphoneOn -> Message("MICROPHONE ON", 0xFF7E8A97.toInt())
+            else -> null
+        }
+    }
+
+    private fun drawMessage(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        if (plan[HudZone.NOTICE] == null && snapshot.phase == ConnectionPhase.DEMO_SIMULATION) {
+            // Too cramped for both, and simulated speeds must not look real.
+            drawNotice(canvas, rect, plan, snapshot)
+            return
+        }
+        val message = message(snapshot)
+        val toast = snapshot.hudToast
+        // The answer to a tap may briefly cover ordinary messages, never a warning.
+        val showToast = message?.urgent != true && toast.text.isNotEmpty() && timeProvider() < toast.expiresAtMs
+        val (texts, color) = if (showToast) {
+            listOf(toast.text) to toast.accentColor
+        } else {
+            (message ?: return).let { listOf(it.text) + it.shorter to it.color }
+        }
+        drawPill(canvas, rect, texts, 24f * plan.unit, plan.minDetail, color)
     }
 
     private fun drawManeuverGlyph(
@@ -1357,55 +1527,6 @@ class OpenpilotCanvasRenderer {
         strokePaint.strokeJoin = Paint.Join.MITER
     }
 
-    private fun drawNavLaneRow(
-        canvas: Canvas,
-        startX: Float,
-        top: Float,
-        scale: Float,
-        lanes: List<NavLaneData>,
-    ) {
-        val boxW = 24f * scale
-        val boxH = 28f * scale
-        val gap = 6f * scale
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = max(9f, 20f * scale)
-        textPaint.typeface = typefaceBold
-        lanes.take(6).forEachIndexed { idx, lane ->
-            val x = startX + idx * (boxW + gap)
-            val r = RectF(x, top, x + boxW, top + boxH)
-            fillPaint.color = if (lane.active) 0x4400E5FF else 0x22FFFFFF
-            canvas.drawRoundRect(r, 5f * scale, 5f * scale, fillPaint)
-            val sym = when {
-                lane.directions.any { it.contains("left", ignoreCase = true) } -> "\u21B0"
-                lane.directions.any { it.contains("right", ignoreCase = true) } -> "\u21B1"
-                else -> "\u2191"
-            }
-            textPaint.color = if (lane.active) COLOR_LAT_CYAN else 0x77FFFFFF
-            canvas.drawText(sym, r.centerX(), r.centerY() + textPaint.textSize * 0.35f, textPaint)
-        }
-    }
-
-    private fun drawRecordingBadge(canvas: Canvas, right: Float, top: Float, scale: Float, durationSec: Int) {
-        val mins = durationSec / 60
-        val secs = durationSec % 60
-        val label = String.format(Locale.US, "\u25CF REC %02d:%02d", mins, secs)
-        textPaint.textSize = max(10f, 24f * scale)
-        textPaint.typeface = typefaceMonoBold
-        textPaint.textAlign = Paint.Align.CENTER
-        val w = textPaint.measureText(label) + 28f * scale
-        val h = 42f * scale
-        val rect = RectF(right - w, top, right, top + h)
-        fillPaint.shader = null
-        fillPaint.color = 0xCC1A0C0E.toInt()
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, fillPaint)
-        strokePaint.color = 0xFFFF4D4D.toInt()
-        strokePaint.strokeWidth = max(1.5f, 2.5f * scale)
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, strokePaint)
-        val dotOn = (timeProvider() / 500L) % 2L == 0L
-        textPaint.color = if (dotOn) 0xFFFF5252.toInt() else 0xCCFF8A80.toInt()
-        canvas.drawText(label, rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-    }
-
     private fun steeringWheelColor(snapshot: OpenpilotUiSnapshot): Int = when {
         snapshot.isLongOnly -> COLOR_LONG_PURPLE
         snapshot.effectiveSteeringMode == LateralSteeringMode.ANGLE && snapshot.carBrand.equals("rivian", ignoreCase = true) ->
@@ -1432,14 +1553,14 @@ class OpenpilotCanvasRenderer {
         canvas.drawCircle(cx, cy, radius, fillPaint)
 
         strokePaint.color = color
-        strokePaint.strokeWidth = max(1.5f, 3f * scale)
+        strokePaint.strokeWidth = 1.5f * scale
         canvas.drawCircle(cx, cy, radius, strokePaint)
 
         canvas.save()
         canvas.rotate(-angleDeg, cx, cy)
 
         val rimR = radius * 0.64f
-        val rimStroke = max(2.2f, 5.5f * scale)
+        val rimStroke = 3f * scale
         strokePaint.color = color
         strokePaint.strokeWidth = rimStroke
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -1454,117 +1575,6 @@ class OpenpilotCanvasRenderer {
         canvas.restore()
     }
 
-    private fun drawTelemetryPills(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ): Float {
-        val (statusLabel, statusAccent) = when {
-            snapshot.phase == ConnectionPhase.DEMO_SIMULATION -> "DEMO" to COLOR_LAT_CYAN
-            snapshot.isLongOnly -> "LONG ONLY" to COLOR_LONG_PURPLE
-            snapshot.isMadsLatOnly -> "MADS" to COLOR_LAT_CYAN
-            snapshot.isStockAccLong -> "STEER" to COLOR_LAT_CYAN
-            snapshot.status == EngagementStatus.ENGAGED && snapshot.autospeedActive -> "AUTO 1.0" to COLOR_ENGAGED
-            snapshot.status == EngagementStatus.ENGAGED -> "ENGAGED" to COLOR_ENGAGED
-            snapshot.status == EngagementStatus.OVERRIDE -> when {
-                snapshot.gasPressed -> "OVERRIDE • GAS" to 0xFFDA6F25.toInt()
-                snapshot.brakePressed -> "OVERRIDE • BRK" to 0xFFFF5252.toInt()
-                else -> "OVERRIDE" to 0xFFDA6F25.toInt()
-            }
-            else -> "STANDBY" to COLOR_DISENGAGED
-        }
-
-        val padH = 24f * scale
-        val top = safeRect.top + 40f * scale
-        val right = safeRect.right - 42f * scale
-        val pillH = 66f * scale
-
-        textPaint.textSize = max(12f, 34f * scale)
-        textPaint.typeface = typefaceBold
-        val statusW = textPaint.measureText(statusLabel) + padH * 2f
-        val statusRect = RectF(right - statusW, top, right, top + pillH)
-
-        val wheelR = pillH * 0.5f
-        val wheelCx = statusRect.left - 16f * scale - wheelR
-        drawSteeringWheel(
-            canvas = canvas,
-            cx = wheelCx,
-            cy = statusRect.centerY(),
-            radius = wheelR,
-            scale = scale,
-            angleDeg = snapshot.steeringAngleDeg.toFloat(),
-            color = steeringWheelColor(snapshot),
-        )
-
-        fillPaint.shader = null
-        fillPaint.color = 0xB3000000.toInt()
-        canvas.drawRoundRect(statusRect, pillH * 0.45f, pillH * 0.45f, fillPaint)
-        strokePaint.color = statusAccent
-        strokePaint.strokeWidth = max(1.5f, 3f * scale)
-        canvas.drawRoundRect(statusRect, pillH * 0.45f, pillH * 0.45f, strokePaint)
-
-        textPaint.color = statusAccent
-        textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(statusLabel, statusRect.centerX(), statusRect.centerY() + textPaint.textSize * 0.35f, textPaint)
-
-        val camLabel = snapshot.streamType.label
-        val fpsStr = if (snapshot.videoFps > 0) "${snapshot.videoFps} FPS" else "${snapshot.telemetryFps} Hz"
-        val devicePart = if (safeRect.width() >= 760f) {
-            snapshot.friendlyDeviceName.takeIf { it.isNotEmpty() }?.let { " • $it" } ?: ""
-        } else {
-            ""
-        }
-        val prefixText = "$camLabel • $fpsStr$devicePart"
-        val rttText = if (snapshot.linkStats.rttMs >= 0) " • ${snapshot.linkStats.rttMs}ms" else ""
-        val rttColor = linkQualityColor(snapshot.linkQuality)
-        val tempText = if (snapshot.maxTempC > 0.0) " • ${snapshot.maxTempC.roundToInt()}°C" else ""
-        val tempColor = when {
-            snapshot.maxTempC >= 92.0 || snapshot.thermalStatus == "red" || snapshot.thermalStatus == "danger" ->
-                0xFFFF5252.toInt()
-            snapshot.maxTempC >= 80.0 || snapshot.thermalStatus == "yellow" ->
-                0xFFFFB74D.toInt()
-            else -> 0xDDFFFFFF.toInt()
-        }
-
-        textPaint.textSize = max(9f, 25f * scale)
-        textPaint.typeface = typefaceMonoNormal
-        var prefixW = textPaint.measureText(prefixText)
-        var rttW = if (rttText.isNotEmpty()) textPaint.measureText(rttText) else 0f
-        var tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
-        var detailW = prefixW + rttW + tempW + padH * 1.4f
-        val maxPillW = safeRect.width() * 0.36f
-        if (detailW > maxPillW && detailW > 1f) {
-            textPaint.textSize = (textPaint.textSize * (maxPillW / detailW)).coerceAtLeast(8f)
-            prefixW = textPaint.measureText(prefixText)
-            rttW = if (rttText.isNotEmpty()) textPaint.measureText(rttText) else 0f
-            tempW = if (tempText.isNotEmpty()) textPaint.measureText(tempText) else 0f
-            detailW = prefixW + rttW + tempW + padH * 1.2f
-        }
-        val detailTop = statusRect.bottom + 14f * scale
-        val detailH = 50f * scale
-        val detailRect = RectF(right - detailW, detailTop, right, detailTop + detailH)
-
-        fillPaint.color = 0x99000000.toInt()
-        canvas.drawRoundRect(detailRect, detailH * 0.45f, detailH * 0.45f, fillPaint)
-
-        val textY = detailRect.centerY() + textPaint.textSize * 0.35f
-        val startX = detailRect.centerX() - (prefixW + rttW + tempW) * 0.5f
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = 0xDDFFFFFF.toInt()
-        canvas.drawText(prefixText, startX, textY, textPaint)
-        if (rttText.isNotEmpty()) {
-            textPaint.color = rttColor
-            canvas.drawText(rttText, startX + prefixW, textY, textPaint)
-        }
-        if (tempText.isNotEmpty()) {
-            textPaint.color = tempColor
-            canvas.drawText(tempText, startX + prefixW + rttW, textY, textPaint)
-        }
-        textPaint.textAlign = Paint.Align.CENTER
-        return detailRect.bottom
-    }
-
     private fun linkQualityColor(grade: LinkQualityGrade): Int = when (grade) {
         LinkQualityGrade.EXCELLENT -> 0xFF80D8A6.toInt()
         LinkQualityGrade.GOOD -> 0xFF00E5FF.toInt()
@@ -1573,112 +1583,13 @@ class OpenpilotCanvasRenderer {
         LinkQualityGrade.UNKNOWN -> 0xDDFFFFFF.toInt()
     }
 
-    private fun drawAlertBanner(
-        canvas: Canvas,
-        safeRect: RectF,
-        insetRect: RectF,
-        bottomBarReserve: Float,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val alertText1 = snapshot.effectiveAlertText1
-        val alertText2 = snapshot.effectiveAlertText2
-        val alertSize = snapshot.effectiveAlertSize
-        val bgColor = when (snapshot.effectiveAlertStatus) {
-            OpenpilotUiState.ALERT_STATUS_USER_PROMPT -> 0xF1DA6F25.toInt()
-            OpenpilotUiState.ALERT_STATUS_CRITICAL -> 0xF1C92231.toInt()
-            else -> 0xF1151515.toInt()
-        }
-
-        fillPaint.shader = null
-        if (alertSize == OpenpilotUiState.ALERT_SIZE_FULL) {
-            fillPaint.color = bgColor
-            canvas.drawRect(safeRect, fillPaint)
-
-            textPaint.color = Color.WHITE
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.typeface = typefaceBold
-            val fontSize1 = if (alertText1.length > 15) 118f * scale else 156f * scale
-            val maxTextW = safeRect.width() * 0.92f
-            val line1 = alertText1.replace('\n', ' ')
-            textPaint.textSize = fitTextSize(line1, max(24f, fontSize1), maxTextW)
-            canvas.drawText(line1, safeRect.centerX(), safeRect.centerY() - 24f * scale, textPaint)
-
-            if (alertText2.isNotEmpty()) {
-                textPaint.typeface = typefaceNormal
-                val line2 = alertText2.replace('\n', ' ')
-                textPaint.textSize = fitTextSize(line2, max(16f, 76f * scale), maxTextW)
-                canvas.drawText(line2, safeRect.centerX(), safeRect.centerY() + 82f * scale, textPaint)
-            }
-            return
-        }
-
-        val margin = (if (isCompactTile) 24f else 36f) * scale
-        val detailedReserve = if (isCompactTile) 196f else 290f
-        val reserveLeft = when {
-            snapshot.hudLayout == HudLayout.MINIMAL -> insetRect.left + margin
-            snapshot.hudLayout == HudLayout.DETAILED -> insetRect.left + detailedReserve * scale
-            snapshot.dmSeen && snapshot.hudSections.showConfidenceBall -> insetRect.left + (48f + 46f * 4f + 42f) * scale
-            snapshot.dmSeen -> insetRect.left + (48f + 46f * 2f + 28f) * scale
-            else -> insetRect.left + margin
-        }
-        val reserveRight = when {
-            snapshot.hudLayout == HudLayout.DETAILED -> insetRect.right - detailedReserve * scale
-            else -> insetRect.right - margin
-        }
-        val torqueRaise = if (snapshot.hudLayout != HudLayout.MINIMAL && snapshot.hudSections.showTorqueBar) 74f * scale else 0f
-        val bottomEdge = insetRect.bottom - bottomBarReserve - margin - torqueRaise
-        val bannerH = (if (alertSize == OpenpilotUiState.ALERT_SIZE_SMALL) 156f else 212f) * scale
-        val minRight = min(insetRect.right - margin, reserveLeft + 260f * scale)
-        val rightEdge = max(minRight, reserveRight).coerceAtMost(insetRect.right - margin)
-        val leftEdge = min(reserveLeft, (rightEdge - 160f * scale).coerceAtLeast(insetRect.left + margin))
-        bannerRectScratch.set(
-            leftEdge,
-            bottomEdge - bannerH,
-            rightEdge,
-            bottomEdge,
-        )
-        val bannerRect = bannerRectScratch
-        val radius = 28f * scale
-
-        fillPaint.color = bgColor
-        canvas.drawRoundRect(bannerRect, radius, radius, fillPaint)
-
-        val maxTextW = (bannerRect.width() - 40f * scale).coerceAtLeast(100f)
-        textPaint.color = Color.WHITE
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.typeface = typefaceBold
-        if (alertSize == OpenpilotUiState.ALERT_SIZE_SMALL || alertText2.isEmpty()) {
-            textPaint.textSize = fitTextSize(alertText1, max(18f, 62f * scale), maxTextW)
-            canvas.drawText(alertText1, bannerRect.centerX(), bannerRect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        } else {
-            textPaint.textSize = fitTextSize(alertText1, max(18f, 68f * scale), maxTextW)
-            canvas.drawText(alertText1, bannerRect.centerX(), bannerRect.centerY() - 16f * scale, textPaint)
-            textPaint.typeface = typefaceNormal
-            textPaint.textSize = fitTextSize(alertText2, max(13f, 44f * scale), maxTextW)
-            canvas.drawText(alertText2, bannerRect.centerX(), bannerRect.centerY() + 50f * scale, textPaint)
-        }
-    }
-
-    private fun fitTextSize(text: String, desiredPx: Float, maxWidthPx: Float): Float {
-        if (text.isEmpty()) return desiredPx
-        textPaint.textSize = desiredPx
-        val measured = textPaint.measureText(text)
-        return if (measured > maxWidthPx && measured > 0f) {
-            (desiredPx * (maxWidthPx / measured)).coerceAtLeast(12f)
-        } else {
-            desiredPx
-        }
-    }
-
     private fun drawBlindspotGlow(
         canvas: Canvas,
         safeRect: RectF,
         scale: Float,
         snapshot: OpenpilotUiSnapshot,
     ) {
-        val w = 165f * scale
+        val w = min(80f * scale, safeRect.width() * 0.3f)
         if (snapshot.leftBlindspot) {
             drawEdgeGlow(canvas, safeRect, w, left = true, danger = snapshot.isBlindspotDangerLeft)
         }
@@ -1737,119 +1648,16 @@ class OpenpilotCanvasRenderer {
         fillPaint.shader = null
     }
 
-    private fun drawStatusWidgets(
-        canvas: Canvas,
-        safeRect: RectF,
-        insetRect: RectF,
-        bottomBarReserve: Float,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-        isDriverCam: Boolean,
-    ) {
-        if (!snapshot.isConnected && snapshot.phase != ConnectionPhase.DEMO_SIMULATION) return
-        val notMinimal = snapshot.hudLayout != HudLayout.MINIMAL
-
-        drawBlinkers(canvas, safeRect, scale, isCompactTile, snapshot)
-
-        // Center status pill below speed readout (priority order from safety & motion cues)
-        val hasRoad = snapshot.hudSections.showRoadName && snapshot.roadName.isNotEmpty()
-        val hasCompass = snapshot.hudSections.showCompass && snapshot.compassCardinal.isNotEmpty()
-        val showRoadTab = notMinimal && (hasRoad || hasCompass)
-        val pillOffsetY = if (showRoadTab) 18f * scale else 0f
-        val pill: Pair<String, Int>? = when {
-            snapshot.telemetryStale -> "TELEMETRY PAUSED" to 0xFFFFA000.toInt()
-            snapshot.isCalibrating -> "CALIBRATING ${snapshot.calPerc}%" to 0xFFFFA000.toInt()
-            snapshot.isBlindspotDangerLeft -> "\u25C0 BLIND SPOT" to 0xFFFF4040.toInt()
-            snapshot.isBlindspotDangerRight -> "BLIND SPOT \u25B6" to 0xFFFF4040.toInt()
-            snapshot.isRoadEdgeBlockedLeft -> "\u25C0 EDGE BLOCK" to 0xFFFF6D00.toInt()
-            snapshot.isRoadEdgeBlockedRight -> "EDGE BLOCK \u25B6" to 0xFFFF6D00.toInt()
-            snapshot.greenLightAlert -> "GREEN LIGHT \u25B2" to 0xFF0DF87A.toInt()
-            snapshot.hudSections.showClosingTtc && snapshot.leadTtcSec != null && snapshot.leadTtcSec!! <= 2.5 ->
-                "CLOSING \u00B7 TTC ${String.format(Locale.US, "%.1f", snapshot.leadTtcSec)}s" to 0xFFFF5252.toInt()
-            snapshot.lateralSaturated -> "STEER SATURATED" to 0xFFFFA000.toInt()
-            snapshot.isLaneChanging -> {
-                val msg = when (snapshot.laneChangeDirection) {
-                    1 -> if (snapshot.laneChangeState == 1) "\u25C0 PRE-LANE CHANGE" else "\u25C0 LANE CHANGE"
-                    else -> if (snapshot.laneChangeState == 1) "PRE-LANE CHANGE \u25B6" else "LANE CHANGE \u25B6"
-                }
-                msg to 0xFF2EA8FF.toInt()
-            }
-            snapshot.leadDeparting || snapshot.spLeadDepartAlert -> "LEAD MOVING \u25B2" to 0xFF3ADB6D.toInt()
-            snapshot.standstillDurationSec >= 3 -> {
-                val mins = snapshot.standstillDurationSec / 60
-                val secs = snapshot.standstillDurationSec % 60
-                "STOPPED ${String.format(Locale.US, "%d:%02d", mins, secs)}" to 0xFF90A4AE.toInt()
-            }
-            snapshot.isStopped -> "STOPPED" to 0xFFE53935.toInt()
-            snapshot.isStopping -> "STOPPING" to 0xFFE53935.toInt()
-            snapshot.activeSlowdownReason != null -> snapshot.activeSlowdownReason!! to 0xFF00E5FF.toInt()
-            snapshot.isEngaged && snapshot.gasPressed -> "GAS OVERRIDE" to 0xFFFFA000.toInt()
-            snapshot.isEngaged && snapshot.brakePressed -> "BRAKE" to 0xFFFF5252.toInt()
-            isDriverCam -> "DRIVER CAMERA" to 0xFF7E8A97.toInt()
-            snapshot.microphoneOn -> "MICROPHONE ON" to 0xFF7E8A97.toInt()
-            else -> null
-        }
-        val basePillTop = safeRect.top + 286f * scale + pillOffsetY
-        if (pill != null) {
-            drawCenterPill(canvas, safeRect.centerX(), basePillTop, scale, pill.first, pill.second)
-        }
-
-        val toast = snapshot.hudToast
-        if (toast.text.isNotEmpty() && timeProvider() < toast.expiresAtMs && toast.text != pill?.first) {
-            val toastTop = if (pill != null) basePillTop + 70f * scale else basePillTop
-            drawCenterPill(canvas, safeRect.centerX(), toastTop, scale * 0.90f, toast.text, toast.accentColor)
-        }
-
-        if (!notMinimal) return
-
-        val bottomBase = insetRect.bottom - bottomBarReserve - 52f * scale
-        val dmEnd = drawDriverMonitorAndConfidence(canvas, safeRect, bottomBase, scale, snapshot)
-
-        if (snapshot.effectiveAlertSize == OpenpilotUiState.ALERT_SIZE_NONE &&
-            snapshot.hudLayout == HudLayout.FULL
-        ) {
-            drawPersonalityChip(canvas, dmEnd, bottomBase, scale, snapshot)
-        }
-
-        if (snapshot.isEngaged && snapshot.hasOpenpilotLong) {
-            drawAccelGauge(canvas, safeRect, insetRect, bottomBarReserve, scale, snapshot)
-        }
-
-        if (snapshot.hudSections.showTorqueBar) {
-            drawCurvedTorqueArc(canvas, safeRect, insetRect.bottom - bottomBarReserve, scale, snapshot)
-        }
-
-        if (snapshot.hudLayout == HudLayout.DETAILED) {
-            if (snapshot.hudSections.showTripStrip &&
-                snapshot.liveTrip.active &&
-                !isCompactTile &&
-                snapshot.effectiveAlertSize == OpenpilotUiState.ALERT_SIZE_NONE
-            ) {
-                val maxTripRight = safeRect.centerX() - 165f * scale
-                drawLiveTripPill(canvas, dmEnd, bottomBase, maxTripRight, scale, snapshot)
-            }
-            if (snapshot.hudSections.showGForceMeter && !isCompactTile && !isDriverCam) {
-                drawGForceMeter(canvas, safeRect, insetRect, scale, snapshot)
-            }
-            drawDetailedSteeringPills(canvas, safeRect, bottomBase - 116f * scale, scale, isCompactTile, snapshot)
-            drawDetailedLeadPills(canvas, insetRect, bottomBase, scale, isCompactTile, snapshot)
-            if (snapshot.hudSections.showStatusBar) {
-                drawBottomStatusBar(canvas, insetRect, scale, isCompactTile, snapshot)
-            }
-        }
-    }
-
     private fun drawGForceMeter(
         canvas: Canvas,
-        safeRect: RectF,
-        insetRect: RectF,
-        scale: Float,
+        rect: RectF,
+        plan: HudLayoutPlan,
         snapshot: OpenpilotUiSnapshot,
     ) {
-        val radius = 64f * scale
-        val cx = insetRect.right - 156f * scale
-        val cy = safeRect.top + safeRect.height() * 0.42f
+        val scale = plan.unit
+        val radius = min(rect.width(), rect.height() - 24f * scale) / 2f
+        val cx = rect.centerX()
+        val cy = rect.top + radius
         val maxG = 0.6f
 
         fillPaint.shader = null
@@ -1857,12 +1665,12 @@ class OpenpilotCanvasRenderer {
         canvas.drawCircle(cx, cy, radius, fillPaint)
 
         strokePaint.color = 0x33FFFFFF
-        strokePaint.strokeWidth = max(1.2f, 2f * scale)
+        strokePaint.strokeWidth = scale
         canvas.drawCircle(cx, cy, radius, strokePaint)
 
         // 0.25G and 0.50G concentric reticle rings
         strokePaint.color = 0x24FFFFFF
-        strokePaint.strokeWidth = max(1f, 1.5f * scale)
+        strokePaint.strokeWidth = scale
         canvas.drawCircle(cx, cy, radius * (0.25f / maxG), strokePaint)
         canvas.drawCircle(cx, cy, radius * (0.50f / maxG), strokePaint)
 
@@ -1885,7 +1693,7 @@ class OpenpilotCanvasRenderer {
                     py *= 0.92f / mag
                 }
                 fillPaint.color = Color.argb((frac * 90f).roundToInt(), 0, 229, 255)
-                canvas.drawCircle(cx + px * radius, cy + py * radius, max(1.5f, 3.2f * scale), fillPaint)
+                canvas.drawCircle(cx + px * radius, cy + py * radius, 1.6f * scale, fillPaint)
             }
         }
 
@@ -1906,85 +1714,14 @@ class OpenpilotCanvasRenderer {
             else -> COLOR_ENGAGED
         }
         fillPaint.color = Color.argb(72, Color.red(dotColor), Color.green(dotColor), Color.blue(dotColor))
-        canvas.drawCircle(dotX, dotY, max(5f, 12f * scale), fillPaint)
+        canvas.drawCircle(dotX, dotY, 6f * scale, fillPaint)
         fillPaint.color = dotColor
-        canvas.drawCircle(dotX, dotY, max(3f, 7f * scale), fillPaint)
+        canvas.drawCircle(dotX, dotY, 3.5f * scale, fillPaint)
 
         // Readout badge directly beneath circle
         val label = String.format(Locale.US, "%.2fG", totalG)
         textPaint.typeface = typefaceMonoBold
-        textPaint.textSize = max(9f, 22f * scale)
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.color = 0xEAFFFFFF.toInt()
-        canvas.drawText(label, cx, cy + radius + 24f * scale, textPaint)
-    }
-
-    private fun drawLiveTripPill(
-        canvas: Canvas,
-        left: Float,
-        bottom: Float,
-        maxRight: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val availW = maxRight - left
-        if (availW < 110f * scale) return
-        val trip = snapshot.liveTrip
-        val dist = if (snapshot.isMetric) trip.distanceKm else trip.distanceMiles
-        val unit = if (snapshot.isMetric) "km" else "mi"
-        val label = buildString {
-            append(String.format(Locale.US, "%.1f %s \u00B7 %d%% ENG", dist, unit, trip.engagementPercent))
-            if (trip.madsLatSec > 0L) {
-                append(" \u00B7 ${trip.assistedPercent}% AST")
-            }
-            append(" \u00B7 C${snapshot.comfortScore}")
-        }
-
-        val h = 56f * scale
-        val top = bottom - h
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 23f * scale)
-        val padH = 20f * scale
-        val dotSpace = 20f * scale
-        var w = textPaint.measureText(label) + padH * 2f + dotSpace
-        if (w > availW) {
-            textPaint.textSize = (textPaint.textSize * ((availW - dotSpace - padH) / textPaint.measureText(label).coerceAtLeast(1f)))
-                .coerceAtLeast(8.5f)
-            w = min(availW, textPaint.measureText(label) + padH * 2f + dotSpace)
-        }
-        val rect = RectF(left, top, left + w, bottom)
-        fillPaint.shader = null
-        fillPaint.color = 0xB3000000.toInt()
-        canvas.drawRoundRect(rect, h * 0.48f, h * 0.48f, fillPaint)
-        strokePaint.color = 0x33FFFFFF
-        strokePaint.strokeWidth = max(1f, 2f * scale)
-        canvas.drawRoundRect(rect, h * 0.48f, h * 0.48f, strokePaint)
-
-        fillPaint.color = COLOR_ENGAGED
-        canvas.drawCircle(rect.left + padH + 4f * scale, rect.centerY(), max(3f, 5.5f * scale), fillPaint)
-
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = 0xEAFFFFFF.toInt()
-        canvas.drawText(label, rect.left + padH + dotSpace, rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        textPaint.textAlign = Paint.Align.CENTER
-    }
-
-    private fun drawBlinkers(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        if (!snapshot.leftBlinker && !snapshot.rightBlinker) return
-        val on = (timeProvider() / 400L) % 2L == 0L
-        if (!on) return
-        val cy = safeRect.top + 110f * scale
-        val off = if (isCompactTile) min(310f * scale, safeRect.width() * 0.24f) else 330f * scale
-        val sz = 54f * scale
-        fillPaint.color = 0xFF7CFF6B.toInt()
-        if (snapshot.leftBlinker) drawArrow(canvas, safeRect.centerX() - off, cy, sz, pointLeft = true)
-        if (snapshot.rightBlinker) drawArrow(canvas, safeRect.centerX() + off, cy, sz, pointLeft = false)
+        drawText(canvas, label, cx, rect.bottom - 11f * scale, HudLayoutPlan.DETAIL_TEXT * scale, plan.minDetail, rect.width(), 0xEAFFFFFF.toInt())
     }
 
     private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, size: Float, pointLeft: Boolean) {
@@ -2002,213 +1739,149 @@ class OpenpilotCanvasRenderer {
         canvas.drawPath(pathObj, fillPaint)
     }
 
-    private fun drawCenterPill(canvas: Canvas, cx: Float, top: Float, scale: Float, label: String, accent: Int) {
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(12f, 36f * scale)
-        textPaint.textAlign = Paint.Align.CENTER
-        val padH = 30f * scale
-        val h = 58f * scale
-        val w = textPaint.measureText(label) + padH * 2f
-        val rect = RectF(cx - w / 2f, top, cx + w / 2f, top + h)
-        fillPaint.shader = null
-        fillPaint.color = 0xCC000000.toInt()
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, fillPaint)
-        strokePaint.color = accent
-        strokePaint.strokeWidth = max(1.5f, 4f * scale)
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, strokePaint)
-        textPaint.color = accent
-        canvas.drawText(label, rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-    }
-
     /**
-     * Draws the driver-monitoring icon (awareness ring + 100° rotating attention cone)
-     * and the adjacent Model Confidence Ball. Returns the X coordinate after the widgets.
+     * Driver monitoring (awareness ring and head direction), model confidence and, where there is room, the driving
+     * personality.
      */
-    private fun drawDriverMonitorAndConfidence(
-        canvas: Canvas,
-        safeRect: RectF,
-        bottomY: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ): Float {
-        val r = 46f * scale
-        var nextLeft = safeRect.left + 48f * scale
-        val cy = bottomY - r
+    private fun drawMonitor(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        val bounds = RectF(rect)
+        val showBall = snapshot.hudSections.showConfidenceBall
+        val gap = 10f * u
+        val circles = (if (snapshot.dmSeen) 1 else 0) + (if (showBall) 1 else 0)
+        val r = min(bounds.height(), (bounds.width() - gap * (circles - 1)) / circles.coerceAtLeast(1)) / 2f
+        val circlesW = circles * 2 * r + (circles - 1).coerceAtLeast(0) * gap
 
+        val personality = snapshot.personality?.takeIf { snapshot.hudLayout == HudLayout.FULL }
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = HudLayoutPlan.DETAIL_TEXT * u
+        val chipW = personality?.let { textPaint.measureText(it.label) + 64f * u } ?: 0f
+        val showChip = chipW > 0f && circlesW + gap + chipW <= bounds.width()
+        // Next to the video the group is centred; on top of it, it stays in the corner.
+        val total = circlesW + if (showChip) gap + chipW else 0f
+        var x = if (RectF.intersects(bounds, videoRect)) bounds.left else bounds.centerX() - total / 2f
+        if (snapshot.driverSide == DriverSide.RIGHT && RectF.intersects(bounds, videoRect)) x = bounds.right - total
+        val cy = bounds.centerY()
         if (snapshot.dmSeen) {
-            val cx = nextLeft + r
-            val warn = snapshot.dmDistracted || snapshot.dmSleepWarning || snapshot.dmAwareness < 0.95
-            val critical = snapshot.dmAwareness < 0.2
-            val accent = when {
-                !snapshot.dmFaceDetected -> 0xFF8A949E.toInt()
-                critical -> 0xFFE53935.toInt()
-                warn -> 0xFFFFA000.toInt()
-                else -> 0xFFE8EEF2.toInt()
-            }
-            fillPaint.shader = null
-            fillPaint.color = 0xB3000000.toInt()
-            canvas.drawCircle(cx, cy, r, fillPaint)
-
-            val stroke = max(3f, 7f * scale)
-            arcRect.set(cx - r + stroke / 2, cy - r + stroke / 2, cx + r - stroke / 2, cy + r - stroke / 2)
-            strokePaint.strokeWidth = stroke
-            strokePaint.color = 0x33FFFFFF
-            canvas.drawArc(arcRect, 0f, 360f, false, strokePaint)
-
-            // Awareness ring
-            strokePaint.color = accent
-            strokePaint.strokeCap = Paint.Cap.ROUND
-            canvas.drawArc(arcRect, -90f, (360.0 * snapshot.dmAwareness).toFloat(), false, strokePaint)
-
-            // 100-degree rotating head-pose cone when actively monitoring
-            val coneLive = snapshot.isEngaged || snapshot.dmIsActiveMode
-            if (coneLive && snapshot.dmFaceDetected) {
-                val coneColor = if (snapshot.dmAwareness >= 0.95 && !snapshot.dmDistracted) {
-                    0xFF00FF40.toInt()
-                } else {
-                    0xFFFF7300.toInt()
-                }
-                val middleDeg = (snapshot.dmRotationDeg - 180.0).toFloat()
-                strokePaint.color = coneColor
-                strokePaint.strokeWidth = max(3.5f, 8f * scale)
-                arcRect.set(cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f)
-                canvas.drawArc(arcRect, middleDeg - 50f, 100f, false, strokePaint)
-            }
-            strokePaint.strokeCap = Paint.Cap.BUTT
-
-            fillPaint.color = accent
-            canvas.drawCircle(cx, cy - r * 0.18f, r * 0.23f, fillPaint)
-            arcRect.set(cx - r * 0.44f, cy + r * 0.12f, cx + r * 0.44f, cy + r * 0.88f)
-            canvas.drawArc(arcRect, 180f, 180f, true, fillPaint)
-
-            nextLeft = cx + r + 18f * scale
+            drawDriverMonitor(canvas, x + r, cy, r, u, snapshot)
+            x += 2 * r + gap
         }
-
-        if (snapshot.hudSections.showConfidenceBall) {
-            val confCx = nextLeft + r
-            val confLive = snapshot.isEngaged || snapshot.confidenceSeen
-            fillPaint.shader = null
-            fillPaint.color = if (confLive) 0xE6101010.toInt() else 0x66101010
-            canvas.drawCircle(confCx, cy, r, fillPaint)
-
-            strokePaint.color = if (confLive) 0x2EFFFFFF else 0x1AFFFFFF
-            strokePaint.strokeWidth = max(2f, 4.5f * scale)
-            canvas.drawCircle(confCx, cy, r * 0.80f, strokePaint)
-
-            if (confLive) {
-                val conf = snapshot.modelConfidence.coerceIn(0.0, 1.0).toFloat()
-                val dotR = r * (0.16f + 0.52f * conf)
-                val (topColor, bottomColor) = when {
-                    conf > 0.5f -> 0xFF00FFCC.toInt() to 0xFF00FF26.toInt()
-                    conf > 0.2f -> 0xFFFFC800.toInt() to 0xFFFF7300.toInt()
-                    else -> 0xFFFF0015.toInt() to 0xFFFF0059.toInt()
-                }
-                fillPaint.shader = LinearGradient(
-                    confCx,
-                    cy - dotR,
-                    confCx,
-                    cy + dotR,
-                    topColor,
-                    bottomColor,
-                    Shader.TileMode.CLAMP,
-                )
-                canvas.drawCircle(confCx, cy, dotR, fillPaint)
-                fillPaint.shader = null
-            }
-            nextLeft = confCx + r + 18f * scale
+        if (showBall) {
+            drawConfidenceBall(canvas, x + r, cy, r, u, snapshot)
+            x += 2 * r + gap
         }
-
-        return nextLeft
+        if (showChip && personality != null) {
+            val h = min(bounds.height(), 44f * u)
+            noteRect.set(x, cy - h / 2f, x + chipW, cy + h / 2f)
+            drawPersonalityChip(canvas, noteRect, u, personality)
+        }
     }
 
-    private fun drawPersonalityChip(
-        canvas: Canvas,
-        left: Float,
-        bottom: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val personality = snapshot.personality ?: return
-        val h = 74f * scale
-        val top = bottom - h
-        textPaint.typeface = typefaceBold
-        textPaint.textSize = max(11f, 30f * scale)
-        textPaint.textAlign = Paint.Align.LEFT
-        val barsW = 54f * scale
-        val w = barsW + textPaint.measureText(personality.label) + 54f * scale
-        val rect = RectF(left, top, left + w, bottom)
+    private fun drawDriverMonitor(canvas: Canvas, cx: Float, cy: Float, r: Float, u: Float, snapshot: OpenpilotUiSnapshot) {
+        val warn = snapshot.dmDistracted || snapshot.dmSleepWarning || snapshot.dmAwareness < 0.95
+        val critical = snapshot.dmAwareness < 0.2
+        val accent = when {
+            !snapshot.dmFaceDetected -> 0xFF8A949E.toInt()
+            critical -> 0xFFE53935.toInt()
+            warn -> 0xFFFFA000.toInt()
+            else -> 0xFFE8EEF2.toInt()
+        }
         fillPaint.shader = null
         fillPaint.color = 0xB3000000.toInt()
-        canvas.drawRoundRect(rect, h / 2f, h / 2f, fillPaint)
+        canvas.drawCircle(cx, cy, r, fillPaint)
 
-        val barW = 10f * scale
-        val gap = 6f * scale
-        for (i in 0 until 3) {
-            val bh = (18f + i * 11f) * scale
-            fillPaint.color = if (i < personality.bars) 0xFFE8EEF2.toInt() else 0x44FFFFFF
-            val bx = rect.left + 26f * scale + i * (barW + gap)
-            canvas.drawRoundRect(
-                RectF(bx, rect.centerY() + 20f * scale - bh, bx + barW, rect.centerY() + 20f * scale),
-                3f * scale,
-                3f * scale,
-                fillPaint,
-            )
+        val stroke = 4f * u
+        arcRect.set(cx - r + stroke / 2, cy - r + stroke / 2, cx + r - stroke / 2, cy + r - stroke / 2)
+        strokePaint.strokeWidth = stroke
+        strokePaint.color = 0x33FFFFFF
+        canvas.drawArc(arcRect, 0f, 360f, false, strokePaint)
+
+        // Awareness ring
+        strokePaint.color = accent
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        canvas.drawArc(arcRect, -90f, (360.0 * snapshot.dmAwareness).toFloat(), false, strokePaint)
+
+        // 100-degree rotating head-pose cone when actively monitoring
+        if ((snapshot.isEngaged || snapshot.dmIsActiveMode) && snapshot.dmFaceDetected) {
+            val attentive = snapshot.dmAwareness >= 0.95 && !snapshot.dmDistracted
+            strokePaint.color = if (attentive) 0xFF00FF40.toInt() else 0xFFFF7300.toInt()
+            strokePaint.strokeWidth = stroke
+            arcRect.set(cx - r * 0.80f, cy - r * 0.80f, cx + r * 0.80f, cy + r * 0.80f)
+            canvas.drawArc(arcRect, (snapshot.dmRotationDeg - 180.0).toFloat() - 50f, 100f, false, strokePaint)
         }
-        textPaint.color = 0xFFE8EEF2.toInt()
-        canvas.drawText(personality.label, rect.left + barsW + 30f * scale, rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        textPaint.textAlign = Paint.Align.CENTER
+        strokePaint.strokeCap = Paint.Cap.BUTT
+
+        fillPaint.color = accent
+        canvas.drawCircle(cx, cy - r * 0.18f, r * 0.23f, fillPaint)
+        arcRect.set(cx - r * 0.44f, cy + r * 0.12f, cx + r * 0.44f, cy + r * 0.88f)
+        canvas.drawArc(arcRect, 180f, 180f, true, fillPaint)
+    }
+
+    private fun drawConfidenceBall(canvas: Canvas, cx: Float, cy: Float, r: Float, u: Float, snapshot: OpenpilotUiSnapshot) {
+        val live = snapshot.isEngaged || snapshot.confidenceSeen
+        fillPaint.shader = null
+        fillPaint.color = if (live) 0xE6101010.toInt() else 0x66101010
+        canvas.drawCircle(cx, cy, r, fillPaint)
+
+        strokePaint.color = if (live) 0x2EFFFFFF else 0x1AFFFFFF
+        strokePaint.strokeWidth = 2f * u
+        canvas.drawCircle(cx, cy, r * 0.80f, strokePaint)
+        if (!live) return
+
+        val conf = snapshot.modelConfidence.coerceIn(0.0, 1.0).toFloat()
+        val dotR = r * (0.16f + 0.52f * conf)
+        val (topColor, bottomColor) = when {
+            conf > 0.5f -> 0xFF00FFCC.toInt() to 0xFF00FF26.toInt()
+            conf > 0.2f -> 0xFFFFC800.toInt() to 0xFFFF7300.toInt()
+            else -> 0xFFFF0015.toInt() to 0xFFFF0059.toInt()
+        }
+        fillPaint.shader = LinearGradient(cx, cy - dotR, cx, cy + dotR, topColor, bottomColor, Shader.TileMode.CLAMP)
+        canvas.drawCircle(cx, cy, dotR, fillPaint)
+        fillPaint.shader = null
+    }
+
+    private fun drawPersonalityChip(canvas: Canvas, rect: RectF, u: Float, personality: DrivingPersonality) {
+        drawCard(canvas, rect, u, radius = rect.height() / 2f)
+        val barW = 5f * u
+        for (i in 0 until 3) {
+            val bh = (9f + i * 5.5f) * u
+            fillPaint.color = if (i < personality.bars) 0xFFE8EEF2.toInt() else 0x44FFFFFF
+            val bx = rect.left + 16f * u + i * (barW + 3f * u)
+            canvas.drawRoundRect(bx, rect.centerY() + 10f * u - bh, bx + barW, rect.centerY() + 10f * u, 1.5f * u, 1.5f * u, fillPaint)
+        }
+        textPaint.typeface = typefaceBold
+        val size = HudLayoutPlan.DETAIL_TEXT * u
+        drawText(canvas, personality.label, rect.left + 48f * u, rect.centerY(), size, size, rect.width(), 0xFFE8EEF2.toInt(), Paint.Align.LEFT)
     }
 
     /** Slim vertical gauge of longitudinal acceleration: green = throttle, red = braking. */
-    private fun drawAccelGauge(
-        canvas: Canvas,
-        safeRect: RectF,
-        insetRect: RectF,
-        bottomBarReserve: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val trackW = 16f * scale
-        val x = insetRect.right - 44f * scale - trackW
-        val top = safeRect.top + safeRect.height() * 0.28f
-        val bottom = min(
-            safeRect.top + safeRect.height() * 0.60f,
-            insetRect.bottom - bottomBarReserve - 190f * scale,
-        ).coerceAtLeast(top + 60f * scale)
-        val mid = (top + bottom) / 2f
-        val track = RectF(x, top, x + trackW, bottom)
+    private fun drawAccelGauge(canvas: Canvas, rect: RectF, u: Float, snapshot: OpenpilotUiSnapshot) {
+        val trackW = 8f * u
+        val x = rect.centerX() - trackW / 2f
+        val mid = rect.centerY()
         fillPaint.shader = null
         fillPaint.color = 0x80000000.toInt()
-        canvas.drawRoundRect(track, trackW / 2f, trackW / 2f, fillPaint)
+        canvas.drawRoundRect(x, rect.top, x + trackW, rect.bottom, trackW / 2f, trackW / 2f, fillPaint)
 
         val a = snapshot.effectiveAccelMs2.coerceIn(-3.5, 2.0)
         if (abs(a) > 0.03) {
-            val half = (bottom - top) / 2f
+            val half = rect.height() / 2f
             val len = if (a >= 0) (a / 2.0).toFloat() * half else (-a / 3.5).toFloat() * half
             fillPaint.color = if (a >= 0) 0xFF5EE08B.toInt() else 0xFFFF5252.toInt()
-            val bar = if (a >= 0) RectF(x, mid - len, x + trackW, mid) else RectF(x, mid, x + trackW, mid + len)
-            canvas.drawRoundRect(bar, trackW / 2f, trackW / 2f, fillPaint)
+            canvas.drawRoundRect(x, if (a >= 0) mid - len else mid, x + trackW, if (a >= 0) mid else mid + len, trackW / 2f, trackW / 2f, fillPaint)
         }
-        fillPaint.color = 0xFFFFFFFF.toInt()
-        canvas.drawRect(x - 5f * scale, mid - 1.5f * scale, x + trackW + 5f * scale, mid + 1.5f * scale, fillPaint)
+        fillPaint.color = Color.WHITE
+        canvas.drawRect(rect.left + u, mid - u, rect.right - u, mid + u, fillPaint)
     }
 
-    /** Curved steering torque arc at bottom-center with optional EVPilot Lane Guard ticks & push band. */
-    private fun drawCurvedTorqueArc(
-        canvas: Canvas,
-        safeRect: RectF,
-        bottomFloor: Float,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val chordHalf = min(150f * scale, safeRect.width() * 0.17f)
-        val radius = 720f * scale
-        val halfSpanDeg = Math.toDegrees(asin((chordHalf / radius).toDouble().coerceAtMost(0.95))).toFloat()
-        val sagitta = radius * (1f - cos(Math.toRadians(halfSpanDeg.toDouble())).toFloat())
-        val baseArcY = bottomFloor - 38f * scale - sagitta
-        val cx = safeRect.centerX()
-        val cy = baseArcY + radius
-        val thick = max(8f, 22f * scale)
+    /** Curved steering torque arc with optional EVPilot Lane Guard ticks & push band. */
+    private fun drawCurvedTorqueArc(canvas: Canvas, rect: RectF, u: Float, snapshot: OpenpilotUiSnapshot) {
+        val chordHalf = min(110f * u, rect.width() / 2f - 26f * u)
+        val radius = chordHalf * 4.8f
+        val halfSpanDeg = Math.toDegrees(asin((chordHalf / radius).toDouble())).toFloat()
+        val cx = rect.centerX()
+        val cy = rect.top + 17f * u + radius
+        val thick = 12f * u
         arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
         strokePaint.strokeCap = Paint.Cap.ROUND
@@ -2220,7 +1893,7 @@ class OpenpilotCanvasRenderer {
         val showLg = snapshot.showsLaneGuard
         if (showLg) {
             strokePaint.color = 0x99FFFFFF.toInt()
-            strokePaint.strokeWidth = max(1.5f, thick * 0.14f)
+            strokePaint.strokeWidth = thick * 0.14f
             for (frac in floatArrayOf(-0.5f, 0.5f)) {
                 drawArcTick(canvas, cx, cy, radius, -90f + halfSpanDeg * frac, thick * 0.65f)
             }
@@ -2259,7 +1932,7 @@ class OpenpilotCanvasRenderer {
 
             // Center white detent
             strokePaint.color = Color.WHITE
-            strokePaint.strokeWidth = max(2f, thick * 0.16f)
+            strokePaint.strokeWidth = thick * 0.16f
             drawArcTick(canvas, cx, cy, radius, -90f, thick * 1.75f)
 
             // Left & right guard boundary marks
@@ -2282,7 +1955,7 @@ class OpenpilotCanvasRenderer {
         } else {
             // Standard center detent
             strokePaint.color = 0xCCFFFFFF.toInt()
-            strokePaint.strokeWidth = max(2f, thick * 0.15f)
+            strokePaint.strokeWidth = thick * 0.15f
             drawArcTick(canvas, cx, cy, radius, -90f, thick * 1.25f)
         }
         strokePaint.strokeCap = Paint.Cap.BUTT
@@ -2336,281 +2009,194 @@ class OpenpilotCanvasRenderer {
         }
     }
 
-    private fun drawDetailedSteeringPills(
-        canvas: Canvas,
-        safeRect: RectF,
-        bottomY: Float,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val left = safeRect.left + (if (isCompactTile) 28f else 48f) * scale
-        val pillW = (if (isCompactTile) 180f else 224f) * scale
-        val pillH = 44f * scale
-        val gap = 10f * scale
+    private class Row(val key: String, val value: String, val color: Int)
 
-        val (modeLabel, modeColor) = when (snapshot.effectiveSteeringMode) {
+    private fun steeringRows(snapshot: OpenpilotUiSnapshot): List<Row> {
+        val (mode, color) = when (snapshot.effectiveSteeringMode) {
             LateralSteeringMode.ANGLE -> "ANGLE" to 0xFF3ADB6D.toInt()
             LateralSteeringMode.TORQUE -> "TORQUE" to COLOR_TORQUE_BLUE
             null -> "OFF" to 0xFF8A949E.toInt()
         }
-        val targetStr = if (snapshot.latActive) formatAngle(snapshot.targetSteeringAngleDeg) else "–"
-        val actualStr = formatAngle(snapshot.steeringAngleDeg)
-
-        val rows = listOf(
-            Triple("STEER", modeLabel, modeColor),
-            Triple("TARGET", targetStr, Color.WHITE),
-            Triple("ACTUAL", actualStr, Color.WHITE),
+        return listOf(
+            Row("STEER", mode, color),
+            Row("TARGET", if (snapshot.latActive) formatAngle(snapshot.targetSteeringAngleDeg) else "–", Color.WHITE),
+            Row("ACTUAL", formatAngle(snapshot.steeringAngleDeg), Color.WHITE),
         )
-        var y = bottomY - rows.size * pillH - (rows.size - 1) * gap
-        for ((k, v, c) in rows) {
-            drawKvPill(canvas, left, y, pillW, pillH, scale, k, v, c)
-            y += pillH + gap
-        }
     }
 
-    private fun drawDetailedLeadPills(
-        canvas: Canvas,
-        insetRect: RectF,
-        bottomY: Float,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val pillW = (if (isCompactTile) 180f else 224f) * scale
-        val pillH = 44f * scale
-        val gap = 10f * scale
-        val left = insetRect.right - (if (isCompactTile) 26f else 42f) * scale - pillW
-
-        val lead = if (snapshot.isEngaged) snapshot.leadOne?.takeIf { it.status } else null
-        val rows = if (lead == null) {
+    private fun leadRows(snapshot: OpenpilotUiSnapshot): List<Row> {
+        val lead = snapshot.leadOne?.takeIf { it.status }
+        if (lead == null) {
             val dim = 0xFF8A949E.toInt()
-            listOf(
-                Triple("GAP", "– –", dim),
-                Triple("REL", "– –", dim),
-                Triple("LEAD", "– –", dim),
-            )
-        } else {
-            val gapSec = snapshot.leadTimeGapSec
-            val gapColor = when {
-                gapSec != null && gapSec < 0.8 -> 0xFFFF5A5A.toInt()
-                gapSec != null && gapSec < 1.4 -> 0xFFFF9A3C.toInt()
-                else -> 0xFF3ADB6D.toInt()
-            }
-            val gapStr = if (gapSec != null) "${String.format(Locale.US, "%.1f", gapSec)} s" else "–"
-            val unitStr = if (snapshot.isMetric) "km/h" else "mph"
-            val relSpeed = (lead.vRel * snapshot.speedConv).roundToInt()
-            val relStr = "${if (relSpeed > 0) "+" else ""}$relSpeed $unitStr"
-            val leadSpeed = max(0.0, (snapshot.vEgo + lead.vRel) * snapshot.speedConv).roundToInt()
-            val list = ArrayList<Triple<String, String, Int>>(4)
-            val ttc = if (snapshot.hudSections.showClosingTtc) snapshot.leadTtcSec else null
-            if (ttc != null) {
-                val ttcColor = when {
-                    ttc <= 2.5 -> 0xFFFF5A5A.toInt()
-                    ttc <= 4.5 -> 0xFFFF9A3C.toInt()
-                    else -> COLOR_LAT_CYAN
-                }
-                list.add(Triple("TTC", "${String.format(Locale.US, "%.1f", ttc)} s", ttcColor))
-            }
-            list.add(Triple("GAP", gapStr, gapColor))
-            list.add(Triple("REL", relStr, Color.WHITE))
-            list.add(Triple("LEAD", "$leadSpeed $unitStr", Color.WHITE))
-            list
+            return listOf(Row("GAP", "– –", dim), Row("REL", "– –", dim), Row("LEAD", "– –", dim))
         }
-        var y = bottomY - rows.size * pillH - (rows.size - 1) * gap
-        for ((k, v, c) in rows) {
-            drawKvPill(canvas, left, y, pillW, pillH, scale, k, v, c)
-            y += pillH + gap
+        val gap = snapshot.leadTimeGapSec
+        val gapColor = when {
+            gap != null && gap < 0.8 -> 0xFFFF5A5A.toInt()
+            gap != null && gap < 1.4 -> 0xFFFF9A3C.toInt()
+            else -> 0xFF3ADB6D.toInt()
         }
+        val unit = if (snapshot.isMetric) "km/h" else "mph"
+        val relative = (lead.vRel * snapshot.speedConv).roundToInt()
+        val speed = max(0.0, (snapshot.vEgo + lead.vRel) * snapshot.speedConv).roundToInt()
+        // Takes the place of the relative speed, because an extra row would push other information off the screen.
+        val closing = snapshot.leadTtcSec?.takeIf { snapshot.hudSections.showClosingTtc }?.let { ttc ->
+            val color = when {
+                ttc <= 2.5 -> 0xFFFF5A5A.toInt()
+                ttc <= 4.5 -> 0xFFFF9A3C.toInt()
+                else -> COLOR_LAT_CYAN
+            }
+            Row("TTC", "${String.format(Locale.US, "%.1f", ttc)} s", color)
+        }
+        return listOf(
+            Row("GAP", if (gap != null) "${String.format(Locale.US, "%.1f", gap)} s" else "–", gapColor),
+            closing ?: Row("REL", "${if (relative > 0) "+" else ""}$relative $unit", Color.WHITE),
+            Row("LEAD", "$speed $unit", Color.WHITE),
+        )
     }
 
-    private fun drawKvPill(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        width: Float,
-        height: Float,
-        scale: Float,
-        key: String,
-        value: String,
-        valueColor: Int,
-    ) {
-        val rect = RectF(left, top, left + width, top + height)
-        fillPaint.shader = null
-        fillPaint.color = 0xBD101318.toInt()
-        canvas.drawRoundRect(rect, 14f * scale, 14f * scale, fillPaint)
-
+    /** A small table: names on the left, values on the right. */
+    private fun drawRows(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, rows: List<Row>) {
+        val u = plan.unit
+        drawCard(canvas, rect, u)
+        val pad = 12f * u
+        val rowH = (rect.height() - pad) / rows.size
         textPaint.typeface = typefaceBold
-        textPaint.textSize = max(9f, 21f * scale)
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = 0xFF9BA6B8.toInt()
-        canvas.drawText(key, rect.left + 16f * scale, rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-
-        textPaint.textSize = max(10f, 26f * scale)
-        textPaint.textAlign = Paint.Align.RIGHT
-        textPaint.color = valueColor
-        canvas.drawText(value, rect.right - 16f * scale, rect.centerY() + textPaint.textSize * 0.35f, textPaint)
-        textPaint.textAlign = Paint.Align.CENTER
+        for ((i, row) in rows.withIndex()) {
+            val y = rect.top + pad / 2f + rowH * (i + 0.5f)
+            val half = (rect.width() - 2 * pad) / 2f
+            drawText(canvas, row.key, rect.left + pad, y, 17f * u, plan.minDetail, half, 0xFF9BA6B8.toInt(), Paint.Align.LEFT)
+            drawText(canvas, row.value, rect.right - pad, y, 22f * u, plan.minDetail, half * 1.2f, row.color, Paint.Align.RIGHT)
+        }
     }
 
-    private fun drawBottomStatusBar(
-        canvas: Canvas,
-        insetRect: RectF,
-        scale: Float,
-        isCompactTile: Boolean,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        val barH = 60f * scale
-        val barTop = insetRect.bottom - barH
-        fillPaint.shader = null
-        fillPaint.color = 0xE60B0D12.toInt()
-        canvas.drawRect(insetRect.left, barTop, insetRect.right, insetRect.bottom, fillPaint)
-
-        strokePaint.color = 0x22FFFFFF
-        strokePaint.strokeWidth = max(1f, 1.5f * scale)
-        canvas.drawLine(insetRect.left, barTop, insetRect.right, barTop, strokePaint)
-
-        val cells = ArrayList<Triple<String, String, Int>>(9)
-        if (snapshot.clockMode != ClockMode.OFF) {
-            val nowMs = timeProvider()
-            val minute = nowMs / 60_000L
-            if (minute != cachedClockMinute || snapshot.clockMode != cachedClockMode) {
-                val fmt = if (snapshot.clockMode == ClockMode.HOUR_24) clockFmt24 else clockFmt12
-                clockDate.time = nowMs
-                cachedClockStr = fmt.format(clockDate)
-                cachedClockMinute = minute
-                cachedClockMode = snapshot.clockMode
-            }
-            cells.add(Triple("", cachedClockStr, Color.WHITE))
+    private fun clockText(snapshot: OpenpilotUiSnapshot): String {
+        val nowMs = timeProvider()
+        val minute = nowMs / 60_000L
+        if (minute != cachedClockMinute || snapshot.clockMode != cachedClockMode) {
+            val fmt = if (snapshot.clockMode == ClockMode.HOUR_24) clockFmt24 else clockFmt12
+            clockDate.time = nowMs
+            cachedClockStr = fmt.format(clockDate)
+            cachedClockMinute = minute
+            cachedClockMode = snapshot.clockMode
         }
-        val cpuTemp = if (snapshot.cpuTempC > 0.0) "${snapshot.cpuTempC.roundToInt()}°C" else "–"
-        val memStr = if (snapshot.deviceSeen && snapshot.memoryUsagePercent > 0) "${snapshot.memoryUsagePercent}%" else "–"
-        val diskUsed = if (snapshot.deviceSeen) "${(100.0 - snapshot.freeSpacePercent).roundToInt()}%" else "–"
-        val pwrStr = if (snapshot.deviceSeen && snapshot.powerDrawW > 0.0) {
-            "${String.format(Locale.US, "%.1f", snapshot.powerDrawW)}W"
-        } else {
-            "–"
-        }
-        val calStr = if (snapshot.calStatus == "calibrated") "100%" else "${snapshot.calPerc}%"
-        val calColor = if (snapshot.calStatus == "calibrated") 0xFF3ADB6D.toInt() else 0xFFFF9A3C.toInt()
-        val gearStr = formatGear(snapshot.gearShifter)
+        return cachedClockStr
+    }
 
-        cells.add(Triple("CPU", cpuTemp, Color.WHITE))
-        if (!isCompactTile) {
-            cells.add(Triple("MEM", memStr, Color.WHITE))
-            cells.add(Triple("DISK", diskUsed, Color.WHITE))
-            cells.add(Triple("PWR", pwrStr, Color.WHITE))
-            if (snapshot.sunnypilotDetected && snapshot.spModel.activeName.isNotEmpty()) {
-                val shortMdl = snapshot.spModel.activeName.let { if (it.length > 10) it.take(9) + "…" else it }
-                cells.add(Triple("MDL", shortMdl, COLOR_LAT_CYAN))
-            }
-        }
+    /** One line about the comma itself. Shows as many facts as stay readable, most useful first. */
+    private fun drawBottomBar(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        drawCard(canvas, rect, u, radius = 10f * u)
+        val seen = snapshot.deviceSeen
+        val calibrated = snapshot.calStatus == "calibrated"
+        val cells = ArrayList<Row>(9)
+        if (snapshot.clockMode != ClockMode.OFF) cells += Row("", clockText(snapshot), Color.WHITE)
+        cells += Row("GEAR", formatGear(snapshot.gearShifter), Color.WHITE)
+        cells += Row("CPU", if (snapshot.cpuTempC > 0.0) "${snapshot.cpuTempC.roundToInt()}°C" else "–", Color.WHITE)
+        cells += Row(WIFI_CELL, "", Color.WHITE)
+        cells += Row("CAL", if (calibrated) "100%" else "${snapshot.calPerc}%", if (calibrated) 0xFF3ADB6D.toInt() else 0xFFFF9A3C.toInt())
         if (snapshot.liveTrip.active || snapshot.isAnyAssisted) {
-            val cmftColor = when {
+            val color = when {
                 snapshot.comfortScore >= 85 -> 0xFF3ADB6D.toInt()
                 snapshot.comfortScore >= 70 -> COLOR_LAT_CYAN
                 snapshot.comfortScore >= 50 -> 0xFFFF9A3C.toInt()
                 else -> 0xFFFF5252.toInt()
             }
-            cells.add(Triple("CMFT", "${snapshot.comfortScore}", cmftColor))
+            cells += Row("CMFT", "${snapshot.comfortScore}", color)
         }
-        cells.add(Triple("WI-FI", "__WIFI__", Color.WHITE))
-        cells.add(Triple("CAL", calStr, calColor))
-        cells.add(Triple("GEAR", gearStr, Color.WHITE))
+        cells += Row("MEM", if (seen && snapshot.memoryUsagePercent > 0) "${snapshot.memoryUsagePercent}%" else "–", Color.WHITE)
+        cells += Row("DISK", if (seen) "${(100.0 - snapshot.freeSpacePercent).roundToInt()}%" else "–", Color.WHITE)
+        cells += Row("PWR", if (seen && snapshot.powerDrawW > 0.0) "${String.format(Locale.US, "%.1f", snapshot.powerDrawW)}W" else "–", Color.WHITE)
+        if (snapshot.sunnypilotDetected && snapshot.spModel.activeName.isNotEmpty()) {
+            val name = snapshot.spModel.activeName.let { if (it.length > 10) it.take(9) + "…" else it }
+            cells += Row("MDL", name, COLOR_LAT_CYAN)
+        }
 
-        val densityScale = if (cells.size > 8) (8.5f / cells.size.toFloat()).coerceIn(0.74f, 1f) else 1f
-        val cellW = insetRect.width() / cells.size.toFloat()
-        val cy = barTop + barH * 0.5f
-        for ((idx, cell) in cells.withIndex()) {
-            val cx = insetRect.left + cellW * (idx + 0.5f)
-            if (idx > 0) {
-                strokePaint.color = 0x22FFFFFF
-                canvas.drawLine(insetRect.left + cellW * idx, barTop + 14f * scale, insetRect.left + cellW * idx, insetRect.bottom - 14f * scale, strokePaint)
-            }
-            if (cell.second == "__WIFI__") {
-                drawWifiBars(canvas, cx, cy, scale * densityScale, snapshot.networkStrengthBars)
-            } else if (cell.first.isEmpty()) {
-                textPaint.typeface = typefaceBold
-                textPaint.textSize = max(9f, 25f * scale * densityScale)
-                textPaint.color = cell.third
-                textPaint.textAlign = Paint.Align.CENTER
-                canvas.drawText(cell.second, cx, cy + textPaint.textSize * 0.35f, textPaint)
+        textPaint.typeface = typefaceBold
+        textPaint.textSize = HudLayoutPlan.DETAIL_TEXT * u
+        val space = textPaint.measureText(" ")
+        fun widthOf(cell: Row) = when {
+            cell.key == WIFI_CELL -> 28f * u
+            cell.key.isEmpty() -> textPaint.measureText(cell.value)
+            else -> textPaint.measureText(cell.key) + space + textPaint.measureText(cell.value)
+        }
+        val gap = 22f * u
+        val shown = ArrayList<Row>(cells.size)
+        var used = 0f
+        for (cell in cells) {
+            val w = widthOf(cell) + gap
+            if (used + w > rect.width()) break
+            shown += cell
+            used += w
+        }
+        val spare = (rect.width() - used) / shown.size.coerceAtLeast(1)
+        val y = rect.centerY() + textPaint.textSize * 0.35f
+        var x = rect.left + (gap + spare) / 2f
+        textPaint.textAlign = Paint.Align.LEFT
+        for (cell in shown) {
+            if (cell.key == WIFI_CELL) {
+                drawWifiBars(canvas, x + 14f * u, rect.centerY(), u, snapshot.networkStrengthBars)
             } else {
-                val label = "${cell.first} "
-                textPaint.textSize = max(7.5f, 18f * scale * densityScale)
-                textPaint.typeface = typefaceBold
-                val lw = textPaint.measureText(label)
-                textPaint.textSize = max(9.5f, 22f * scale * densityScale)
-                val vw = textPaint.measureText(cell.second)
-                val startX = cx - (lw + vw) * 0.5f
-
-                textPaint.textAlign = Paint.Align.LEFT
-                textPaint.textSize = max(7.5f, 18f * scale * densityScale)
-                textPaint.color = 0xFF8C8C8C.toInt()
-                canvas.drawText(label, startX, cy + textPaint.textSize * 0.35f, textPaint)
-
-                textPaint.textSize = max(9.5f, 22f * scale * densityScale)
-                textPaint.color = cell.third
-                canvas.drawText(cell.second, startX + lw, cy + textPaint.textSize * 0.35f, textPaint)
-                textPaint.textAlign = Paint.Align.CENTER
+                var valueX = x
+                if (cell.key.isNotEmpty()) {
+                    textPaint.color = 0xFF9A9A9A.toInt()
+                    canvas.drawText(cell.key, x, y, textPaint)
+                    valueX += textPaint.measureText(cell.key) + space
+                }
+                textPaint.color = cell.color
+                canvas.drawText(cell.value, valueX, y, textPaint)
             }
+            x += widthOf(cell) + gap + spare
         }
+        textPaint.textAlign = Paint.Align.CENTER
     }
 
-    private fun drawWifiBars(canvas: Canvas, cx: Float, cy: Float, scale: Float, activeBars: Int) {
-        val barW = 7f * scale
-        val gap = 3f * scale
-        val totalW = 4 * barW + 3 * gap
-        val startX = cx - totalW * 0.5f
-        val bottomY = cy + 12f * scale
+    private fun drawWifiBars(canvas: Canvas, cx: Float, cy: Float, u: Float, activeBars: Int) {
+        val barW = 5f * u
+        val gap = 2f * u
+        val startX = cx - (4 * barW + 3 * gap) / 2f
         fillPaint.shader = null
         for (i in 0 until 4) {
-            val h = (7f + i * 5f) * scale
+            val h = (5f + i * 3.7f) * u
             fillPaint.color = if (i < activeBars) 0xFF3ADB6D.toInt() else 0x44FFFFFF
             val bx = startX + i * (barW + gap)
-            canvas.drawRoundRect(RectF(bx, bottomY - h, bx + barW, bottomY), 2f * scale, 2f * scale, fillPaint)
+            canvas.drawRoundRect(bx, cy + 8f * u - h, bx + barW, cy + 8f * u, u, u, fillPaint)
         }
     }
 
-    private fun drawConnectingOverlay(
-        canvas: Canvas,
-        safeRect: RectF,
-        scale: Float,
-        snapshot: OpenpilotUiSnapshot,
-    ) {
-        fillPaint.color = 0xCC06090F.toInt()
-        canvas.drawRect(safeRect, fillPaint)
+    private fun connectionTitle(snapshot: OpenpilotUiSnapshot): String = when (snapshot.phase) {
+        ConnectionPhase.DISCOVERING -> "Searching for comma on Wi-Fi…"
+        ConnectionPhase.CONNECTING -> "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
+        else -> "Waiting for openpilot stream…"
+    }
 
-        textPaint.textAlign = Paint.Align.CENTER
+    private fun drawConnectingOverlay(canvas: Canvas, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
+        val u = plan.unit
+        val area = plan.area
+        val maxW = area.width - 24f * u
         textPaint.typeface = typefaceNormal
-        textPaint.color = 0xDDFFFFFF.toInt()
-        textPaint.textSize = max(20f, 56f * scale)
-        val title = when (snapshot.phase) {
-            ConnectionPhase.DISCOVERING -> "Searching for comma on Wi-Fi…"
-            ConnectionPhase.CONNECTING -> "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
-            else -> "Waiting for openpilot stream…"
+        val size = 32f * u
+        val title = connectionTitle(snapshot)
+        val lines = HudText.wrap(title, maxW) { textPaint.textSize = size; textPaint.measureText(it) } ?: listOf(title)
+        val topology = snapshot.topologySummary
+        val room = area.height - 24f * u - lines.size * 40f * u - (if (topology.isEmpty()) 0f else 30f * u)
+        val logs = snapshot.connectionLog.takeLast((room / (26f * u)).toInt().coerceIn(0, 6))
+        var y = area.centerY - (lines.size * 40f * u + (if (topology.isEmpty()) 0f else 30f * u) + logs.size * 26f * u) / 2f + 20f * u
+        for (line in lines) {
+            drawText(canvas, line, area.centerX, y, size, plan.minDetail, maxW, 0xDDFFFFFF.toInt())
+            y += 40f * u
         }
-        val titleY = safeRect.centerY() - 96f * scale
-        canvas.drawText(title, safeRect.centerX(), titleY, textPaint)
-
-        var y = titleY + 46f * scale
-        if (snapshot.topologySummary.isNotEmpty()) {
-            val isWarn = snapshot.topologySummary.contains("P2P only", ignoreCase = true) ||
-                snapshot.topologySummary.contains("No local Wi-Fi", ignoreCase = true)
+        if (topology.isNotEmpty()) {
+            val warn = topology.contains("P2P only", ignoreCase = true) || topology.contains("No local Wi-Fi", ignoreCase = true)
             textPaint.typeface = typefaceBold
-            textPaint.color = if (isWarn) 0xFFFFCA28.toInt() else 0xFF80D8A6.toInt()
-            textPaint.textSize = max(11f, 25f * scale)
-            canvas.drawText(snapshot.topologySummary, safeRect.centerX(), y, textPaint)
-            y += 40f * scale
+            val color = if (warn) 0xFFFFCA28.toInt() else 0xFF80D8A6.toInt()
+            drawText(canvas, topology, area.centerX, y, 20f * u, plan.minDetail, maxW, color)
+            y += 30f * u
         }
-
-        val logs = snapshot.connectionLog.takeLast(6)
         textPaint.typeface = typefaceMonoNormal
-        textPaint.color = 0x88FFFFFF.toInt()
-        textPaint.textSize = max(11f, 26f * scale)
         for (line in logs) {
-            canvas.drawText(line, safeRect.centerX(), y, textPaint)
-            y += 34f * scale
+            drawText(canvas, line, area.centerX, y, HudLayoutPlan.DETAIL_TEXT * u, plan.minDetail, maxW, 0x88FFFFFF.toInt())
+            y += 26f * u
         }
     }
 
@@ -2704,6 +2290,11 @@ class OpenpilotCanvasRenderer {
     }
 
     companion object {
+        /** Calm surface around the video. */
+        private const val BACKGROUND = 0xFF0B0E14.toInt()
+        private const val FROZEN_AFTER_MS = 3_000L
+        private const val WIFI_CELL = "WI-FI"
+
         private const val COLOR_ENGAGED = 0xFF80D8A6.toInt()
         private const val COLOR_LAT_CYAN = 0xFF00E5FF.toInt()
         private const val COLOR_LONG_PURPLE = 0xFF961CA8.toInt()

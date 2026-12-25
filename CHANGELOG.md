@@ -10,6 +10,11 @@ All notable changes to **CommaAuto** are documented in this file.
 - Browser View needs a key. Only the real Android Auto can connect to the app. App data is no longer included in Android cloud backup.
 
 ### Added
+- **The car view fits every screen shape.** Video framing has a new choice, **Automatic**: the picture keeps its shape, and speed, limits, navigation and status go around it or on its edges. It is the default for new installs. If you already used the app, your framing stays as it was, and the Drive tab offers Automatic once.
+- **HUD size** (small, normal, large) and **Driver side** (left, right) in the display settings, and in the car under Setup, Display, More. When space runs out, details are hidden and the picture gets smaller before speed, limits, status or navigation go.
+- **A guide, "How do you want to connect?"** It asks at most three questions, recommends one way with the reason, and compares the others. Each way has a setup with one action per step and a check at the end, and remembers where you were. Open it from the first card, from **How to connect** on the Device tab, or when a connection fails.
+- **Stats only, no video**, a switch on the Device tab and in the car under Setup, Status. The app then asks for no camera and draws the road from the comma's data. With the newest script the stats also come 5 times a second instead of 20.
+- **Experimental, not yet tested on a real comma: connect with a USB cable**, for wireless Android Auto or the phone alone. It uses the phone's USB tethering. The script blocks the comma's own traffic over the cable before it gets an address, so uploads can't use the phone's mobile data. It has to be allowed on the comma first. [How it works](docs/LOW_DATA_CONNECTIVITY.md#usb-cable).
 - **Experimental, not yet tested in a car: connect without the phone's hotspot.** Under Device, **How to connect**, "Same Wi-Fi" stays the default. There are two direct links:
   - **Connect straight to the comma**, for wired Android Auto (Android 13+). The comma makes a private network with its own random name and password, and the phone joins it for this app only. It can come on with the car. The comma's built-in hotspot isn't used or changed. [How to set it up](docs/INSTALL.md#connect-without-the-phones-hotspot).
   - **Phone makes a private link**, the alternative for wireless Android Auto after a parked test. It uses a random password for each phone instead of one public password.
@@ -36,6 +41,8 @@ All notable changes to **CommaAuto** are documented in this file.
 - The notification permission is asked for once, when you first record or open Browser view.
 
 ### Fixed
+- Speed, turn signals and blind spot warnings stay next to small and medium alerts, also on small and square screens. When the data has stopped, the screen says so even over a full-screen alert.
+- On newer versions, a comma with a SIM card may have sent the stream out over mobile data instead of back to the phone. The script now answers on the network the phone came from.
 - Screens stay clear of the status bar, navigation bar, camera cutout and keyboard, including on Android 15 and newer.
 - Text in the Details view no longer overlaps or runs out of its card.
 - On a phone held sideways, the Drive and HUD controls can be reached.

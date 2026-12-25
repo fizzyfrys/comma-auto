@@ -500,7 +500,7 @@
 
     <!-- Drive tab: status -->
     <string name="welcome_title">Connect your comma</string>
-    <string name="welcome_text">Put the phone and the comma on the same Wi-Fi or hotspot. The comma has to be streaming first: see Settings, Help, Installation guide.</string>
+    <string name="welcome_text">There are a few ways to do this. Answer three short questions, and the app shows the best one for you, step by step.</string>
     <string name="drive_searching">Looking for your comma…</string>
     <string name="drive_connecting_fmt">Connecting to %1$s…</string>
     <string name="drive_live_fmt">Live from %1$s</string>
@@ -511,7 +511,7 @@
     <string name="drive_no_answer">Your comma is not streaming</string>
     <string name="drive_no_answer_help">That is normal while it is parked. Otherwise its address may have changed.</string>
     <string name="drive_needs_key">Your comma wants an access key</string>
-    <string name="drive_needs_key_help">The key is missing or wrong. Scan the code on the comma again, or type the key.</string>
+    <string name="drive_needs_key_help">The key is missing or wrong. Scan the code from the streaming script again, or type the key.</string>
     <string name="drive_check_fmt">Check: %1$s</string>
     <string name="checks_title">Connection checks</string>
     <string name="check_ok_fmt">✓ %1$s: %2$s</string>
@@ -534,7 +534,7 @@
     <string name="section_device">Your comma</string>
     <string name="section_beta">Beta</string>
     <string name="device_searching">Looking for your comma…</string>
-    <string name="device_found_needs_key">Found your comma. Enter its access key below, or scan the code it shows.</string>
+    <string name="device_found_needs_key">Found your comma. Enter its access key below, or scan the code from the streaming script.</string>
     <string name="device_no_address">No address yet. Find your comma or type its address below.</string>
     <string name="device_checking_fmt">Checking %1$s…</string>
     <string name="device_state_fmt">%1$s\n%2$s</string>
@@ -684,7 +684,7 @@
     <string name="car_lead_time">Time to the car ahead</string>
     <string name="car_lead_time_text">Shown when closing in fast</string>
     <string name="car_badges_text">Frame rate, data rate and temperature</string>
-    <string name="car_more_text">Framing, night dimming and more</string>
+    <string name="car_more_text">Framing, HUD size, driver side and more</string>
     <string name="car_more_title">More display settings</string>
     <string name="install_guide_url" translatable="false">https://github.com/fizzyfrys/comma-auto/blob/main/docs/INSTALL.md</string>
     <!-- How the phone and the comma connect -->
@@ -692,7 +692,9 @@
     <string name="connect_by_wifi">Same Wi-Fi</string>
     <string name="connect_by_comma">Connect straight to the comma (experimental)</string>
     <string name="connect_by_phone">Phone makes a private link (experimental)</string>
-    <string name="connect_by_wifi_help">Both devices are on one Wi-Fi or on this phone\'s hotspot.\n\nWant to do without the hotspot? With wired Android Auto, choose \"Connect straight to the comma\". With wireless Android Auto, try \"Phone makes a private link\".</string>
+    <string name="connect_by_wifi_help">Both devices are on one Wi-Fi or on this phone\'s hotspot.</string>
+    <string name="connect_by_usb">USB cable (experimental)</string>
+    <string name="connect_by_usb_help">Plug this phone into the comma\'s spare USB port and turn on USB tethering in the phone\'s settings, each drive.</string>
     <string name="link_setup">Set up the direct link</string>
     <string name="link_log_fmt">Direct link: %1$s</string>
     <string name="link_ready">On</string>
@@ -710,7 +712,7 @@
     <string name="link_car_settling">Waiting until Android Auto has been running for 15 seconds.</string>
     <string name="link_checking_wifi">Checking that nothing else uses this phone\'s Wi-Fi…</string>
     <string name="link_car_may_use_wifi">Android Auto may be using this phone\'s Wi-Fi, so no link is started. To allow it, run the wireless test in the direct link setup.</string>
-    <string name="link_wifi_busy">This phone\'s Wi-Fi is in use, so nothing was changed.\n\nWith a cable: leave Wi-Fi on, but disconnect from the network it uses.\n\nWith wireless Android Auto: this option can\'t work. Choose \"Phone makes a private link\" instead.</string>
+    <string name="link_wifi_busy">This phone\'s Wi-Fi is in use, so nothing was changed.\n\nWith a cable: leave Wi-Fi on, but disconnect from the network it uses.\n\nWith wireless Android Auto: this option can\'t work. Choose \"USB cable\" instead.</string>
     <string name="link_already_connected">Not needed: your comma is already connected over a shared network.</string>
     <string name="link_open_app_once">Android did not let the app join from the background. Open CommaAuto once on the phone.</string>
     <string name="link_not_supported">This phone can\'t make such a link.</string>
@@ -749,7 +751,7 @@
     <string name="link_turn_off">Turn off the link</string>
     <string name="link_allow">Allow in Android</string>
     <string name="link_permission_denied">Android did not allow it. In the phone\'s settings, open the CommaAuto app and allow nearby devices (Android 12 and older: precise location).</string>
-    <string name="link_enter_both">Type both exactly as the comma shows them. The name looks like CommaAuto-AB23 and the password has 16 letters and digits.</string>
+    <string name="link_enter_both">Type both exactly as the streaming script shows them. The name looks like CommaAuto-AB23 and the password has 16 letters and digits.</string>
     <string name="link_only_parked">Do this only while parked.</string>
     <string name="link_wireless_title">Wireless Android Auto</string>
     <string name="link_wireless_text">Wireless Android Auto uses this phone\'s Wi-Fi, so the link stays off with it until you have tested it. Do this parked, with wireless Android Auto running and music playing. It takes two minutes. Android Auto may stop during the test.</string>
@@ -785,5 +787,164 @@
     <string name="result_network">Done.</string>
     <string name="result_network_used">Done. This phone has the name and password. Last step: turn the car on and stay parked. Then open Device, \"Set up the direct link\", and tap \"Connect\".</string>
     <string name="result_network_switching">The private network turns off in a few seconds, which can cut this connection. Once the phone and the comma share a Wi-Fi network again, connect to see the result.</string>
-</resources>
 
+    <!-- Adaptive HUD: framing, size and driver side -->
+    <string name="framing_auto">Automatic</string>
+    <string name="framing_auto_help">Keeps the picture\'s shape and puts the information around it</string>
+    <string name="framing_fill_help">No empty space, but wide or tall screens cut off a lot of the picture</string>
+    <string name="framing_full_help">Never cuts anything off, so there can be empty space around it</string>
+    <string name="framing_hint_title">New: automatic framing</string>
+    <string name="framing_hint_text">Your video fills the car screen, which can cut off a lot of the picture. Automatic keeps the picture\'s shape and puts speed and limits around it.</string>
+    <string name="framing_hint_switch">Use Automatic</string>
+    <string name="framing_hint_keep">Keep as it is</string>
+    <string name="label_hud_size">HUD size</string>
+    <string name="hud_size_small">Small</string>
+    <string name="hud_size_small_help">More fits on the screen</string>
+    <string name="hud_size_normal">Normal</string>
+    <string name="hud_size_normal_help">Suits most screens</string>
+    <string name="hud_size_large">Large</string>
+    <string name="hud_size_large_help">Easier to read, but shows fewer details. Small screens may stay at a smaller size</string>
+    <string name="label_driver_side">Driver side</string>
+    <string name="driver_side_left">Left</string>
+    <string name="driver_side_left_help">Speed and limits go on the left</string>
+    <string name="driver_side_right">Right</string>
+    <string name="driver_side_right_help">Speed and limits go on the right</string>
+
+    <!-- Stats only -->
+    <string name="stats_only">Stats only</string>
+    <string name="switch_stats_only">Stats only, no video</string>
+    <string name="stats_only_text">Sends much less data and gives this phone less work. The app draws the road from the comma\'s data. Changing this reconnects.</string>
+    <string name="stats_only_rate_fmt">%1$d updates a second</string>
+    <string name="drive_stats_only_fmt">%1$s · stats only</string>
+    <string name="drive_link_stats_only_fmt">%1$s · stats only, %2$d updates a second · %3$s</string>
+    <string name="car_stats_only_fmt">Stats only, no video. %1$d updates a second</string>
+    <string name="car_show_video">Show video</string>
+    <string name="car_stats_on">Reconnecting without video…</string>
+    <string name="car_video_on">Reconnecting with video…</string>
+
+    <!-- USB cable, under Set up and manage -->
+    <string name="cable_setting">Allow the USB cable</string>
+    <string name="cable_text">Lets a phone connect through the comma\'s spare USB port, with the phone\'s USB tethering. The script blocks the comma\'s uploads over the cable. Start streaming first: the block works only while streaming is ready.</string>
+    <string name="device_action_cable_on">Allow the USB cable</string>
+    <string name="device_action_cable_off">Stop allowing the USB cable</string>
+    <string name="confirm_cable_on">When a phone with USB tethering is plugged in, the comma connects to it and blocks its own traffic over the cable, so that uploads can\'t use the phone\'s mobile data.\n\nThe block works only while streaming is ready. Turn on autostart too, or start streaming after each reboot before you plug the phone in.</string>
+    <string name="confirm_cable_off">Unplug the phone or turn off its USB tethering afterwards. Without the script\'s block, the comma may use the phone\'s mobile data over the cable.</string>
+    <string name="result_cable_fmt">Saved. The comma says:\n%1$s</string>
+
+    <!-- Guide: how do you want to connect? -->
+    <string name="action_connect_guide">Choose how to connect</string>
+    <string name="action_connect_help">Help me connect</string>
+    <string name="guide_title">How do you want to connect?</string>
+    <string name="guide_question_fmt">Question %1$d of %2$d</string>
+    <string name="guide_step_fmt">Step %1$d of %2$d</string>
+    <string name="guide_next">Next</string>
+    <string name="guide_done_next">Done, next step</string>
+    <string name="guide_look_again">Look again</string>
+    <string name="guide_finish">Finish</string>
+    <string name="guide_all_ways">All ways to connect</string>
+    <string name="guide_help_me">Help me choose</string>
+    <string name="guide_ask_again">Answer the questions again</string>
+    <string name="guide_open_manage">Open \"Set up and manage\"</string>
+    <string name="guide_open_hotspot">Open hotspot settings</string>
+    <string name="guide_open_wifi">Open Wi-Fi settings</string>
+    <string name="guide_no_settings">Open this phone\'s settings yourself: this phone has no shortcut to them</string>
+
+    <string name="guide_ask_car">Do you use Android Auto?</string>
+    <string name="guide_ask_car_text">It decides what is still free on this phone: the USB port or the Wi-Fi.</string>
+    <string name="guide_car_cable">Yes, with a cable</string>
+    <string name="guide_car_wireless">Yes, wireless. An adapter in the car\'s USB port counts too.</string>
+    <string name="guide_car_none">No, only this phone</string>
+    <string name="guide_ask_picture">What do you want to see?</string>
+    <string name="guide_ask_picture_text">You can change this at any time on the Device tab or in the car.</string>
+    <string name="guide_picture_video">Road camera and stats</string>
+    <string name="guide_picture_stats">Only stats. Less data and less work for this phone.</string>
+    <string name="guide_ask_hotspot">May the app use this phone\'s hotspot?</string>
+    <string name="guide_ask_hotspot_text">The picture and stats use no hotspot data. The comma may use some for its own uploads.</string>
+    <string name="guide_hotspot_ok">Yes, or both are on another Wi-Fi in the car</string>
+    <string name="guide_hotspot_no">I would rather not</string>
+    <string name="guide_best_title">Best for you</string>
+    <string name="guide_other_ways">Other ways</string>
+    <string name="guide_ways_text">Every way can show video or only stats. Experimental means built and tested in software, but not yet in a car.</string>
+    <string name="guide_bluetooth">Why no Bluetooth? openpilot and sunnypilot\'s release versions have it switched off, and no app can change that. Newer sunnypilot versions (master, staging and dev) include it. It could carry stats there, but never video, and this app does not support it yet.</string>
+
+    <string name="way_choose">Set this up</string>
+    <string name="way_continue">Continue setup</string>
+    <string name="way_in_use">In use now</string>
+    <string name="way_good_fmt">Good for: %1$s</string>
+    <string name="way_needs_fmt">Needs: %1$s</string>
+    <string name="way_data_fmt">Hotspot data: %1$s</string>
+    <string name="way_no_data">none.</string>
+    <string name="way_not_wireless">Does not work with wireless Android Auto.</string>
+    <string name="way_needs_android_auto">Works only while Android Auto is running.</string>
+    <string name="way_port_taken">Does not work with wired Android Auto: the car needs this phone\'s USB port.</string>
+    <string name="way_wifi_what">The comma joins this phone\'s hotspot, or both are on one Wi-Fi.</string>
+    <string name="way_wifi_good">every kind of Android Auto, and the phone alone.</string>
+    <string name="way_wifi_needs">with wireless Android Auto, a phone that can run its hotspot at the same time.</string>
+    <string name="way_wifi_data">not for picture or stats, but the comma may use it for its own uploads.</string>
+    <string name="way_comma_what">The comma makes its own Wi-Fi network, and this app joins it.</string>
+    <string name="way_comma_good">wired Android Auto without a hotspot.</string>
+    <string name="way_comma_needs">Android 13 or newer. Not possible with openpilot release3 or master.</string>
+    <string name="way_phone_what">This phone makes a small Wi-Fi network without internet, and the comma joins it.</string>
+    <string name="way_phone_good">Android Auto without a hotspot, also wireless if a two-minute test goes well.</string>
+    <string name="way_phone_needs">Android Auto, and a one-time setup while parked.</string>
+    <string name="way_usb_what">A cable between this phone and the comma. No Wi-Fi between them at all.</string>
+    <string name="way_usb_good">wireless Android Auto, or the phone alone.</string>
+    <string name="way_usb_needs">a USB data cable, the comma\'s spare USB port, and USB tethering turned on each drive. Some carriers block tethering.</string>
+    <string name="way_usb_data">none while streaming is ready on the comma. Without it, the comma may use your mobile data over the cable.</string>
+
+    <string name="why_wifi">It is the simplest way, and works with every kind of Android Auto.</string>
+    <string name="why_comma">It needs no hotspot, and nothing to switch on before a drive.</string>
+    <string name="why_phone_old">It needs no hotspot, and works with this phone\'s Android version.</string>
+    <string name="why_usb_wireless">Everything goes through the cable, so wireless Android Auto keeps the Wi-Fi to itself.</string>
+    <string name="why_usb_phone">It needs no hotspot, and works without Android Auto.</string>
+
+    <string name="step_stream">Start streaming on the comma</string>
+    <string name="step_stream_text">Do this parked, with the car off. Follow step 2 of the installation guide. At the end a code appears in the window on your computer, not on the comma.\n\nAlready done? Go on.</string>
+    <string name="step_pair">Pair this phone</string>
+    <string name="step_pair_text">Scan the last code in the window on your computer with this phone\'s camera app, and tap \"Pair\". Did you start streaming with \"Set up and manage\" in this app? Then there is no code: the app pairs itself.\n\nYou can also type the access key on the Device tab.</string>
+    <string name="step_pair_done">This phone already has an access key.</string>
+    <string name="step_pair_network_text">Scan the last code in the window on your computer with this phone\'s camera app, and tap \"Pair\". The code holds the access key and the comma\'s network.\n\nDid you turn on \"Automatic network\" in this app? Then there is no code: the app fills in both itself.</string>
+    <string name="step_pair_network_done">This phone has an access key, and the name and password of a comma\'s network.</string>
+    <string name="step_pair_network_missing">This phone has an access key, but not the comma\'s network. Scan the code again: it also holds the network.</string>
+    <string name="step_hotspot">Turn on this phone\'s hotspot</string>
+    <string name="step_hotspot_text">Pick 5 GHz if the phone offers it. Are both devices already on the same Wi-Fi in the car? Then skip this step and the next one.</string>
+    <string name="step_join">Connect the comma to the hotspot</string>
+    <string name="step_join_text">On the comma, open Settings, Network, and choose this phone\'s hotspot. The comma remembers it.</string>
+    <string name="step_network">Turn on the comma\'s network</string>
+    <string name="step_network_text">In \"Set up and manage\", turn on \"Automatic network\". The car has to be off, and the phone and the comma have to share a Wi-Fi network.\n\nNo SSH key in the app? The installation guide has the command. It shows a new code on your computer: leave that window open, you need it soon.</string>
+    <string name="step_car">Turn the car on</string>
+    <string name="step_car_text">Stay parked. The comma streams only while the car is on, and needs about a minute.</string>
+    <string name="step_free_wifi">Free this phone\'s Wi-Fi</string>
+    <string name="step_free_wifi_text">Leave Wi-Fi on, but disconnect from the network it uses.</string>
+    <string name="step_join_comma">Join the comma\'s network once</string>
+    <string name="step_join_comma_text">Open the setup below, tap \"Connect\" and accept Android\'s question. Come back here when it says that it works.</string>
+    <string name="step_phone_link">Turn on the link once</string>
+    <string name="step_phone_link_text">Open the setup below and follow it. On the comma, you type the password it shows. Come back here when it says that it works.</string>
+    <string name="step_phone_link_wireless_text">Wireless Android Auto must not run during this step, because it blocks the link. Stop it first, for example by turning off this phone\'s Bluetooth. Leave Wi-Fi on.\n\nThen open the setup below and follow it. On the comma, you type the password it shows. Come back here when it says that it works.</string>
+    <string name="step_wireless">Test it with wireless Android Auto</string>
+    <string name="step_wireless_text">Turn this phone\'s Bluetooth on again if you turned it off. Stay parked, with wireless Android Auto running and music playing. Open the setup below and tap \"Test with wireless Android Auto\". It takes two minutes. Don\'t skip it: without it, the link stays off with wireless Android Auto.</string>
+    <string name="step_cable">Allow the cable on the comma</string>
+    <string name="step_cable_text">With the car off, open \"Set up and manage\" and turn on \"Allow the USB cable\". It needs the newest streaming script, and streaming has to be started. This also blocks the comma\'s uploads over the cable. Don\'t skip it: without the block, the comma may use your mobile data.\n\nNo SSH key in the app? The installation guide has the command.</string>
+    <string name="step_plug">Plug in the cable</string>
+    <string name="step_plug_text">Connect this phone to the comma\'s spare USB port. Leave the cable that goes to the car where it is.</string>
+    <string name="step_tether">Turn on USB tethering</string>
+    <string name="step_tether_text">It is in this phone\'s hotspot settings, and works only while the cable is plugged in. Android turns it off when you unplug, so repeat this each drive.</string>
+    <string name="step_check">Check the connection</string>
+    <string name="check_looking">Looking for your comma…</string>
+    <string name="check_works">It works! The picture and stats arrive from your comma.</string>
+    <string name="check_works_stats">It works! Stats arrive from your comma. You chose to leave out the video.</string>
+    <string name="check_no_picture">Stats arrive, but no picture yet. Wait a few seconds. If it stays away, turn the car off and on.</string>
+    <string name="check_link_ready">This phone is set up. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.</string>
+    <string name="check_link_ready_cable">This phone is set up for Android Auto over a cable. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.\n\nIt does not work with wireless Android Auto.</string>
+    <string name="check_link_not_yet">The app can\'t tell yet whether the link works. Look again to open its setup. If it said that it works before, you are done.</string>
+    <string name="check_wireless_test">Not finished. The app starts this link next to wireless Android Auto only after the wireless test went well. Go back one step and run it.</string>
+    <string name="check_wireless_test_or_cable">Not finished. With wireless Android Auto, go back one step and run the test: the link stays off without it.\n\nWith a cable you don\'t need the test. Tap \"All ways to connect\", then \"Help me choose\", and answer that you use a cable.</string>
+    <string name="check_not_over_cable">Your comma answers, but not over the cable. Check that USB tethering is on and that it is a data cable. Turn this phone\'s Wi-Fi off for this check, then look again.</string>
+    <string name="check_not_over_wifi">Your comma answers, but not over a shared Wi-Fi. Unplug any cable between them, turn off any VPN on this phone, then look again.</string>
+    <string name="check_other_way">Another way to connect is chosen now. Look again to go back to this one.</string>
+    <string name="check_key">Found your comma, but the access key is missing or wrong. Go back to \"Pair this phone\".</string>
+    <string name="check_no_answer">Found the address, but nothing streams there. Is the car on, and was streaming started on the comma?</string>
+    <string name="check_not_found_wifi">Can\'t find your comma. Is the car on, and is the comma connected to this phone\'s hotspot or the same Wi-Fi?</string>
+    <string name="check_not_found_usb">Can\'t find your comma. Is the car on, is USB tethering on, and is the cable allowed on the comma? Unplug the cable and try once more.</string>
+    <string name="check_demo">Demo mode is on. Look again to turn it off and search for your comma.</string>
+</resources>

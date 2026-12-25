@@ -2,6 +2,7 @@ package ai.comma.auto.car
 
 import ai.comma.auto.R
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.ui.helpRes
 import ai.comma.auto.ui.labelRes
 import androidx.annotation.StringRes
 import androidx.car.app.CarContext
@@ -22,7 +23,17 @@ class CommaCarMoreSettingsScreen(
     override fun onGetTemplate(): Template {
         val settings = orchestrator.currentSettings()
         val list = ItemList.Builder()
-            .addItem(row(R.string.label_framing, settings.videoScaleMode.labelRes) { orchestrator.cycleVideoScaleMode() })
+            .addItem(
+                row(R.string.label_framing, settings.videoScaleMode.labelRes, settings.videoScaleMode.helpRes) {
+                    orchestrator.cycleVideoScaleMode()
+                },
+            )
+            .addItem(row(R.string.label_hud_size, settings.hudSize.labelRes, settings.hudSize.helpRes) { orchestrator.cycleHudSize() })
+            .addItem(
+                row(R.string.label_driver_side, settings.driverSide.labelRes, settings.driverSide.helpRes) {
+                    orchestrator.cycleDriverSide()
+                },
+            )
             .addItem(row(R.string.label_night, settings.nightMode.labelRes) { orchestrator.cycleNightMode() })
             .addItem(row(R.string.label_generation, settings.generation.labelRes) { orchestrator.cycleGeneration() })
             .addItem(row(R.string.label_lead, settings.leadIndicatorStyle.labelRes) { orchestrator.cycleLeadIndicatorStyle() })
@@ -35,9 +46,15 @@ class CommaCarMoreSettingsScreen(
             .build()
     }
 
-    private fun row(@StringRes title: Int, @StringRes value: Int, next: () -> Unit): Row = Row.Builder()
+    private fun row(
+        @StringRes title: Int,
+        @StringRes value: Int,
+        @StringRes help: Int? = null,
+        next: () -> Unit,
+    ): Row = Row.Builder()
         .setTitle(carContext.getString(title))
         .addText(carContext.getString(value))
+        .apply { if (help != null) addText(carContext.getString(help)) }
         .setOnClickListener(
             ParkedOnlyOnClickListener.create {
                 next()

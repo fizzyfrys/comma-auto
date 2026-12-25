@@ -14,6 +14,7 @@ Copy this file to /tmp on the comma, then:
     python3 /tmp/commaauto_stream.py network auto on     experimental: the comma broadcasts a private Wi-Fi
                                                      network for each drive ("auto off" to stop)
     python3 /tmp/commaauto_stream.py network on      turn that network on now ("off", "status")
+    python3 /tmp/commaauto_stream.py cable on        experimental: let a phone connect with a USB cable ("off" to stop)
 
 How it stays out of openpilot's way:
   - It edits no openpilot files, and runs outside openpilot, so a crash in it cannot make
@@ -40,6 +41,12 @@ the comma's Wi-Fi settings once it is turned off. The built-in hotspot and your 
   - "network auto on" turns it on when the car starts, and off once the car has been off for 5
     minutes. It works while streaming is ready, so turn on autostart as well to keep it after a reboot.
   - Phones on it still need the access key.
+
+The USB cable works with the phone's USB tethering, on the comma's spare USB port. This script gives the cable
+an address and blocks everything the comma itself tries to send through it, so its uploads cannot use the
+phone's mobile data. The block is there before the cable gets an address. If it cannot be made, the cable is
+turned off instead. All of this is gone after a reboot.
+  - It works only while streaming is ready. Without it, some versions use the cable for the internet by themselves.
 """
 import base64
 import ctypes
@@ -51,6 +58,7 @@ import mmap
 import os
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -88,6 +96,10 @@ NETWORK_HELPER_LIMIT = float(os.environ.get("COMMAAUTO_NETWORK_LIMIT", "90"))  #
 NETWORK_FILE = KEY_FILE + ".network"  # name and password of the private network
 NETWORK_AUTO_FILE = KEY_FILE + ".network-auto"  # exists while it may turn itself on for drives
 NETWORK_ADDRESS = "192.168.43.1"
+CABLE_FILE = KEY_FILE + ".cable"  # exists while phones may connect with a USB cable
+CABLE_RETRY = float(os.environ.get("COMMAAUTO_CABLE_RETRY", "10"))
+CABLE_MAX_TRIES = 5
+INTERFACES = os.environ.get("COMMAAUTO_INTERFACES", "/sys/class/net")
 BOOT_DELAY = float(os.environ.get("COMMAAUTO_BOOT_DELAY", "90"))
 # openpilot's control loops, camera and car connection run on cores 3 to 7. What it runs on 0 to 2
 # has real-time priority, so it always goes ahead of this.
@@ -115,6 +127,10 @@ class NetworkError(Exception):
   """Its text is shown and logged, so it must never hold the password."""
 
 
+class Thinned(str):
+  """The name of a service that is sent less often, because nobody watches video next to it."""
+
+
 # --- what the stream may contain ---
 
 def read_permissions():
@@ -134,7 +150,9 @@ def restrict(body, allowed=frozenset()):
   body.bridge_services_in = []
   if getattr(body, "raw", False):
     raise ValueError("raw streaming is disabled on this device")
-  body.bridge_services_out = [s for s in body.bridge_services_out if s in services]
+  # sound is the exception: it needs every message in time
+  name = Thinned if not body.cameras and MICROPHONE not in body.bridge_services_out else str
+  body.bridge_services_out = [name(s) for s in body.bridge_services_out if s in services]
   return body
 
 
@@ -230,6 +248,7 @@ def passive_sub_master(messaging, slots, services_allowed):
 
   class PassiveSubMaster:
     INTERVAL = 0.045  # CommaAuto draws 20 times a second, so faster services are thinned out
+    THINNED_INTERVAL = 0.195  # five times a second is enough for stats without video
 
     def __init__(self, services, *_args, **_kwargs):
       self.queues = {s: PassiveQueue(s, slots) for s in services if s in services_allowed}
@@ -238,6 +257,7 @@ def passive_sub_master(messaging, slots, services_allowed):
       self.logMonoTime = dict.fromkeys(self.queues, 0)
       self.data = {}
       self.next_update = 0.0
+      self.interval = self.THINNED_INTERVAL if any(isinstance(s, Thinned) for s in services) else self.INTERVAL
 
     def __getitem__(self, service):
       return self.data[service]
@@ -247,7 +267,7 @@ def passive_sub_master(messaging, slots, services_allowed):
       now = time.monotonic()
       if now < self.next_update:
         return
-      self.next_update = now + self.INTERVAL
+      self.next_update = now + self.interval
       for service, queue in self.queues.items():
         if service == MICROPHONE:
           self.update_microphone(queue)
@@ -320,6 +340,9 @@ def load_webrtcd(allowed=frozenset()):
     isolate_messaging(package, slots, SERVICES | {MICROPHONE} if "microphone" in allowed else SERVICES)
 
   webrtcd.StreamRequestBody = lambda *args, **kwargs: restrict(original(*args, **kwargs), allowed)
+  default_route_ip = getattr(webrtcd, "_default_route_ip", None)
+  if default_route_ip:  # newer versions would send the stream out over the comma's SIM instead of back to the phone
+    webrtcd._default_route_ip = lambda: GateHandler.reached_at or default_route_ip()
   for name in set(cameras) - (CAMERAS | {"driver"} if "driver-camera" in allowed else CAMERAS):
     del cameras[name]  # also blocks switching to it later in a session
 
@@ -444,6 +467,7 @@ class GateHandler(BaseHTTPRequestHandler):
   protocol_version = "HTTP/1.1"
   timeout = 10
   gate = None
+  reached_at = None  # the comma's address on the network that the last paired phone came from
 
   def reply(self, status, body, headers=()):
     self.close_connection = True
@@ -474,6 +498,7 @@ class GateHandler(BaseHTTPRequestHandler):
       answer = json.dumps({"driverCamera": "driver-camera" in self.gate.allowed, "microphone": "microphone" in self.gate.allowed}).encode()
       signature = sign(self.gate.key, "response", nonce, "200", answer)
       return self.reply(200, answer, [("Content-Type", "application/json"), (AUTH_HEADER, signature)])
+    GateHandler.reached_at = self.connection.getsockname()[0]
     try:
       upstream = http.client.HTTPConnection("127.0.0.1", INTERNAL_PORT, timeout=35)
       upstream.request(method, self.path, body, {"Content-Type": "application/json"})
@@ -929,6 +954,176 @@ class AutomaticNetwork:
       self.logged = True
 
 
+# --- a USB cable to the phone ---
+
+CABLE = "commaauto0"  # its own name, so that these rules can never touch anything else, and nothing else sets it up
+PHONE_DRIVERS = {"rndis_host", "cdc_ncm", "cdc_ether", "cdc_eem"}
+CABLE_RULES = [  # the comma may answer the phone, but never start anything over the cable
+  ["OUTPUT", "-o", CABLE, "-m", "conntrack", "!", "--ctstate", "ESTABLISHED", "-j", "DROP"],
+  ["FORWARD", "-o", CABLE, "-j", "DROP"],
+  ["FORWARD", "-i", CABLE, "-j", "DROP"],
+]
+
+
+def cable_allowed():
+  return os.path.exists(CABLE_FILE)
+
+
+def phone_interface():
+  """Returns the name and number of the network a phone offers over USB, or None. Adapters are left alone."""
+  try:
+    names = sorted(os.listdir(INTERFACES))
+  except OSError:
+    return None
+  for name in names:
+    try:
+      if os.path.basename(os.readlink(os.path.join(INTERFACES, name, "device/driver"))) in PHONE_DRIVERS:
+        with open(os.path.join(INTERFACES, name, "ifindex")) as f:
+          return name, int(f.read())
+    except (OSError, ValueError):
+      continue  # not a USB device, or it was just unplugged
+  return None
+
+
+def dhcp_message(kind, transaction, mac, options=()):
+  """A DHCP request as a whole IP packet, because the comma has no address to send from yet."""
+  body = struct.pack("!4B4s2H16x16s192x4s", 1, 1, 6, 0, transaction, 1, 0x8000, mac, b"\x63\x82\x53\x63")
+  for code, data in ((53, bytes([kind])), *options, (55, bytes([1]))):  # asks for the netmask only: no router, no names
+    body += bytes([code, len(data)]) + data
+  body = (body + b"\xff").ljust(300, b"\0")
+  udp = struct.pack("!4H", 68, 67, 8 + len(body), 0) + body
+  header = struct.pack("!2B3H2BH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0, bytes(4), b"\xff" * 4)
+  checksum = 0xffff - sum(struct.unpack("!10H", header)) % 0xffff
+  return header[:10] + struct.pack("!H", checksum) + header[12:] + udp
+
+
+def read_dhcp(packet, transaction):
+  """Returns the kind, the offered address and the options of an answer to us, or None."""
+  if len(packet) < 28 or packet[0] >> 4 != 4 or packet[9] != 17:
+    return None
+  udp = packet[(packet[0] & 15) * 4:]
+  body = udp[8:]
+  if udp[2:4] != b"\0\x44" or len(body) < 241 or body[0] != 2 or body[4:8] != transaction or body[236:240] != b"\x63\x82\x53\x63":
+    return None
+  options, at = {}, 240
+  while at + 1 < len(body) and body[at] != 255:
+    if body[at] == 0:
+      at += 1
+      continue
+    options[body[at]] = body[at + 2:at + 2 + body[at + 1]]
+    at += 2 + body[at + 1]
+  return (options.get(53) or b"\0")[0], body[16:20], options
+
+
+def ask_phone_for_address(name):
+  """Returns the address and prefix length the phone gives us.
+
+  shortcut: the address is never renewed. The comma is the only device on the cable, and plugging it in again
+  asks again. Renew it if a phone ever hands out the address twice.
+  """
+  offer, request, answer = 1, 3, 5
+  with open(os.path.join(INTERFACES, name, "address")) as f:
+    mac = bytes.fromhex(f.read().strip().replace(":", ""))
+  transaction = secrets.token_bytes(4)
+  with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800)) as s:
+    s.bind((name, 0x0800))
+    kind, options = offer, ()
+    for _ in range(10):
+      s.sendto(dhcp_message(kind, transaction, mac, options), (name, 0x0800, 0, 0, b"\xff" * 6))
+      end = time.monotonic() + 2
+      while (left := end - time.monotonic()) > 0 and select.select([s], [], [], left)[0]:
+        reply = read_dhcp(s.recv(2048), transaction)
+        if reply is None or not any(reply[1]):
+          continue
+        if reply[0] == 2 and kind == offer:
+          kind, options = request, ((50, reply[1]), (54, reply[2].get(54, b"")))
+          break
+        if reply[0] == answer and kind == request:
+          prefix = int.from_bytes(reply[2].get(1, b""), "big").bit_count() or 24
+          return socket.inet_ntoa(reply[1]), prefix
+  raise NetworkError("the phone gave the cable no address; turn USB tethering off and on")
+
+
+def run_or_fail(problem, *command):
+  if subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=False).returncode != 0:
+    raise NetworkError(problem)
+
+
+def try_run(*command):
+  try:
+    run_or_fail("", *command)
+  except (NetworkError, OSError, subprocess.TimeoutExpired):
+    pass
+
+
+def set_up_cable(name):
+  """Runs as root. Blocks the comma's own traffic first, and only then lets the cable work."""
+  run_or_fail("the cable could not be set up", "ip", "link", "set", name, "down")
+  for rule in CABLE_RULES:
+    if subprocess.run(["iptables", "-w", "5", "-C", *rule], capture_output=True, timeout=10, check=False).returncode != 0:
+      run_or_fail("the comma's uploads could not be blocked, so the cable stays off", "iptables", "-w", "5", "-I", *rule)
+  if name != CABLE:
+    run_or_fail("the cable could not be set up", "ip", "link", "set", name, "name", CABLE)
+  # IPv6 has rules of its own, so it is turned off here instead
+  run_or_fail("the comma's uploads could not be blocked, so the cable stays off", "sysctl", "-w", f"net.ipv6.conf.{CABLE}.disable_ipv6=1")
+  try_run("nmcli", "device", "set", CABLE, "managed", "no")  # some versions would add an internet route
+  try_run("ip", "addr", "flush", "dev", CABLE)
+  run_or_fail("the cable could not be set up", "ip", "link", "set", CABLE, "up")
+  address, prefix = ask_phone_for_address(CABLE)
+  # a high metric, so that a Wi-Fi network with the same addresses keeps working
+  number = int.from_bytes(socket.inet_aton(address), "big") >> 32 - prefix << 32 - prefix
+  run_or_fail("the cable could not be set up", "ip", "addr", "replace", f"{address}/{prefix}", "dev", CABLE, "noprefixroute")
+  run_or_fail("the cable could not be set up", "ip", "route", "replace", f"{socket.inet_ntoa(number.to_bytes(4, 'big'))}/{prefix}",
+              "dev", CABLE, "src", address, "metric", "700")
+
+
+def cable_helper():
+  """Runs in its own process with sudo, and ends by itself, because the supervisor may not end it."""
+  signal.alarm(60)
+  try:
+    yield_to_openpilot(os.getpid())
+    set_up_cable(sys.argv[2])
+  except Exception as e:
+    if phone_interface():  # unplugged is not a problem
+      print(f"cable: {e if isinstance(e, NetworkError) else type(e).__name__}", flush=True)
+    raise SystemExit(1) from None
+
+
+class Cable:
+  """Notices a phone on the USB port. Like the network, the work is done by a helper."""
+
+  def __init__(self):
+    self.helper = None
+    self.number = None
+    self.tries = 0
+    self.next_try = 0.0
+
+  def step(self):
+    if self.helper is not None:
+      result = self.helper.poll()
+      if result is None:
+        return
+      self.helper = None
+      if result == 0:
+        self.tries = CABLE_MAX_TRIES
+    phone = phone_interface() if cable_allowed() else None
+    if phone is None:
+      self.number = None
+      return
+    if phone[1] != self.number:  # plugged in, or tethering was turned on, since the last look
+      self.number, self.tries, self.next_try = phone[1], 0, 0.0
+    now = time.monotonic()
+    if self.tries >= CABLE_MAX_TRIES or now < self.next_try:
+      return
+    self.tries += 1
+    self.next_try = now + CABLE_RETRY
+    try:
+      self.helper = subprocess.Popen(["sudo", "-n", sys.executable, os.path.abspath(__file__), "cable-helper", phone[0]],
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+      print(f"cable: {type(e).__name__}", flush=True)
+
+
 # --- background program ---
 
 def stop_children(children):
@@ -998,8 +1193,9 @@ def set_streaming_flag(on):
     os.remove(STREAMING_FLAG)
 
 
-def supervise():
+def supervise(cable=None):
   """Streams while the car is on, using only spare CPU time."""
+  cable = cable or Cable()
   stopping = False
 
   def request_stop(*_):
@@ -1042,6 +1238,7 @@ def supervise():
           children[1:] = [launch(*commands[1])]
       car = car_state()
       network.step(car)
+      cable.step()
       if car != "on":
         if children:
           stop_all()
@@ -1206,6 +1403,7 @@ def print_network():
   if saved := read_network():
     print(f"Network name: {saved[0]}")
   print(f"Automatic network: {'on' if automatic_network() else 'off'}")
+  print(f"USB cable: {'on' if cable_allowed() else 'off'}")
 
 
 def print_network_pairing():
@@ -1287,17 +1485,46 @@ def set_automatic_network(on):
   print("Automatic network: on")
   print("It turns on when the car does, and off once the car has been off for 5 minutes.")
   print("The comma leaves your home Wi-Fi while it is on.")
+  print_older_version_notes()
+  if not startup_lines()[1]:
+    print("To keep this after a reboot, also run: autostart on")
+  print("This stays on until you run: network auto off")
+  return 0
+
+
+def set_cable(setting):
+  if setting not in ("on", "off"):
+    print("Use: cable on, or cable off")
+    return 2
+  if setting == "off":
+    save_choice(CABLE_FILE, "")
+    print("USB cable: off")
+    print("Now unplug the phone, or turn off its USB tethering.")
+    return 0
+  if refuse_unless_parked():
+    return 1
+  if read_key() is None:
+    print("Run start first to get an access key.")
+    return 1
+  save_choice(CABLE_FILE, "on")
+  print("USB cable: on")
+  print("Use the comma's spare USB port, not the one its car cable is in. Then turn on USB tethering on the phone.")
+  print("The comma cannot use the phone's mobile data over the cable while streaming is ready.")
+  print_older_version_notes()
+  if not startup_lines()[1]:
+    print("After a reboot, run start before you plug the phone in, or use: autostart on")
+  print("This stays on until you run: cable off")
+  return 0
+
+
+def print_older_version_notes():
   pid = running_pid()
   if pid is None:
     print("It works only while streaming is ready, so also run: start")
   elif os.path.getmtime(__file__) > os.path.getmtime(PID_FILE):
     print("Streaming was started before this file was copied here. Run stop, then start, to use this version.")
-  if not startup_lines()[1]:
-    print("To keep this after a reboot, also run: autostart on")
-  elif not same_file_content(INSTALLED, os.path.abspath(__file__)):
+  if startup_lines()[1] and not same_file_content(INSTALLED, os.path.abspath(__file__)):
     print("Autostart uses another version of this file. To update it, run: autostart on")
-  print("This stays on until you run: network auto off")
-  return 0
 
 
 def same_file_content(first, second):
@@ -1410,13 +1637,18 @@ def boot():
   with open(PID_FILE, "w") as f:
     f.write(str(os.getpid()))
   yield_to_openpilot(os.getpid())
-  time.sleep(BOOT_DELAY)  # let openpilot finish starting first
+  cable = Cable()
+  end = time.monotonic() + BOOT_DELAY  # let openpilot finish starting first
+  while time.monotonic() < end:
+    cable.step()  # a phone that is already plugged in must not wait for its block
+    time.sleep(1)
   preflight()
-  supervise()
+  supervise(cable)
 
 
 def main(command):
-  internal = {"selftest": load_webrtcd, "serve": serve, "supervise": supervise, "boot": boot, "network-helper": network_helper}
+  internal = {"selftest": load_webrtcd, "serve": serve, "supervise": supervise, "boot": boot, "network-helper": network_helper,
+              "cable-helper": cable_helper}
   public = {"check": check, "start": start, "stop": stop, "status": status, "newkey": newkey}
   if command in internal:
     internal[command]()
@@ -1425,6 +1657,8 @@ def main(command):
     return autostart(sys.argv[2] if len(sys.argv) > 2 else "")
   if command == "network":
     return network_command(*[*sys.argv[2:4], ""][:2])
+  if command == "cable":
+    return set_cable(sys.argv[2] if len(sys.argv) > 2 else "")
   if command in PERMISSIONS:
     return set_permission(command, sys.argv[2] if len(sys.argv) > 2 else "")
   if command in public:

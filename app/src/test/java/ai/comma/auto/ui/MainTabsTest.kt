@@ -4,9 +4,12 @@ import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.VideoScaleMode
+import ai.comma.auto.service.CommaSettingsRepository
 import ai.comma.auto.service.ConnectProblem
 import ai.comma.auto.service.SavedCommaHost
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.View
@@ -137,6 +140,41 @@ class MainTabsTest {
         click(R.id.btnWelcomeDismiss)
         assertFalse(activity.shown(R.id.welcomeCard))
         assertTrue(activity.shown(R.id.btnQuickRecord))
+    }
+
+    /** Filling the screen was the old default, so whoever still has it is told once about Automatic. */
+    @Test
+    fun automaticFramingIsOfferedOnce() {
+        val repo = orchestrator.settingsRepo
+        repo.setWelcomeDismissed()
+        controller.create()
+        assertFalse(activity.shown(R.id.framingCard))
+
+        // As stored by an older version, not picked by the user.
+        val old = repo.update { it.copy(videoScaleMode = VideoScaleMode.FILL_SCREEN) }
+        orchestrator.updateSettings { old }
+        repo.forgetFramingHint()
+        activity.refresh()
+        assertTrue(activity.shown(R.id.framingCard))
+        click(R.id.btnFramingSwitch)
+        assertEquals(VideoScaleMode.AUTOMATIC, orchestrator.currentSettings().videoScaleMode)
+        assertFalse(activity.shown(R.id.framingCard))
+
+        orchestrator.updateSettings { it.copy(videoScaleMode = VideoScaleMode.FILL_SCREEN) }
+        activity.refresh()
+        assertFalse(activity.shown(R.id.framingCard)) // now it was picked
+
+        repo.forgetFramingHint()
+        activity.refresh()
+        click(R.id.btnFramingDismiss)
+        assertFalse(activity.shown(R.id.framingCard))
+        assertEquals(VideoScaleMode.FILL_SCREEN, orchestrator.currentSettings().videoScaleMode)
+    }
+
+    private fun CommaSettingsRepository.forgetFramingHint() {
+        assertTrue(isFramingHintDismissed())
+        RuntimeEnvironment.getApplication().getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
+            .edit().remove("framing_hint_dismissed").commit()
     }
 
     @Test

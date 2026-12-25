@@ -41,6 +41,10 @@ internal class DeviceReply(text: String) {
     val streamerMessage: String? get() = section("output").ifEmpty { section("status") }
         .lastOrNull { line -> line.isNotBlank() && SECRETS.none { line.startsWith(it) } }?.take(300)
 
+    /** What the script printed about switching the cable, without the line that only repeats the choice. */
+    val cableNotes: String?
+        get() = section("output").filter { it.isNotBlank() && !it.startsWith("USB cable: ") }.joinToString("\n").take(1000).ifEmpty { null }
+
     val accessKey: AccessKey?
         get() = section("output").firstNotNullOfOrNull { ACCESS_KEY.matchEntire(it) }
             ?.let { AccessKey(it.groupValues[1].replace("-", "")) }
@@ -86,13 +90,14 @@ internal class DeviceReply(text: String) {
             "unavailable" -> NetworkState.UNAVAILABLE
             else -> null
         }
-        val automatic = when (value("Automatic network")) {
+        fun onOff(name: String) = when (value(name)) {
             "on" -> true
             "off" -> false
             else -> null
         }
+        val automatic = onOff("Automatic network")
         if (state == null && automatic == null) return null
-        return NetworkInfo(state, value("Network name")?.take(MAX_NETWORK_NAME), automatic)
+        return NetworkInfo(state, value("Network name")?.take(MAX_NETWORK_NAME), automatic, onOff("USB cable"))
     }
 
     fun update() = UpdateInfo(

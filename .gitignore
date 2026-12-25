@@ -14,3 +14,4 @@
 *.dex
 *.class
 *.log
+__pycache__/

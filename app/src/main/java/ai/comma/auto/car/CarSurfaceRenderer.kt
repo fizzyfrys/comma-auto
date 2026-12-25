@@ -25,7 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Renders the live openpilot camera + 2D/3D HUD directly onto the Android Auto
- * head unit SurfaceContainer surface while respecting Android Auto visibleArea insets.
+ * head unit SurfaceContainer surface. The layout follows the surface size, density and free area of every frame.
  */
 class CarSurfaceRenderer(
     private val carContext: CarContext,
@@ -56,6 +56,8 @@ class CarSurfaceRenderer(
     private var surfaceWidth: Int = 0
     @Volatile
     private var surfaceHeight: Int = 0
+    @Volatile
+    private var surfaceDensity: Float? = null
     @Volatile
     private var visibleArea: Rect? = null
     @Volatile
@@ -92,6 +94,7 @@ class CarSurfaceRenderer(
             surface = surfaceContainer.surface
             surfaceWidth = surfaceContainer.width
             surfaceHeight = surfaceContainer.height
+            surfaceDensity = surfaceContainer.dpi.takeIf { it > 0 }?.let { it / 160f }
         }
         startRenderLoopIfReady()
         dirtySignals.trySend(Unit)
@@ -173,6 +176,7 @@ class CarSurfaceRenderer(
                     showTelemetryBadges = showBadges,
                     stableArea = stableArea,
                     systemNightMode = carContext.isDarkMode,
+                    density = surfaceDensity,
                 )
             } catch (t: Throwable) {
                 // Never let one bad frame (e.g. a bitmap swapped mid-draw) take down the

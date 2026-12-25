@@ -18,8 +18,10 @@ import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -52,6 +54,13 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.Observer
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,13 +72,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.PeerConnection
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 /**
  * Coordinates discovery, WebRTC video + cereal data-channel streaming, DataWatchdog recovery,
@@ -364,10 +366,13 @@ class CommaConnectionOrchestrator(
                 (updated.demoMode && prev.demoScenario != updated.demoScenario) ||
                 prev.manualHost != updated.manualHost ||
                 prev.port != updated.port ||
-                prev.autoDiscover != updated.autoDiscover
-            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode
+                prev.autoDiscover != updated.autoDiscover ||
+                (prev.telemetryOnly != updated.telemetryOnly && !updated.demoMode)
+            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.telemetryOnly
         }
         applySettingsSideEffects(prev, updated)
+        // Whoever changes the framing has seen the choice.
+        if (prev.videoScaleMode != updated.videoScaleMode) settingsRepo.setFramingHintDismissed()
 
         if (clientRefCount.get() > 0) {
             if (shouldReconnect) {
@@ -450,6 +455,12 @@ class CommaConnectionOrchestrator(
         logStatus("Camera mode -> ${mode.displayName}")
     }
 
+    /** Only driving data, no camera picture. Reconnects, because what a session carries is fixed when it starts. */
+    fun setStatsOnly(on: Boolean) {
+        updateSettings { it.copy(telemetryOnly = on) }
+        logStatus(if (on) "Stats only, no video" else "Video and stats")
+    }
+
     fun cyclePathTheme(): PathColorTheme {
         val next = activeSettings.pathTheme.next()
         updateSettings { it.copy(pathTheme = next) }
@@ -478,6 +489,18 @@ class CommaConnectionOrchestrator(
     fun cycleVideoScaleMode(): VideoScaleMode {
         val next = activeSettings.videoScaleMode.next()
         updateSettings { it.copy(videoScaleMode = next) }
+        return next
+    }
+
+    fun cycleHudSize(): HudSize {
+        val next = activeSettings.hudSize.next()
+        updateSettings { it.copy(hudSize = next) }
+        return next
+    }
+
+    fun cycleDriverSide(): DriverSide {
+        val next = activeSettings.driverSide.next()
+        updateSettings { it.copy(driverSide = next) }
         return next
     }
 
@@ -969,6 +992,9 @@ class CommaConnectionOrchestrator(
             clockMode = settings.clockMode,
             hudSections = settings.hudSections,
             overspeedTolerance = settings.overspeedTolerance,
+            hudSize = settings.hudSize,
+            driverSide = settings.driverSide,
+            statsOnly = settings.telemetryOnly,
         )
     }
 
@@ -1337,7 +1363,7 @@ class CommaConnectionOrchestrator(
     private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
         // Claiming a camera the video is not using would draw the lane lines for the wrong lens.
-        if (!activeSettings.demoMode && !apiClient.canSwitchCamera) return
+        if (!activeSettings.demoMode && (activeSettings.telemetryOnly || !apiClient.canSwitchCamera)) return
 
         val desired = when {
             snap.legacyExperimental -> CameraStreamType.WIDE_ROAD
@@ -1562,6 +1588,10 @@ class CommaConnectionOrchestrator(
         val host = linkHost ?: return false
         return snap.phase == ConnectionPhase.CONNECTED && !snap.telemetryStale && snap.activeHost == host
     }
+
+    fun isOnUsbCable(host: String): Boolean = discoveryManager.isOnUsbCable(host)
+
+    fun isOnSharedNetwork(host: String): Boolean = discoveryManager.isSameSubnet24(host)
 
     /** Only known while the comma is connected. */
     fun isCarMoving(): Boolean {

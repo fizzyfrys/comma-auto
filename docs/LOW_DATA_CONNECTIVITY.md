@@ -2,15 +2,29 @@
 
 CommaAuto only needs the phone and the comma to reach each other. The video stays on that local link and doesn't use mobile data, unless you connect through a VPN such as Tailscale.
 
-**"Same Wi-Fi" is the default.** The two direct links need no hotspot. They are **experimental**: built and tested in software, but not yet in a car.
+**Start in the app:** on the **Device** tab, tap **How to connect**. It asks three short questions, recommends one way and takes you through it step by step.
 
-| How to connect (on the **Device** tab) | Wired Android Auto | Wireless Android Auto | Each drive |
-|---|---|---|---|
-| **Same Wi-Fi** (default) | Yes | Yes, if your phone can run its hotspot at the same time, or both devices join another Wi-Fi | Nothing, if the shared Wi-Fi or hotspot is already on |
-| **Connect straight to the comma** (experimental, Android 13+) | Yes, recommended if you don't want to use the hotspot | No | Nothing. Open CommaAuto in the car |
-| **Phone makes a private link** (experimental) | Yes | Only after you pass a test | Nothing. Open CommaAuto in the car |
+**"Same Wi-Fi" is the default.** The others need no hotspot. They are **experimental**: built and tested in software, but not yet in a car.
+
+| Way | Wired Android Auto | Wireless Android Auto | Phone alone | Hotspot data | Needs | Each drive |
+|---|---|---|---|---|---|---|
+| **Same Wi-Fi or phone hotspot** (default) | Yes | Yes, if your phone can run its hotspot at the same time | Yes | Not for video or stats. The comma's own uploads may use it | Nothing extra | Hotspot on |
+| **Connect straight to the comma** (experimental) | Yes, recommended without a hotspot | No | No | None | Android 13+. Not for openpilot `release3` and `master` | Nothing |
+| **Phone makes a private link** (experimental) | Yes | Only after you pass a test | No | None | A one-time setup | Nothing |
+| **USB cable** (experimental) | No, the car needs the phone's USB port | Yes | Yes | None, while the script runs | A data cable and the comma's spare USB port | Plug in, turn on USB tethering |
+| **Bluetooth** | Not supported | Not supported | Not supported | | [Why not](#not-possible-or-not-supported) | |
+
+Every way can show **video and stats** or [only stats](#stats-only).
 
 A wireless adapter in the car's USB port counts as **wireless**.
+
+## Stats only
+
+Turn on **Stats only, no video** on the **Device** tab, or press **Stats only** in the car under **Setup → Status**. The app reconnects without asking for a camera and draws the road from the comma's data. Recording, snapshots and **Save last 20 s** then keep that drawing.
+
+- **Data:** with the newest script the comma sends stats 5 times a second instead of 20. We estimate about 1 GB per hour, against 3 to 6 GB with video. An older script saves only the video part. On every way in the table this data stays between the two devices.
+- **The phone** has no video to decode, so it should stay cooler. We have no measurements.
+- **The comma** saves little: its video encoder still runs whenever the car is on.
 
 ## Will it disturb Android Auto?
 
@@ -60,15 +74,16 @@ With autostart on, use `/data/commaauto_stream.py`. In the app, **Set up and man
 
 ## Phone makes a private link
 
-The alternative to try with **wireless** Android Auto. The phone makes a small Wi-Fi network (a Wi-Fi Direct group) and the comma joins it like any other. It isn't your hotspot, so it needs no hotspot plan and shares no mobile data.
+An alternative to try if a [USB cable](#usb-cable) doesn't suit you with **wireless** Android Auto. The phone makes a small Wi-Fi network (a Wi-Fi Direct group) and the comma joins it like any other. It isn't your hotspot, so it needs no hotspot plan and shares no mobile data.
 
 **Set up once, parked:**
 
 1. Turn the car on, so that the comma streams. It must be [set up for that](INSTALL.md#2-start-streaming-on-the-comma).
-2. On the **Device** tab, tap **How to connect**, choose **Phone makes a private link** and allow the permission.
-3. Tap **Turn on the link**. It stays on for up to 10 minutes.
-4. On the comma, open the Wi-Fi settings, choose the name shown in the app and type the password.
-5. Wait until the app says **It works!** The link then turns off by itself.
+2. On the **Device** tab, tap **How to connect** and choose **Phone makes a private link**. At the step **Turn on the link once**, tap **Set up the direct link** and allow the permission.
+3. With wireless Android Auto, stop it first, for example by turning off the phone's Bluetooth. Leave Wi-Fi on. The link can't start next to it before the test below.
+4. Tap **Turn on the link**. It stays on for up to 10 minutes.
+5. On the comma, open the Wi-Fi settings, choose the name shown in the app and type the password.
+6. Wait until the app says **It works!** The link then turns off by itself.
 
 Each phone gets its own random password. The comma remembers it and should join by itself on later drives. Leaving home Wi-Fi can take it a minute.
 
@@ -77,10 +92,36 @@ Each phone gets its own random password. The comma remembers it and should join 
 - While joined, the comma may lose its own mobile internet, so comma connect and uploads can pause.
 - On Android 10 to 12, Android asks for the location permission and Location has to be on. The app doesn't use your location for this.
 
-**With wireless Android Auto,** run the wireless test on the same screen. Do it parked, with music playing. It takes two minutes and then asks whether everything stayed smooth. Another car or phone can behave differently.
+**With wireless Android Auto,** start it again and run the wireless test on the same screen. Do it parked, with music playing. It takes two minutes and then asks whether everything stayed smooth. Another car or phone can behave differently.
 
-## Not possible
+## USB cable
 
+A cable between the phone and the comma, with no Wi-Fi between them. Use it with **wireless** Android Auto or with the phone alone. With **wired** Android Auto it can't work, because the car needs the phone's only USB port.
+
+It uses the phone's **USB tethering**. Tethering normally shares the phone's internet, so the comma could use up your mobile data with its uploads. The streaming script prevents that: before the cable gets an address, it blocks everything that the comma itself tries to send over it. The comma can only answer the phone. If the script can't make the block, it leaves the cable off.
+
+**Set up once, parked with the car off:**
+
+1. [Start streaming](INSTALL.md#2-start-streaming-on-the-comma) with the newest script, and turn on autostart once your parked test went well.
+2. On the comma, run `python3 /tmp/commaauto_stream.py cable on`. Or in the app, open **Set up and manage** and turn on **Allow the USB cable**.
+
+**Each drive:**
+
+1. Plug the phone into the comma's **spare USB port**. Leave the cable that goes to the car where it is.
+2. Turn on **USB tethering** in the phone's hotspot settings. Android turns it off when you unplug.
+
+**Good to know**
+
+- **The block works only while streaming is ready.** Without autostart, a rebooted comma has no block until you run `start`, and some versions then use the phone's mobile data by themselves. Unplug the phone until streaming is ready. To be sure on the first try, also turn off mobile data on the phone.
+- Some carriers block tethering or charge for it.
+- The comma's other USB devices, such as Ethernet adapters, are left alone. The spare port can't be used for something else at the same time.
+- We don't know yet whether every phone and comma agree on who is the USB host and who charges whom.
+- To stop, run `cable off`, or turn it off in the app, and unplug the phone.
+
+## Not possible, or not supported
+
+- **Bluetooth.** Impossible on openpilot and on sunnypilot's release versions: their system has Bluetooth switched off, and neither an app nor a script can change that. A USB Bluetooth stick doesn't help, because the driver is missing too. Newer sunnypilot versions (`master`, `staging` and `dev`) include Bluetooth on the comma 3X and four. It could carry stats there, but never video, and CommaAuto doesn't support it yet.
+- **USB cable next to wired Android Auto.** The phone has one USB port, and the car uses it.
 - **True Wi-Fi Direct from the comma.** openpilot doesn't use it, and its newest version turns it off. The private network is ordinary Wi-Fi, which does the same job here.
 - **Turning on your phone's hotspot from the app.** Android doesn't let apps do that.
 - **Less battery use or heat.** Joining a network may heat the phone less than running a hotspot, but we have no measurements, so we make no promise.
@@ -89,11 +130,11 @@ Each phone gets its own random password. The comma remembers it and should join 
 
 **The video never used hotspot data.** It goes directly from the comma to the phone. What did use it were the comma's own uploads, because the comma uses your hotspot as its internet connection.
 
-With **Connect straight to the comma**, the comma gets no internet from your phone, so this can't happen. It uploads later over home Wi-Fi, or over its own SIM if it has one.
+With **Connect straight to the comma** or the **USB cable**, the comma gets no internet from your phone, so this can't happen. It uploads later over home Wi-Fi, or over its own SIM if it has one.
 
 If you stay on the hotspot, join it from the comma, then open the comma's **network settings** (under **Advanced** on the comma 3 and 3X) and set **Wi-Fi Network Metered** to **metered**. This applies to the network the comma is on now. The comma then skips the preview videos, but still uploads the small logs.
 
 ## Other setups
 
 - **A router or hotspot in the car** that both devices join works like any shared Wi-Fi.
-- **Tailscale or another VPN** works, but the video then uses mobile data, roughly 1 to 2.5 GB per hour.
+- **Tailscale or another VPN** works without Wi-Fi if the comma has its own mobile data. It is heavy, because both sides then pay for everything: we estimate 3 to 6 GB per hour with video, or about 1 GB with [stats only](#stats-only). Nobody has tested this with CommaAuto.

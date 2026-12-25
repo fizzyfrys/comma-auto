@@ -200,7 +200,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Buttons side by side would break words apart at large text sizes. */
     private fun stackControls() {
-        for (id in listOf(R.id.rowWelcome, R.id.rowDriveStatus, R.id.rowCapture, R.id.rowConnect, R.id.rowParked)) {
+        for (id in listOf(R.id.rowWelcome, R.id.rowFraming, R.id.rowDriveStatus, R.id.rowCapture, R.id.rowConnect, R.id.rowParked)) {
             val row = findViewById<LinearLayout>(id)
             row.orientation = LinearLayout.VERTICAL
             for (child in row.children) {

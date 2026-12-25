@@ -3,9 +3,11 @@ package ai.comma.auto.service
 import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectivityMode
+import ai.comma.auto.model.DriverSide
 import ai.comma.auto.model.HudLayout
 import ai.comma.auto.model.HudPreset
 import ai.comma.auto.model.HudSectionVisibility
+import ai.comma.auto.model.HudSize
 import ai.comma.auto.model.LeadIndicatorStyle
 import ai.comma.auto.model.NightMode
 import ai.comma.auto.model.OpenpilotGeneration
@@ -116,6 +118,9 @@ class SettingsBackupCodecTest {
             wifiDirectPassphrase = "secret-direct",
             commaApSsid = "comma-ap",
             commaApPassphrase = "secret-ap",
+            videoScaleMode = VideoScaleMode.AUTOMATIC,
+            hudSize = HudSize.LARGE,
+            driverSide = DriverSide.RIGHT,
         )
         val json = SettingsBackupCodec.exportJson(original, emptyList(), null, null, emptyList())
         assertFalse(json.contains("secret-direct"))
@@ -128,6 +133,8 @@ class SettingsBackupCodecTest {
         val old = SettingsBackupCodec.importJson("""{"schemaVersion":1,"settings":{}}""", current = original)!!.settings
         assertEquals(ConnectivityMode.WIFI_DIRECT_AP, old.connectivityMode)
         assertTrue(old.telemetryOnly)
+        assertEquals(HudSize.LARGE, old.hudSize)
+        assertEquals(DriverSide.RIGHT, old.driverSide)
         assertEquals("secret-ap", old.commaApPassphrase)
     }
 

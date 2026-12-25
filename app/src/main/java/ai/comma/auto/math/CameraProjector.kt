@@ -42,6 +42,9 @@ object CameraProjector {
     const val MIN_DRAW_DISTANCE = 10.0
     const val MAX_DRAW_DISTANCE = 100.0
 
+    /** How far down the drawn road starts, as a share of its height. */
+    const val DRAWN_HORIZON = 0.3f
+
     val VIEW_FRAME_FROM_DEVICE_FRAME: Array<DoubleArray> = arrayOf(
         doubleArrayOf(0.0, 1.0, 0.0),
         doubleArrayOf(0.0, 0.0, 1.0),
@@ -145,12 +148,7 @@ object CameraProjector {
     }
 
     fun calcFrameMatrix(screenW: Float, screenH: Float, snapshot: OpenpilotUiSnapshot): Array<DoubleArray> {
-        val isWide = snapshot.streamType == CameraStreamType.WIDE_ROAD
-        val deviceCam = lookupCamera(snapshot.deviceType, snapshot.sensor)
-        val camConfig = if (isWide) deviceCam.ecam else deviceCam.fcam
-
-        val calibration = computeViewFromCalib(snapshot)
-
+        val camConfig = cameraFor(snapshot)
         val sx = screenW.toDouble() / camConfig.width.toDouble()
         val sy = screenH.toDouble() / camConfig.height.toDouble()
         val videoScale = if (snapshot.videoScaleMode == VideoScaleMode.FULL_CAMERA) {
@@ -158,15 +156,36 @@ object CameraProjector {
         } else {
             max(sx, sy)
         }
-        // The video is drawn without extra zoom, so the overlay must not add any either.
-        val focalScaled = camConfig.focalLength * videoScale
+        val w = (camConfig.width * videoScale).toFloat()
+        val h = (camConfig.height * videoScale).toFloat()
+        val left = (screenW - w) / 2f
+        val top = (screenH - h) / 2f
+        return frameMatrix(RectF(left, top, left + w, top + h), snapshot)
+    }
 
-        val scaledIntrinsic = arrayOf(
-            doubleArrayOf(focalScaled, 0.0, screenW.toDouble() / 2.0),
-            doubleArrayOf(0.0, focalScaled, screenH.toDouble() / 2.0),
-            doubleArrayOf(0.0, 0.0, 1.0),
-        )
-        return matmul3x3(scaledIntrinsic, calibration)
+    /** For a picture whose whole [frame] is drawn at that place on the screen, even where it is cropped. */
+    fun frameMatrix(frame: RectF, snapshot: OpenpilotUiSnapshot): Array<DoubleArray> {
+        val camera = cameraFor(snapshot)
+        // The video is drawn without extra zoom, so the overlay must not add any either.
+        val scale = max(frame.width().toDouble() / camera.width, frame.height().toDouble() / camera.height)
+        return matmul3x3(intrinsics(camera.focalLength * scale, frame.centerX(), frame.centerY()), computeViewFromCalib(snapshot))
+    }
+
+    /** A made-up camera for the drawn road: straight ahead, wide enough to show the lanes next to the car. */
+    fun drawnRoadMatrix(rect: RectF): Array<DoubleArray> = matmul3x3(
+        intrinsics(rect.height() * 2.2, rect.centerX(), rect.top + rect.height() * DRAWN_HORIZON),
+        VIEW_FRAME_FROM_DEVICE_FRAME,
+    )
+
+    private fun intrinsics(focal: Double, cx: Float, cy: Float) = arrayOf(
+        doubleArrayOf(focal, 0.0, cx.toDouble()),
+        doubleArrayOf(0.0, focal, cy.toDouble()),
+        doubleArrayOf(0.0, 0.0, 1.0),
+    )
+
+    fun cameraFor(snapshot: OpenpilotUiSnapshot): CameraConfig {
+        val device = lookupCamera(snapshot.deviceType, snapshot.sensor)
+        return if (snapshot.streamType == CameraStreamType.WIDE_ROAD) device.ecam else device.fcam
     }
 
     fun isZeroTransform(transform: Array<DoubleArray>): Boolean {

@@ -2,6 +2,7 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.R
 import ai.comma.auto.model.OpenpilotUiSnapshot
+import ai.comma.auto.model.VideoScaleMode
 import ai.comma.auto.service.ConnectProblem
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.ReadinessReport
@@ -26,9 +27,11 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
     private val orchestrator = shell.orchestrator
 
     private val welcomeCard: View = activity.findViewById(R.id.welcomeCard)
+    private val framingCard: View = activity.findViewById(R.id.framingCard)
     private val txtStatus: TextView = activity.findViewById(R.id.txtDriveStatus)
     private val btnAction: MaterialButton = activity.findViewById(R.id.btnDriveAction)
     private val txtProblem: TextView = activity.findViewById(R.id.txtDriveProblem)
+    private val btnGuide: View = activity.findViewById(R.id.btnDriveGuide)
     private val captureControls: View = activity.findViewById(R.id.captureControls)
     private val btnRecord: MaterialButton = activity.findViewById(R.id.btnQuickRecord)
     private val btnMark: MaterialButton = activity.findViewById(R.id.btnBookmarkMoment)
@@ -37,10 +40,20 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
     private val txtTrip: TextView = activity.findViewById(R.id.txtDriveTripSummary)
 
     init {
-        activity.findViewById<View>(R.id.btnWelcomeFind).setOnClickListener { findComma() }
+        for (id in listOf(R.id.btnWelcomeGuide, R.id.btnDriveGuide)) {
+            activity.findViewById<View>(id).setOnClickListener { activity.startActivity(ConnectGuideActivity.intent(activity)) }
+        }
         activity.findViewById<View>(R.id.btnWelcomeAddress).setOnClickListener { shell.openDevice(R.id.editHost) }
         activity.findViewById<View>(R.id.btnWelcomeDismiss).setOnClickListener {
             orchestrator.settingsRepo.setWelcomeDismissed()
+            shell.refresh()
+        }
+        activity.findViewById<View>(R.id.btnFramingSwitch).setOnClickListener {
+            orchestrator.updateSettings { it.copy(videoScaleMode = VideoScaleMode.AUTOMATIC) }
+            shell.refresh()
+        }
+        activity.findViewById<View>(R.id.btnFramingDismiss).setOnClickListener {
+            orchestrator.settingsRepo.setFramingHintDismissed()
             shell.refresh()
         }
         txtStatus.setOnClickListener { showChecks() }
@@ -85,16 +98,23 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
         val welcome = !snap.canCapture && orchestrator.knownHost() == null &&
             orchestrator.connectProblem != ConnectProblem.ACCESS_KEY && !orchestrator.settingsRepo.isWelcomeDismissed()
         welcomeCard.isVisible = welcome
+        // Filling the screen was the default before Automatic, so most people never chose it.
+        framingCard.isVisible = !welcome && settings.videoScaleMode == VideoScaleMode.FILL_SCREEN &&
+            !orchestrator.settingsRepo.isFramingHintDismissed()
         captureControls.isVisible = !welcome || snap.isRecording
 
         val status = currentStatus()
-        txtStatus.setTextIfChanged(status.line(activity))
+        val statsOnly = settings.telemetryOnly && snap.canCapture
+        txtStatus.setTextIfChanged(
+            if (statsOnly) activity.getString(R.string.drive_stats_only_fmt, status.line(activity)) else status.line(activity),
+        )
         txtStatus.setTextColor(activity.getColor(status.color))
         btnAction.isVisible = status.action != null && !welcome
         status.action?.let { btnAction.setTextIfChanged(activity.getString(it.label)) }
 
         val problem = status.help?.let { activity.getString(it) } ?: problemLine(snap, orchestrator.readinessReport())
         txtProblem.isVisible = problem != null
+        btnGuide.isVisible = status.help != null && !welcome // only a failed connection has a help text
         problem?.let { txtProblem.setTextIfChanged(it) }
         txtProblem.setTextColor(
             activity.getColor(if (status.help != null) R.color.comma_text_secondary else R.color.comma_amber),
@@ -132,13 +152,6 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
             DriveAction.TRY_AGAIN -> orchestrator.reconnectNow()
             DriveAction.EXIT_DEMO -> orchestrator.updateSettings { it.copy(demoMode = false) }
             null -> return
-        }
-        shell.refresh()
-    }
-
-    private fun findComma() {
-        orchestrator.updateSettings(forceReconnect = true) {
-            it.copy(manualHost = "", autoDiscover = true, demoMode = false)
         }
         shell.refresh()
     }
@@ -194,6 +207,7 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
             activity.getString(R.string.link_rtt_pending)
         }
         val host = snap.activeHost ?: activity.getString(snap.statusRes())
+        if (orchestrator.currentSettings().telemetryOnly) return activity.getString(R.string.drive_link_stats_only_fmt, host, snap.telemetryFps, delay)
         return activity.getString(R.string.drive_link_stats_fmt, host, snap.videoFps, delay)
     }
 

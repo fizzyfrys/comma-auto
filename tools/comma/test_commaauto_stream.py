@@ -587,5 +587,110 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(result.stdout.strip(), "refused", result.stderr)
 
 
+  def script(self):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import commaauto_stream as c
+    return c
+
+  def test_stats_without_video_are_sent_less_often(self):
+    c = self.script()
+    body = lambda cameras, services: type("Body", (), {"cameras": cameras, "bridge_services_in": [], "bridge_services_out": services})()
+    master = c.passive_sub_master(None, 15, c.SERVICES | {c.MICROPHONE})
+    # newer versions copy the list before they use it
+    interval = lambda cameras, services: master(list(c.restrict(body(cameras, services), {"microphone"}).bridge_services_out)).interval
+    self.assertEqual(interval(["road"], ["carState"]), 0.045)
+    self.assertEqual(interval([], ["carState", "modelV2"]), 0.195)
+    self.assertEqual(interval([], ["carState", c.MICROPHONE]), 0.045)
+    self.assertEqual(json.dumps({"type": c.restrict(body([], ["carState"])).bridge_services_out[0]}), '{"type": "carState"}')
+
+  def test_the_stream_goes_back_the_way_the_phone_came(self):
+    c = self.script()
+    (self.root / "openpilot/system/webrtc/webrtcd.py").write_text(WEBRTCD + "def _default_route_ip(): return 'the SIM'\n")
+    code = (f"import sys; sys.path.insert(0, {str(SCRIPT.parent)!r}); import commaauto_stream as c; w = c.load_webrtcd()\n"
+            "print(w._default_route_ip()); c.GateHandler.reached_at = '192.168.43.1'; print(w._default_route_ip())")
+    result = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, timeout=60)
+    self.assertEqual(result.stdout, "the SIM\n192.168.43.1\n", result.stderr)
+    self.assertIsNone(c.GateHandler.reached_at)
+
+  def plug_in(self, name, driver, number):
+    base = Path(self.tmp.name) / "interfaces" / name
+    (base / "device").mkdir(parents=True)
+    (base / "device/driver").symlink_to(f"/drivers/{driver}")
+    (base / "ifindex").write_text(str(number))
+    return base
+
+  def test_cable_is_off_until_allowed_and_leaves_adapters_alone(self):
+    interfaces = Path(self.tmp.name) / "interfaces"
+    interfaces.mkdir()
+    self.env |= {"COMMAAUTO_INTERFACES": str(interfaces), "COMMAAUTO_CABLE_RETRY": "0.1"}
+    asked = lambda: [line.rsplit(" ", 1)[1] for line in self.lines("sudo") if "cable-helper" in line]
+    self.onroad(True)
+    self.assertEqual(self.command("cable", "on").returncode, 1)
+    self.onroad(False)
+    self.assertIn("Run start first", self.command("cable", "on").stdout)
+    self.command("start")
+    self.plug_in("eth0", "r8152", 4)
+    phone = self.plug_in("usb0", "rndis_host", 5)
+    time.sleep(2.5)
+    self.assertEqual(asked(), [])
+    self.assertIn("USB cable: off", self.command("status").stdout)
+    self.assertEqual(self.command("cable", "on").returncode, 0)
+    self.assertIn("USB cable: on", self.command("status").stdout)
+    self.wait(lambda: asked() == ["usb0"])
+    time.sleep(2.5)
+    self.assertEqual(asked(), ["usb0"])  # once is enough
+    (phone / "ifindex").write_text("6")  # tethering was turned off and on
+    self.wait(lambda: asked() == ["usb0", "usb0"])
+    self.assertEqual(self.command("cable", "off").returncode, 0)
+    (phone / "ifindex").write_text("7")
+    time.sleep(2.5)
+    self.assertEqual(len(asked()), 2)
+
+  def test_the_cable_never_works_without_the_block(self):
+    c = self.script()
+    tools = Path(self.tmp.name) / "tools"
+    tools.mkdir()
+    for tool in ("ip", "iptables", "sysctl", "nmcli"):
+      # "-C" asks whether a rule is there, and it is not
+      (tools / tool).write_text(f'#!/bin/sh\necho {tool} $* >> {self.run}/tools\n[ "$3" != -C ] && [ {tool} != "$BROKEN" ]\n')
+      (tools / tool).chmod(0o755)
+    code = (f"import sys; sys.path.insert(0, {str(SCRIPT.parent)!r}); import commaauto_stream as c\n"
+            "c.ask_phone_for_address = lambda name: ('192.168.204.50', 20)\n"
+            "try: c.set_up_cable('usb0')\nexcept c.NetworkError as e: print(e)")
+
+    def attempt(broken):
+      (self.run / "tools").unlink(missing_ok=True)
+      env = self.env | {"PATH": f"{tools}:{os.environ['PATH']}", "BROKEN": broken}
+      output = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60).stdout
+      return output, self.lines("tools")
+
+    output, done = attempt("")
+    self.assertEqual(output, "")
+    up = done.index(f"ip link set {c.CABLE} up")
+    blocked = [i for i, line in enumerate(done) if line.startswith("iptables -w 5 -I") or "disable_ipv6=1" in line]
+    self.assertEqual(len(blocked), 4)
+    self.assertLess(max(blocked), up)
+    self.assertIn(f"ip route replace 192.168.192.0/20 dev {c.CABLE} src 192.168.204.50 metric 700", done)
+    self.assertFalse(any("default" in line for line in done))
+    for broken in ("iptables", "sysctl"):
+      output, done = attempt(broken)
+      self.assertIn("could not be blocked", output)
+      self.assertFalse(any(line.endswith(" up") for line in done))
+
+  def test_address_answers_are_checked(self):
+    c = self.script()
+    request = c.dhcp_message(1, b"abcd", bytes(6))
+    self.assertEqual(sum(struct.unpack("!10H", request[:20])) % 0xffff, 0)
+    self.assertIsNone(c.read_dhcp(request, b"abcd"))  # our own question
+    body = bytearray(request[28:])
+    body[0], body[16:20], body[242] = 2, bytes([192, 168, 204, 50]), 2
+    answer = request[:20] + struct.pack("!4H", 67, 68, 8 + len(body), 0) + bytes(body)
+    kind, address, _ = c.read_dhcp(answer, b"abcd")
+    self.assertEqual((kind, address), (2, bytes([192, 168, 204, 50])))
+    self.assertIsNone(c.read_dhcp(answer, b"else"))
+    for length in range(len(answer)):
+      c.read_dhcp(answer[:length], b"abcd")  # cut off anywhere, it must not fail
+
+
 if __name__ == "__main__":
   unittest.main()

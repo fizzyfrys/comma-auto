@@ -31,12 +31,12 @@
                 android:text="@string/welcome_text" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnWelcomeFind"
+                android:id="@+id/btnWelcomeGuide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:minHeight="56dp"
-                android:text="@string/action_auto_scan" />
+                android:text="@string/action_connect_guide" />
 
             <LinearLayout
                 android:id="@+id/rowWelcome"
@@ -61,6 +61,59 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:text="@string/action_not_now" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/framingCard"
+        style="@style/Widget.CommaAuto.Card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            style="@style/Widget.CommaAuto.CardBody"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <TextView
+                style="@style/Text.CommaAuto.Section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/framing_hint_title" />
+
+            <TextView
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/framing_hint_text" />
+
+            <LinearLayout
+                android:id="@+id/rowFraming"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFramingSwitch"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="@string/framing_hint_switch" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFramingDismiss"
+                    style="@style/Widget.CommaAuto.Text"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:minHeight="48dp"
+                    android:text="@string/framing_hint_keep" />
             </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
@@ -110,6 +163,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="@color/comma_amber"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDriveGuide"
+                style="@style/Widget.CommaAuto.Row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/action_connect_help"
                 android:visibility="gone" />
 
             <LinearLayout
