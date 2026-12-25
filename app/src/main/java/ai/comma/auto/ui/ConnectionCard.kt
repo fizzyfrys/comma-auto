@@ -1,6 +1,7 @@
 package ai.comma.auto.ui
 
 import ai.comma.auto.R
+import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.SavedCommaHost
@@ -60,7 +61,7 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
         activity.findViewById<View>(R.id.btnScan).setOnClickListener {
             editHost.setText("")
             orchestrator.updateSettings(forceReconnect = true) {
-                it.copy(manualHost = "", port = enteredPort(), autoDiscover = true, demoMode = false, accessKey = enteredKey())
+                it.overWifi().copy(manualHost = "", port = enteredPort(), autoDiscover = true, demoMode = false, accessKey = enteredKey())
             }
             changed()
         }
@@ -118,11 +119,14 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
 
     private fun portText(port: Int) = String.format(Locale.US, "%d", port)
 
+    /** An address means nothing over Bluetooth, so using one goes back to the shared network. */
+    private fun CommaSettings.overWifi() = if (overBluetooth) copy(connectivityMode = ConnectivityMode.AUTO_LAN) else this
+
     private fun connect(host: String, port: Int) {
         editHost.setText(host)
         editPort.setText(portText(port))
         orchestrator.updateSettings(forceReconnect = true) {
-            it.copy(manualHost = host, port = port, demoMode = false, accessKey = enteredKey())
+            it.overWifi().copy(manualHost = host, port = port, demoMode = false, accessKey = enteredKey())
         }
         changed()
     }

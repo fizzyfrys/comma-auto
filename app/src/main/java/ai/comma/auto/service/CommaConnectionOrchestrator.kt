@@ -1230,7 +1230,13 @@ class CommaConnectionOrchestrator(
                 lastInsightSampleMs.set(0L)
 
                 if (cfg.overBluetooth) {
-                    if (runBluetoothSession(epoch)) retryAttempt = 0 else delay(minOf(++retryAttempt, 4) * 2_000L)
+                    if (runBluetoothSession(epoch)) {
+                        retryAttempt = 0
+                    } else {
+                        // A comma without Bluetooth must not keep the radio that carries calls and music busy all drive
+                        val rest = ++retryAttempt > 4 && connectProblem == ConnectProblem.NOT_FOUND
+                        delay(if (rest) 60_000L else minOf(retryAttempt, 4) * 2_000L)
+                    }
                     continue
                 }
 

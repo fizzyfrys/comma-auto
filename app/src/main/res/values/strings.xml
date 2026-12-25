@@ -536,6 +536,7 @@
     <string name="section_beta">Beta</string>
     <string name="device_searching">Looking for your comma…</string>
     <string name="device_found_needs_key">Found your comma. Enter its access key below, or scan the code from the streaming script.</string>
+    <string name="device_over_bt">Connected over Bluetooth. Checks and drives need a shared Wi-Fi.</string>
     <string name="device_no_address">No address yet. Find your comma or type its address below.</string>
     <string name="device_checking_fmt">Checking %1$s…</string>
     <string name="device_state_fmt">%1$s\n%2$s</string>

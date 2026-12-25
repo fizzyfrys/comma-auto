@@ -117,6 +117,27 @@ class BluetoothStatsClientTest {
     }
 
     @Test
+    fun anotherPhonesAnswerDoesNotMeanAWrongKey() = runTest {
+        val comma = FakeBluetoothComma(key = "ZZZZZZZZZZZZZZZZ") // the answer meant for another phone looks like this
+        val client = client()
+        val first = start(client)
+        comma.appear()
+        runCurrent()
+        comma.connect()
+        runCurrent()
+        comma.change(BluetoothProfile.STATE_DISCONNECTED) // the comma turns the second phone away
+        assertEquals(ConnectProblem.NOT_FOUND, first.await())
+
+        val second = start(client)
+        advanceTimeBy(BluetoothStatsClient.SCAN_GAP_MS)
+        runCurrent()
+        comma.appear()
+        runCurrent()
+        assertEquals("the comma is not passed over", 2, comma.gatts.size)
+        second.cancelAndJoin()
+    }
+
+    @Test
     fun searchingAndConnectingAreLimited() = runTest {
         val comma = FakeBluetoothComma()
         val client = client()

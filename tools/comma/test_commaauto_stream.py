@@ -968,6 +968,16 @@ class BluetoothStatsTest(unittest.TestCase):
     del self.newest["radarState"]
     self.assertNotIn("radarState", self.message(304)[0])  # a new phone gets no old lead car
 
+  def test_an_alert_and_the_speed_limit_never_wait(self):
+    self.publish(**self.everything())
+    last = []
+    for tick in range(20):
+      message = list(self.message(500 + tick * 0.2)[0])
+      self.assertIn("selfdriveState", message + last)  # the phone may have dropped the last one as late
+      last = message
+      if "longitudinalPlanSP" in message:
+        self.assertGreater(message.index("carStateSP"), message.index("longitudinalPlanSP"))
+
   def test_size_and_rate(self):
     for changing in (True, False):
       self.setUp()
@@ -984,9 +994,11 @@ class BluetoothStatsTest(unittest.TestCase):
       self.assertEqual(len(times["carState"]), 100)
       self.assertEqual(len(times["carParams"]), 1)
       self.assertLess(max(sizes), 900)
-      self.assertLess(sum(sizes) / 20, 4000 if changing else 2500)
+      self.assertLess(sum(sizes) / 20, 4000 if changing else 3000)
       self.assertLess(max(b - a for t in times.values() for a, b in zip(t, t[1:])), 20)  # none is left out for long
       self.assertLess(max(t[0] for t in times.values()), 10)
+      if changing:
+        self.assertLess(max(b - a for a, b in zip(times["radarState"], times["radarState"][1:])), 6)
 
 
 def simulated_bluetooth_missing():
@@ -1378,12 +1390,22 @@ class BluetoothTest(StreamTest):
     manager.touch()  # sunnypilot's own Bluetooth takes over
     self.wait(lambda: not self.marker.exists() and self.bluez.advertiser is None)
     time.sleep(3)
-    self.assertTrue((self.run / "btattach.service").exists())
-    self.assertTrue(self.bluez.properties["Powered"])
+    self.assert_as_before()  # its switch is on, but no phone is paired, so nobody else would turn the radio off
     self.assertEqual(self.log.read_text().count("bluetooth: sunnypilot's own Bluetooth is on"), 1)
-    self.assertEqual(self.helpers(), [])
+    self.wait(lambda: self.helpers() == [])  # it tries a few times more
     self.assertEqual(len(self.lines("served")), served)  # the stream never noticed
     manager.unlink()
+
+    self.onroad(False)
+    time.sleep(2)
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    enabled = self.params / "BluetoothEnabled"
+    enabled.write_text("1")  # now sunnypilot really uses the radio
+    self.wait(lambda: not self.marker.exists() and self.bluez.advertiser is None)
+    self.assertTrue((self.run / "btattach.service").exists())
+    self.assertTrue(self.bluez.properties["Powered"])
+    enabled.unlink()
     (self.run / "btattach.service").unlink()
     (self.run / "bluetooth.service").unlink()
     self.bluez.properties["Alias"] = "My comma"

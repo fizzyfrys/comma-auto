@@ -1311,11 +1311,18 @@ class BluetoothStats:
                     key=lambda s: self.sent_at.get(s, NEVER))
     for service in ["selfdriveState", *others]:
       text = self.text(service)
-      if text == self.sent.get(service) and now - self.sent_at[service] < 2:
+      # the phone may have dropped the last one as late, so an alert goes with every second message at least
+      if text == self.sent.get(service) and now - self.sent_at[service] < (0.3 if service == "selfdriveState" else 2):
         continue
-      fits = sum(map(len, chosen.values())) + len(text) <= BLUETOOTH_BUDGET
+      # a long alert must not hold back the car ahead
+      room = BLUETOOTH_BUDGET + (300 if alert.get("alertText1") else 0)
+      fits = sum(map(len, chosen.values())) + len(text) <= room
       if fits or len(chosen) == 1:  # a big one still goes, but only next to the speed
         chosen[service] = text
+    if "longitudinalPlanSP" in chosen and self.arrived.get("carStateSP", NEVER) > now - 3:
+      # the app takes the speed limit from whichever came last, so the car's own always follows the plan's
+      chosen.pop("carStateSP", None)
+      chosen["carStateSP"] = self.text("carStateSP")
     for service, text in chosen.items():
       self.sent[service], self.sent_at[service] = text, now
     self.sent_alert = alert
@@ -1595,7 +1602,8 @@ class BluetoothRadio:
         if interfaces.get(BLUEZ + ".Device1", {}).get("Connected", ("b", False))[1]:
           self.attempt(self.call, path, BLUEZ + ".Device1", "Disconnect", timeout=1)
     done = True
-    if not sunnypilot_bluetooth_is_on():  # otherwise the radio is sunnypilot's now
+    # sunnypilot sets this when it takes the radio; its switch alone, without a paired phone, starts nothing
+    if not param_is_on("BluetoothEnabled"):
       if self.adapter:
         done = self.attempt(self.set_property, "Powered", "b", False, timeout=1)
       if "alias" in found:

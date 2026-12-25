@@ -105,6 +105,7 @@ internal class BluetoothStatsClient(
         val session = BluetoothSession(key)
         val link = GattLink()
         var working = false
+        var keyTimedOut = false
         val gatt = device.connectGatt(context, false, link, BluetoothDevice.TRANSPORT_LE) ?: return ConnectProblem.NOT_FOUND
         try {
             var helloAt = 0L
@@ -122,7 +123,11 @@ internal class BluetoothStatsClient(
                     var proof: ByteArray? = null
                     while (proof == null) proof = session.proofFor(link.frame())
                     proof
-                } ?: throw BluetoothLinkLost()
+                }
+                if (proof == null) {
+                    keyTimedOut = true
+                    throw BluetoothLinkLost()
+                }
                 link.write(gatt, rx, proof)
                 val first = nextMessage()
                 working = true
@@ -138,7 +143,8 @@ internal class BluetoothStatsClient(
             }
         }
         if (working) return null
-        if (!session.wrongKey) return ConnectProblem.NOT_FOUND
+        // Every phone hears every answer, so another phone's answer alone does not mean that this key is wrong
+        if (!keyTimedOut || !session.wrongKey) return ConnectProblem.NOT_FOUND
         skipped[device.address] = clock() + SKIP_MS
         return ConnectProblem.ACCESS_KEY
     }
