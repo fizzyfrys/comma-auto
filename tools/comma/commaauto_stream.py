@@ -15,6 +15,7 @@ Copy this file to /tmp on the comma, then:
                                                      network for each drive ("auto off" to stop)
     python3 /tmp/commaauto_stream.py network on      turn that network on now ("off", "status")
     python3 /tmp/commaauto_stream.py cable on        experimental: let a phone connect with a USB cable ("off" to stop)
+    python3 /tmp/commaauto_stream.py bluetooth on    experimental: send stats over Bluetooth, never video ("off" to stop)
 
 How it stays out of openpilot's way:
   - It edits no openpilot files, and runs outside openpilot, so a crash in it cannot make
@@ -24,7 +25,7 @@ How it stays out of openpilot's way:
   - It uses only spare CPU time, has a memory limit, and is first to go if memory runs out.
 
 It keeps the access key in /data/commaauto.key, and a small file beside it if you allow the
-driver camera or microphone, or use the private network. "autostart on" also keeps a copy of
+driver camera or microphone, or use the private network, the cable or Bluetooth. "autostart on" also keeps a copy of
 this script in /data and adds one line to /data/continue.sh, the comma's startup file.
 
 Only phones that have the access key can connect. The key itself is never sent: each side
@@ -47,13 +48,19 @@ an address and blocks everything the comma itself tries to send through it, so i
 phone's mobile data. The block is there before the cable gets an address. If it cannot be made, the cable is
 turned off instead. All of this is gone after a reboot.
   - It works only while streaming is ready. Without it, some versions use the cable for the internet by themselves.
+
+Bluetooth works only where the comma's own system has it, and only while sunnypilot's own Bluetooth is off. It runs
+while the car is on. One phone at a time gets the stats, after it proved that it has the access key, and they are
+encrypted. The phone cannot send anything but that proof. Afterwards the radio is put back as it was.
 """
 import base64
 import ctypes
+import fcntl
 import hmac
 import http.client
 import importlib
 import json
+import math
 import mmap
 import os
 import re
@@ -100,6 +107,13 @@ CABLE_FILE = KEY_FILE + ".cable"  # exists while phones may connect with a USB c
 CABLE_RETRY = float(os.environ.get("COMMAAUTO_CABLE_RETRY", "10"))
 CABLE_MAX_TRIES = 5
 INTERFACES = os.environ.get("COMMAAUTO_INTERFACES", "/sys/class/net")
+BLUETOOTH_FILE = KEY_FILE + ".bluetooth"  # exists while stats may go over Bluetooth
+BLUETOOTH_FOUND = KEY_FILE + ".bluetooth-found"  # how the radio was before; exists while it is in use
+BLUETOOTH_LOCK = os.path.join(RUN_DIR, "commaauto_stream.bluetooth")
+BLUETOOTH_RETRY = float(os.environ.get("COMMAAUTO_BLUETOOTH_RETRY", "30"))
+BLUETOOTH_START_LIMIT = float(os.environ.get("COMMAAUTO_BLUETOOTH_LIMIT", "45"))
+BLUETOOTH_MAX_TRIES = 3
+SYSTEM = os.environ.get("COMMAAUTO_SYSTEM", "/")
 BOOT_DELAY = float(os.environ.get("COMMAAUTO_BOOT_DELAY", "90"))
 # openpilot's control loops, camera and car connection run on cores 3 to 7. What it runs on 0 to 2
 # has real-time priority, so it always goes ahead of this.
@@ -1124,6 +1138,687 @@ class Cable:
       print(f"cable: {type(e).__name__}", flush=True)
 
 
+# --- stats over Bluetooth ---
+
+BLUETOOTH_SERVICE = "336c0101-ac41-47c8-9d53-014728bdb31a"
+GATT_PATH = "/commaauto/gatt"
+SERVICE_PATH = GATT_PATH + "/service"
+RX_PATH, TX_PATH = SERVICE_PATH + "/rx", SERVICE_PATH + "/tx"
+ADVERTISEMENT_PATH = "/commaauto/advertisement"
+BLUEZ = "org.bluez"
+CHARACTERISTIC = BLUEZ + ".GattCharacteristic1"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
+# No name in the advertisement, and no flag that asks for encryption: that would start Android's own pairing.
+GATT_OBJECTS = {
+  SERVICE_PATH: {BLUEZ + ".GattService1": {"UUID": ("s", BLUETOOTH_SERVICE), "Primary": ("b", True)}},
+  RX_PATH: {CHARACTERISTIC: {"UUID": ("s", BLUETOOTH_SERVICE.replace("0101", "0102", 1)), "Service": ("o", SERVICE_PATH), "Flags": ("as", ["write"])}},
+  TX_PATH: {CHARACTERISTIC: {"UUID": ("s", BLUETOOTH_SERVICE.replace("0101", "0103", 1)), "Service": ("o", SERVICE_PATH), "Flags": ("as", ["indicate"])}},
+}
+ADVERTISEMENT = {BLUEZ + ".LEAdvertisement1": {"Type": ("s", "peripheral"), "ServiceUUIDs": ("as", [BLUETOOTH_SERVICE])}}
+OUR_OBJECTS = {**GATT_OBJECTS, ADVERTISEMENT_PATH: ADVERTISEMENT}
+
+BLUETOOTH_TICK = 0.2
+BLUETOOTH_BUDGET = 550  # bytes of text in one message
+NEVER = float("-inf")
+ALERT_FIELDS = "enabled state alertText1 alertText2 alertSize alertStatus"
+# The least number of seconds between two messages, and the fields. "!" marks those that are sent even when they are 0 or false.
+BLUETOOTH_FIELDS = {
+  "selfdriveState": (0, ALERT_FIELDS + " experimentalMode personality!"),
+  "carState": (0, "vEgo vEgoCluster vCruiseCluster steeringAngleDeg leftBlinker rightBlinker leftBlindspot rightBlindspot aEgo standstill "
+                  "gasPressed brakePressed steeringRateDeg steeringTorque gearShifter cruiseState.enabled"),
+  "radarState": (0.4, " ".join(f"{lead}.{name}" for lead in ("leadOne", "leadTwo") for name in ("status", "present", "dRel", "vRel", "yRel", "radar"))),
+  "carControl": (0.4, "longActive latActive actuators.accel actuators.steeringAngleDeg"),
+  "selfdriveStateSP": (1, "mads.enabled mads.active mads.available! mads.state!"),
+  "longitudinalPlanSP": (1, "vTarget longitudinalPlanSource e2eAlerts.greenLightAlert e2eAlerts.leadDepartAlert speedLimit.resolver.speedLimit "
+                            "speedLimit.resolver.speedLimitLast speedLimit.resolver.speedLimitOffset speedLimit.resolver.speedLimitValid "
+                            "speedLimit.resolver.speedLimitLastValid speedLimit.resolver.speedLimitFinalLast speedLimit.resolver.source "
+                            "speedLimit.assist.state"),
+  "carStateSP": (1, "speedLimit"),
+  "onroadEvents": (1, "overrideLongitudinal"),
+  "liveMapDataSP": (2, "speedLimitAheadValid speedLimitAhead speedLimitAheadDistance roadName"),
+  "deviceState": (2, "deviceType maxTempC cpuTempC thermalStatus networkType memoryUsagePercent freeSpacePercent! networkStrength "
+                     "powerDrawW! started!"),
+  "carParams": (0, "brand flags maxLateralAccel"),
+}
+
+
+def bluetooth_allowed():
+  return os.path.exists(BLUETOOTH_FILE)
+
+
+def bluetooth_in_system():
+  return all(os.path.isfile(os.path.join(SYSTEM, path)) for path in ("usr/comma/btattach.sh", "usr/lib/systemd/system/btattach.service"))
+
+
+def sunnypilot_bluetooth_is_on():
+  if param_is_on("BluetoothEnabled"):
+    return True
+  if find_file("sunnypilot/system/ble/bluetooth_manager.py") is None:
+    return False
+  try:
+    with open(os.path.join(PARAMS, "BluetoothAllowed"), "rb") as f:
+      return f.read().strip() != b"0"
+  except FileNotFoundError:
+    return True  # on is its default
+
+
+def is_running(unit):
+  """Anything unclear counts as running, so that it is left alone."""
+  try:
+    state = subprocess.run(["systemctl", "is-active", unit], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False).stdout
+  except (OSError, subprocess.TimeoutExpired):
+    return True
+  return state.strip() not in ("inactive", "failed", "unknown")
+
+
+def systemctl(action, unit):
+  # "timeout" runs as root too, because this script may not end what sudo started
+  return subprocess.run(["sudo", "-n", "timeout", "5", "systemctl", action, unit],
+                        stdin=subprocess.DEVNULL, capture_output=True, check=False).returncode == 0
+
+
+def boot_id():
+  with open("/proc/sys/kernel/random/boot_id") as f:
+    return f.read().strip()
+
+
+def read_found():
+  """Returns how the comma's Bluetooth was before this script used it, or nothing if it was put back."""
+  try:
+    with open(BLUETOOTH_FOUND) as f:
+      found = json.load(f)
+      return found if isinstance(found, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def plain(value):
+  if isinstance(value, (bool, int)):
+    return value
+  if isinstance(value, float):
+    return round(value, 2) if math.isfinite(value) else 0
+  if isinstance(value, str):
+    return value[:200]
+  if hasattr(value, "__len__"):  # openpilot's lists have no __iter__
+    return max(map(plain, value), default=0)
+  return str(value)
+
+
+def pick(message, fields):
+  """Copies the named fields. What this openpilot does not have is left out, and so is what the app fills in itself."""
+  picked = {}
+  for field in fields.split():
+    *parents, name = field.rstrip("!").split(".")
+    source, target = message, picked
+    for parent in parents:
+      target = target.setdefault(parent, {})  # sent even when empty, so that old values disappear
+    try:
+      for parent in parents:
+        source = getattr(source, parent)
+      value = plain(getattr(source, name))
+    except Exception:
+      continue
+    if value or field.endswith("!"):
+      target[name] = value
+  return picked
+
+
+class BluetoothStats:
+  """Builds small messages from openpilot's newest data, in the form the app already reads over Wi-Fi."""
+
+  def __init__(self, messaging):
+    self.alerts = messaging.SubMaster(["selfdriveState"])
+    self.others = messaging.SubMaster([Thinned(s) for s in BLUETOOTH_FIELDS if s != "selfdriveState"])
+    self.arrived = {}
+    self.new_session()
+
+  def new_session(self):
+    self.sent, self.sent_at, self.sent_alert = {}, {}, None
+
+  def update(self, now, everything=False):
+    if everything:
+      self.others.next_update = 0.0
+    for master in (self.alerts, self.others):
+      master.update()
+      self.arrived |= {service: now for service, new in master.updated.items() if new}
+
+  def alert(self):
+    return pick(self.alerts.data.get("selfdriveState"), ALERT_FIELDS)
+
+  def text(self, service):
+    message = (self.alerts if service == "selfdriveState" else self.others).data[service]
+    if service == "onroadEvents":
+      data = [{"overrideLongitudinal": True}] if any(event.overrideLongitudinal for event in message) else []
+    else:
+      data = pick(message, BLUETOOTH_FIELDS[service][1])
+    return json.dumps({"type": service, "data": data}, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+
+  def is_due(self, service, now):
+    last = self.sent_at.get(service, NEVER)
+    # the car's details come once in 50 seconds and never change; anything else must be fresh
+    newer_than = last if service == "carParams" else max(last, now - 3)
+    return self.arrived.get(service, NEVER) > newer_than and now - last >= BLUETOOTH_FIELDS[service][0] - 0.05
+
+  def message(self, now):
+    """Returns the next message, or nothing at all when speed or alerts stopped coming in: silence is safer than old data."""
+    if any(now - self.arrived.get(service, NEVER) > 1 for service in ("selfdriveState", "carState")):
+      return b""
+    chosen = {"carState": self.text("carState")}
+    alert = self.alert()
+    # the one that waited longest goes first, so that none is left out for ever
+    others = sorted((s for s in BLUETOOTH_FIELDS if s not in ("selfdriveState", "carState") and self.is_due(s, now)),
+                    key=lambda s: self.sent_at.get(s, NEVER))
+    for service in ["selfdriveState", *others]:
+      text = self.text(service)
+      if text == self.sent.get(service) and now - self.sent_at[service] < 2:
+        continue
+      fits = sum(map(len, chosen.values())) + len(text) <= BLUETOOTH_BUDGET
+      if fits or len(chosen) == 1:  # a big one still goes, but only next to the speed
+        chosen[service] = text
+    for service, text in chosen.items():
+      self.sent[service], self.sent_at[service] = text, now
+    self.sent_alert = alert
+    return b"".join(chosen.values())
+
+
+def seal(encrypt_key, sign_key, counter, sent_at, more, piece):
+  number = struct.pack("!I", counter)
+  text = struct.pack("!BI", more, sent_at) + piece
+  stream = b"".join(hmac.digest(encrypt_key.encode(), number + struct.pack("!I", i), "sha256") for i in range(len(text) // 32 + 1))
+  secret = bytes(a ^ b for a, b in zip(text, stream, strict=False))
+  return b"\x10" + number + secret + bytes.fromhex(sign(sign_key, b"\x10" + number, secret))[:16]
+
+
+class Visitor:
+  def __init__(self, since):
+    self.since = since
+    self.nonces = None
+    self.hello_at = None
+    self.turned_away = False
+
+
+class BluetoothLink:
+  """Decides who gets the stats: one phone, and only after it proved that it has the access key.
+
+  Everything sent reaches every phone that listens, so only the encryption keeps it private.
+  """
+
+  def __init__(self, key, send, disconnect):
+    self.key, self.send, self.disconnect = key, send, disconnect
+    self.visitors = {}
+    self.phone = None  # the one that gets the stats
+    self.frames = []
+    self.unconfirmed = None  # which phone got the last frame, and when
+    self.next_hello = NEVER
+
+  def gone(self, device):
+    self.visitors.pop(device, None)
+    self.frames = [frame for frame in self.frames if frame[0] != device]
+    if self.unconfirmed and self.unconfirmed[0] == device:
+      self.unconfirmed = None
+    if self.phone == device:
+      self.phone = None
+
+  def turn_away(self, device):
+    self.gone(device)
+    self.visitors[device] = Visitor(NEVER)
+    self.visitors[device].turned_away = True  # until it is really gone, so that it gets no second try
+    self.disconnect(device)
+
+  def seen(self, device, now):
+    visitor = self.visitors.setdefault(device, Visitor(now))
+    if visitor.turned_away or self.phone not in (None, device):
+      self.turn_away(device)
+    return self.visitors[device]
+
+  def on_write(self, device, value, offset, mtu, now):
+    visitor = self.visitors.setdefault(device, Visitor(now))
+    if visitor.turned_away:
+      return
+    if self.phone or offset or mtu < 128:  # after the handshake a phone has nothing left to say
+      self.turn_away(device)
+    elif visitor.nonces is None and len(value) == 18 and value[:2] == b"\x01\x01":
+      if now >= self.next_hello:
+        self.next_hello = now + 1
+        visitor.nonces, visitor.hello_at = (value[2:], secrets.token_bytes(16)), now
+        self.queue(device, b"\x02\x01" + visitor.nonces[1] + bytes.fromhex(sign(self.key, "bt1 comma", *visitor.nonces)), now)
+    elif visitor.nonces and len(value) == 33 and hmac.compare_digest(value, b"\x03" + bytes.fromhex(sign(self.key, "bt1 phone", *visitor.nonces))):
+      self.phone, self.started, self.counter = device, visitor.hello_at, 0
+      self.piece = min(mtu - 3, 512) - 26
+      self.keys = [sign(self.key, label, *visitor.nonces) for label in ("bt1 encrypt", "bt1 authenticate")]
+      for other in set(self.visitors) - {device}:
+        self.turn_away(other)
+    else:
+      self.turn_away(device)
+
+  def queue(self, device, frame, now):
+    self.frames.append((device, frame))
+    self.push(now)
+
+  def push(self, now):
+    if self.frames and self.unconfirmed is None:
+      device, frame = self.frames.pop(0)
+      self.unconfirmed = device, now
+      self.send(frame)
+
+  def on_confirm(self, now):
+    self.unconfirmed = None
+    self.push(now)
+
+  def is_busy(self):
+    return bool(self.frames or self.unconfirmed)
+
+  def send_text(self, text, now):
+    pieces = [text[i:i + self.piece] for i in range(0, len(text), self.piece)]
+    for i, piece in enumerate(pieces, 1):
+      self.queue(self.phone, seal(*self.keys, self.counter, int((now - self.started) * 1000), i < len(pieces), piece), now)
+      self.counter += 1
+
+  def tick(self, now):
+    if self.unconfirmed and now - self.unconfirmed[1] > 3:
+      self.turn_away(self.unconfirmed[0])
+    for device, visitor in list(self.visitors.items()):
+      if device != self.phone and not visitor.turned_away and now - visitor.since > 10:
+        self.turn_away(device)
+    self.push(now)
+
+
+class BluetoothRadio:
+  """Uses the comma's own Bluetooth service, and puts everything back as it was."""
+
+  def __init__(self, key=None, stats=None, parked=True):
+    try:
+      import jeepney
+      from jeepney.io.blocking import open_dbus_connection
+    except ImportError:
+      raise NetworkError("this version of openpilot is not supported") from None
+    self.jeepney = jeepney
+    self.bus = open_dbus_connection(bus="SYSTEM")
+    self.stats = stats
+    self.parked = parked
+    self.link = BluetoothLink(key, self.indicate, self.disconnect)
+    self.stopping = False
+    self.advertising = False
+    self.adapter = None
+
+  def message(self, path, interface, method, signature=None, body=(), service=BLUEZ):
+    return self.jeepney.new_method_call(self.jeepney.DBusAddress(path, bus_name=service, interface=interface), method, signature, body)
+
+  def call(self, path, interface, method, signature=None, body=(), timeout=5, service=BLUEZ):
+    """Keeps answering while it waits, because the Bluetooth service reads our objects before it replies."""
+    serial = next(self.bus.outgoing_serial)
+    self.bus.send(self.message(path, interface, method, signature, body, service), serial=serial)
+    end = time.monotonic() + timeout
+    while (left := end - time.monotonic()) > 0 and not self.stopping:
+      reply = self.receive(min(left, 0.05))
+      if reply is None:
+        continue
+      if reply.header.fields.get(self.jeepney.HeaderFields.reply_serial) != serial:
+        self.answer(reply)
+      elif reply.header.message_type == self.jeepney.MessageType.error:
+        error = reply.header.fields.get(self.jeepney.HeaderFields.error_name, "")
+        if error == BLUEZ + ".Error.AlreadyExists":
+          return ()
+        raise NetworkError(f"the comma's Bluetooth refused {method}")
+      else:
+        return reply.body
+    raise NetworkError(f"the comma's Bluetooth did not answer {method}")
+
+  def receive(self, timeout):
+    try:
+      return self.bus.receive(timeout=timeout)
+    except TimeoutError:
+      return None
+
+  def set_property(self, name, kind, value, timeout=5):
+    self.call(self.adapter, PROPERTIES, "Set", "ssv", (BLUEZ + ".Adapter1", name, (kind, value)), timeout)
+
+  def indicate(self, frame):
+    address = self.jeepney.DBusAddress(TX_PATH, interface=PROPERTIES)
+    self.bus.send(self.jeepney.new_signal(address, "PropertiesChanged", "sa{sv}as", (CHARACTERISTIC, {"Value": ("ay", frame)}, [])))
+
+  def disconnect(self, device):
+    self.bus.send(self.message(device, BLUEZ + ".Device1", "Disconnect"))
+
+  def answer(self, message):
+    """Handles what the Bluetooth service asks or tells us."""
+    j, fields, now = self.jeepney, message.header.fields, time.monotonic()
+    path, interface, member = (fields.get(name) for name in (j.HeaderFields.path, j.HeaderFields.interface, j.HeaderFields.member))
+    if message.header.message_type == j.MessageType.signal:
+      if member == "PropertiesChanged" and message.body[0] == BLUEZ + ".Device1" and "Connected" in message.body[1]:
+        (self.link.seen(path, now) if message.body[1]["Connected"][1] else self.link.gone(path))
+      return
+    if message.header.message_type != j.MessageType.method_call:
+      return  # a late answer
+    reply = j.new_method_return(message)
+    if (path, interface, member) == (GATT_PATH, OBJECT_MANAGER, "GetManagedObjects"):
+      reply = j.new_method_return(message, "a{oa{sa{sv}}}", (GATT_OBJECTS,))
+    elif (interface, member) == (PROPERTIES, "GetAll") and message.body[0] in OUR_OBJECTS.get(path, {}):
+      reply = j.new_method_return(message, "a{sv}", (OUR_OBJECTS[path][message.body[0]],))
+    elif (path, interface, member) == (RX_PATH, CHARACTERISTIC, "WriteValue"):
+      value, options = message.body
+      self.link.on_write(options["device"][1], bytes(value), options.get("offset", ("q", 0))[1], options.get("mtu", ("q", 0))[1], now)
+    elif (path, interface, member) == (TX_PATH, CHARACTERISTIC, "Confirm"):
+      self.link.on_confirm(now)
+    elif (path, member) == (ADVERTISEMENT_PATH, "Release"):
+      self.advertising = False
+    elif (path, member) not in ((TX_PATH, "StartNotify"), (TX_PATH, "StopNotify")):
+      reply = j.new_error(message, "org.freedesktop.DBus.Error.UnknownMethod")
+    if not message.header.flags & j.MessageFlag.no_reply_expected:
+      self.bus.send(reply)
+
+  def objects(self, timeout=1):
+    try:
+      return self.call("/", OBJECT_MANAGER, "GetManagedObjects", timeout=timeout)[0]
+    except NetworkError:
+      return {}
+
+  @staticmethod
+  def find_adapter(objects):
+    return next((path for path, found in objects.items() if {BLUEZ + ".GattManager1", BLUEZ + ".LEAdvertisingManager1"} <= found.keys()), None)
+
+  def check_allowed(self):
+    if self.stopping:
+      raise NetworkError("it was stopped")
+    if sunnypilot_bluetooth_is_on():
+      raise NetworkError("sunnypilot's own Bluetooth is on")
+    if self.parked and car_state() != "off":
+      raise NetworkError("the car was started")
+
+  def attach(self):
+    """Turns the radio on, after noting how it was."""
+    if not bluetooth_in_system():
+      raise NetworkError("this version of the comma's system has none")
+    self.check_allowed()
+    found = read_found()
+    if is_running("btattach"):
+      if found.get("boot") != boot_id():
+        raise NetworkError("something else on the comma is using it, so it was left alone")
+      if not self.clean_up():
+        raise NetworkError("the last use could not be tidied up")
+      found = {}
+    if found.get("boot") != boot_id():
+      found |= {"boot": boot_id(), "service": is_running("bluetooth")}
+    save_choice(BLUETOOTH_FOUND, json.dumps(found))
+    if not systemctl("start", "btattach"):
+      raise NetworkError("the comma's Bluetooth could not be turned on")
+    end = time.monotonic() + BLUETOOTH_START_LIMIT
+    while (adapter := self.find_adapter(objects := self.objects())) is None:
+      if time.monotonic() > end:
+        raise NetworkError("the comma's Bluetooth did not start")
+      self.check_allowed()
+      if (message := self.receive(0.5)) is not None:
+        self.answer(message)
+    self.adapter = adapter
+    if "alias" not in found:
+      names = objects[adapter][BLUEZ + ".Adapter1"]
+      found["alias"] = "" if names["Alias"][1] == names["Name"][1] else names["Alias"][1]
+      save_choice(BLUETOOTH_FOUND, json.dumps(found))
+
+  def start(self):
+    self.attach()
+    self.set_property("Pairable", "b", False)
+    self.set_property("Alias", "s", "comma")  # before power: the default name holds the serial number
+    self.set_property("Powered", "b", True)
+    rule = f"type='signal',sender='{BLUEZ}',interface='{PROPERTIES}',member='PropertiesChanged',arg0='{BLUEZ}.Device1'"
+    self.call("/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", (rule,), service="org.freedesktop.DBus")
+    self.advertise()
+
+  def advertise(self):
+    self.call(self.adapter, BLUEZ + ".GattManager1", "RegisterApplication", "oa{sv}", (GATT_PATH, {}))
+    self.call(self.adapter, BLUEZ + ".LEAdvertisingManager1", "RegisterAdvertisement", "oa{sv}", (ADVERTISEMENT_PATH, {}))
+    self.advertising = True
+
+  def attempt(self, call, *args, **kwargs):
+    try:
+      call(*args, **kwargs)
+      return True
+    except (NetworkError, OSError):
+      return False
+
+  def stop_advertising(self, timeout=1):
+    self.advertising = False
+    self.attempt(self.call, self.adapter, BLUEZ + ".LEAdvertisingManager1", "UnregisterAdvertisement", "o", (ADVERTISEMENT_PATH,), timeout=timeout)
+
+  def clean_up(self):
+    """Returns whether everything is back as it was. The note stays if not, so that the next one tries again."""
+    found = read_found()
+    if found.get("boot") != boot_id():
+      return True  # this script did not touch the radio
+    objects = self.objects()
+    self.adapter = self.find_adapter(objects)
+    if self.adapter:
+      self.stop_advertising()
+      self.attempt(self.call, self.adapter, BLUEZ + ".GattManager1", "UnregisterApplication", "o", (GATT_PATH,), timeout=1)
+      for path, interfaces in objects.items():
+        if interfaces.get(BLUEZ + ".Device1", {}).get("Connected", ("b", False))[1]:
+          self.attempt(self.call, path, BLUEZ + ".Device1", "Disconnect", timeout=1)
+    done = True
+    if not sunnypilot_bluetooth_is_on():  # otherwise the radio is sunnypilot's now
+      if self.adapter:
+        done = self.attempt(self.set_property, "Powered", "b", False, timeout=1)
+      if "alias" in found:
+        done = bool(self.adapter) and self.attempt(self.set_property, "Alias", "s", found["alias"], timeout=1) and done
+      done = systemctl("stop", "btattach") and done
+      if not found.get("service", True):
+        done = systemctl("stop", "bluetooth") and done
+    if done:
+      save_choice(BLUETOOTH_FOUND, "")
+    return done
+
+  def clean_leftovers(self):
+    found = read_found()
+    if found.get("boot") != boot_id() and ("alias" not in found or sunnypilot_bluetooth_is_on() or not bluetooth_in_system()):
+      save_choice(BLUETOOTH_FOUND, "")  # nothing is left, or nothing can be done
+      return
+    if "alias" in found and not is_running("btattach") and car_state() == "off":
+      self.attach()  # the name can only be put back while the radio is there
+
+  def check(self, now):
+    """Once a second."""
+    self.check_allowed()
+    objects = self.objects()
+    if not objects:
+      return  # no answer says nothing about the radio
+    adapter = objects.get(self.adapter, {})
+    if not adapter.get(BLUEZ + ".Adapter1", {}).get("Powered", ("b", False))[1]:
+      raise NetworkError("the comma's Bluetooth stopped")
+    connected = {path for path, found in objects.items() if found.get(BLUEZ + ".Device1", {}).get("Connected", ("b", False))[1]}
+    for device in set(self.link.visitors) - connected:
+      self.link.gone(device)
+    for device in connected:
+      self.link.seen(device, now)
+    active = adapter.get(BLUEZ + ".LEAdvertisingManager1", {}).get("ActiveInstances", ("y", 0))[1]
+    if not connected and not (self.advertising and active):
+      self.attempt(self.advertise)  # if it fails, the next check tries again
+
+  def run(self):
+    next_check = next_tick = 0.0
+    phone = None
+    while not self.stopping:
+      message = self.receive(max(0, min(0.05, next_tick - time.monotonic())))
+      if message is not None:
+        self.answer(message)
+      now = time.monotonic()
+      if now >= next_check:
+        next_check = now + 1
+        self.check(now)
+        now = time.monotonic()
+      self.link.tick(now)
+      if self.link.phone != phone:
+        phone, next_tick = self.link.phone, now
+        self.stats.new_session()
+        if phone:
+          self.stop_advertising()  # another phone finds nothing meanwhile
+          continue
+      if not phone:
+        if now >= next_tick:  # often enough to have the newest data ready
+          next_tick = now + 1
+          self.stats.update(now)
+        continue
+      self.stats.update(now)
+      changed = self.stats.alert() != self.stats.sent_alert
+      if not changed and now < next_tick:
+        continue
+      if now >= next_tick:
+        next_tick = max(next_tick + BLUETOOTH_TICK, now)
+      if self.link.is_busy():
+        continue  # the next message is made from newer data
+      if changed:
+        self.stats.update(now, everything=True)
+      if text := self.stats.message(now):
+        self.link.send_text(text, now)
+
+
+def load_bluetooth_stats():
+  sys.path.insert(0, ROOT)
+  for name in ("openpilot.cereal.messaging", "cereal.messaging"):
+    try:
+      messaging = importlib.import_module(name)
+      break
+    except ImportError:
+      continue
+  else:
+    raise NetworkError("this version of openpilot is not supported")
+  isolate_messaging(messaging, reader_slots(), BLUETOOTH_FIELDS.keys())
+  return BluetoothStats(messaging)
+
+
+def bluetooth_helper():
+  """Runs in its own process: "run" during a drive, "trial" and "clean" to try it and to tidy up."""
+  job = sys.argv[2]
+  radio = None
+  problem = None
+  try:
+    yield_to_openpilot(os.getpid())
+    stats = load_bluetooth_stats() if job != "clean" else None
+    lock = open(BLUETOOTH_LOCK, "w")  # held until this process ends
+    end = time.monotonic() + 60
+    while True:
+      try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+      except BlockingIOError:
+        if time.monotonic() > end:
+          raise NetworkError("the last use did not end") from None
+        time.sleep(0.2)
+    key = read_key()
+    if key is None and job != "clean":
+      raise NetworkError("the access key is missing")
+    radio = BluetoothRadio(key, stats, parked=job != "run")
+
+    def request_stop(*_):
+      radio.stopping = True
+
+    signal.signal(signal.SIGTERM, request_stop)
+    if job == "clean":
+      radio.clean_leftovers()
+    else:
+      radio.start()
+    if job == "run":
+      radio.run()
+  except Exception as e:
+    if radio is None or not radio.stopping:
+      problem = str(e) if isinstance(e, (NetworkError, Unsupported)) else type(e).__name__
+  if radio is not None:
+    signal.signal(signal.SIGTERM, lambda *_: None)  # nothing may interrupt the tidying up
+    radio.stopping = False
+    try:
+      done = radio.clean_up()
+    except Exception:
+      done = False
+    if not done:
+      problem = problem or "it could not be turned off completely"
+  if problem:
+    if "quiet" not in sys.argv:
+      print(f"bluetooth: {problem}", flush=True)
+    raise SystemExit(1)
+
+
+def start_bluetooth_helper(*args, **kwargs):
+  child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "bluetooth-helper", *args], stdin=subprocess.DEVNULL,
+                           preexec_fn=lambda: tie_to_parent(signal.SIGTERM), **kwargs)
+  first_to_go(child.pid)
+  return child
+
+
+class Bluetooth:
+  """Keeps the helper running while the car is on. Its trouble never touches the stream."""
+
+  def __init__(self):
+    self.helper = None
+    self.kill_at = None
+    self.tries = 0
+    self.next_try = 0.0
+    self.cleaned = False
+    self.logged = False
+
+  def step(self, car):
+    try:
+      self.decide(car, time.monotonic())
+    except Exception as e:
+      if not self.logged:
+        print(f"bluetooth: {type(e).__name__}", flush=True)
+      self.logged = True
+      if self.helper is not None:
+        self.helper.terminate()
+        self.kill_at = self.kill_at or time.monotonic() + 12
+
+  def is_leftover(self, car):
+    found = read_found()
+    return bool(found) and (found.get("boot") == boot_id() or (car == "off" and not bluetooth_allowed()))
+
+  def decide(self, car, now):
+    if car == "off":
+      self.tries, self.next_try, self.logged = 0, 0.0, False
+    wanted = car == "on" and bluetooth_allowed() and memory_used_percent() <= MAX_SYSTEM_MEMORY_PERCENT
+    if self.helper is not None and self.helper.poll() is None:
+      if self.kill_at is None and not wanted:
+        self.helper.terminate()
+        self.kill_at = now + 12
+      elif self.kill_at is not None and now > self.kill_at:
+        self.helper.kill()
+      try:
+        yield_to_openpilot(self.helper.pid)
+      except FileNotFoundError:
+        pass  # it just ended
+      return
+    if self.helper is not None and self.helper.returncode > 0:
+      self.logged = True  # it wrote the reason itself
+    elif self.helper is not None and self.helper.returncode < 0 and self.kill_at is None:
+      print("bluetooth: it was stopped from outside", flush=True)
+    self.helper = self.kill_at = None
+    if wanted and self.tries < BLUETOOTH_MAX_TRIES:
+      if now >= self.next_try:
+        self.tries += 1
+        self.next_try = now + BLUETOOTH_RETRY
+        self.cleaned = False
+        self.helper = start_bluetooth_helper("run", *(["quiet"] if self.logged else []), cwd=ROOT)
+    elif not self.cleaned and self.is_leftover(car):
+      self.cleaned = True
+      self.helper = start_bluetooth_helper("clean", cwd=ROOT)
+      self.kill_at = now + 150  # longer than all its own timeouts together
+
+  def end(self):
+    """Asks the helper to tidy up. wait() then gives it a moment for that."""
+    self.kill_at = time.monotonic() + 8
+    try:
+      if self.helper is not None and self.helper.poll() is None:
+        self.helper.terminate()
+      elif self.is_leftover("on"):
+        self.helper = start_bluetooth_helper("clean", cwd=ROOT)
+    except Exception as e:
+      print(f"bluetooth: {type(e).__name__}", flush=True)
+
+  def wait(self):
+    try:
+      if self.helper is not None:
+        self.helper.wait(max(0, self.kill_at - time.monotonic()))
+    except subprocess.TimeoutExpired:
+      pass  # it goes on by itself
+
+
 # --- background program ---
 
 def stop_children(children):
@@ -1157,10 +1852,10 @@ def yield_to_openpilot(pid):
       pass  # that thread just ended
 
 
-def tie_to_parent():
-  """Runs in a new child: if the supervisor dies for any reason, the child is killed too."""
+def tie_to_parent(sent=signal.SIGKILL):
+  """Runs in a new child: if the supervisor dies for any reason, the child is killed too, or gets another signal."""
   parent = os.getppid()
-  ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+  ctypes.CDLL(None).prctl(1, sent)  # PR_SET_PDEATHSIG
   if os.getppid() != parent or parent == 1:
     os._exit(1)
 
@@ -1216,6 +1911,7 @@ def supervise(cable=None):
   quick_checks = 0
   allowed = read_permissions()
   network = AutomaticNetwork()
+  bluetooth = Bluetooth()
 
   def launch(command, cwd):
     child = subprocess.Popen(command, cwd=cwd, preexec_fn=tie_to_parent)
@@ -1239,6 +1935,7 @@ def supervise(cable=None):
       car = car_state()
       network.step(car)
       cable.step()
+      bluetooth.step(car)
       if car != "on":
         if children:
           stop_all()
@@ -1279,7 +1976,9 @@ def supervise(cable=None):
       time.sleep(0.05 if quick_checks > 0 else 1)
       quick_checks = max(0, quick_checks - 1)
   finally:
+    bluetooth.end()
     stop_all()
+    bluetooth.wait()
 
 
 def serve():
@@ -1404,6 +2103,7 @@ def print_network():
     print(f"Network name: {saved[0]}")
   print(f"Automatic network: {'on' if automatic_network() else 'off'}")
   print(f"USB cable: {'on' if cable_allowed() else 'off'}")
+  print(f"Bluetooth: {'on' if bluetooth_allowed() else 'off'}")
 
 
 def print_network_pairing():
@@ -1515,6 +2215,77 @@ def set_cable(setting):
     print("After a reboot, run start before you plug the phone in, or use: autostart on")
   print("This stays on until you run: cable off")
   return 0
+
+
+def set_bluetooth(setting):
+  if setting not in ("on", "off"):
+    print("Use: bluetooth on, or bluetooth off")
+    return 2
+  if setting == "off":
+    save_choice(BLUETOOTH_FILE, "")
+    print("Bluetooth: off")
+    if running_pid() is None and read_found():
+      tidy_up_bluetooth()
+    return 0
+  if refuse_unless_parked():
+    return 1
+  problem = None
+  if read_key() is None:
+    problem = "Run start first to get an access key."
+  elif not bluetooth_in_system():
+    problem = ("This version of the comma's system has no Bluetooth, and this script cannot add it. "
+               "sunnypilot master, staging and dev have it.")
+  elif sunnypilot_bluetooth_is_on():
+    problem = "sunnypilot's own Bluetooth is on. Turn it off on the comma under Settings, Bluetooth, then try again."
+  elif is_running("btattach") and read_found().get("boot") != boot_id():
+    problem = "Something else on the comma is using Bluetooth, so it was left alone."
+  if problem:
+    print(problem)
+    return 1
+  print("Trying the comma's Bluetooth. This can take a minute.", flush=True)
+  works = run_bluetooth_helper("trial", 60)
+  if refuse_unless_parked():
+    return 1
+  if not works:
+    print("The comma's Bluetooth did not start. Nothing was turned on.")
+    print(f"The reason is in {LOG_FILE}")
+    if read_found():
+      print("Reboot the comma to be sure that its Bluetooth is off.")
+    return 1
+  save_choice(BLUETOOTH_FILE, "on")
+  print("Bluetooth: on")
+  print("It sends stats only, never video, and only while the car is on.")
+  print("Phones still need the access key. Do not pair the phone in Android's Bluetooth settings.")
+  print_older_version_notes()
+  if not startup_lines()[1]:
+    print("To keep this after a reboot, also run: autostart on")
+  print("This stays on until you run: bluetooth off")
+  return 0
+
+
+def run_bluetooth_helper(job, seconds):
+  """Returns whether it worked. Reasons are in the log."""
+  with open(LOG_FILE, "ab") as log:
+    helper = start_bluetooth_helper(job, stdout=log, stderr=log, start_new_session=True)
+  try:
+    return helper.wait(seconds) == 0
+  except subprocess.TimeoutExpired:
+    helper.terminate()
+  try:
+    helper.wait(20)
+  except subprocess.TimeoutExpired:
+    helper.kill()
+  return False
+
+
+def tidy_up_bluetooth():
+  if car_state() != "off":
+    print("The comma's Bluetooth was not tidied up after the last use. Park, then run this again.")
+    return
+  print("Tidying up after the last use. This can take a minute.", flush=True)
+  run_bluetooth_helper("clean", 90)
+  if read_found():
+    print("That did not work completely. Reboot the comma to be sure that its Bluetooth is off.")
 
 
 def print_older_version_notes():
@@ -1648,7 +2419,7 @@ def boot():
 
 def main(command):
   internal = {"selftest": load_webrtcd, "serve": serve, "supervise": supervise, "boot": boot, "network-helper": network_helper,
-              "cable-helper": cable_helper}
+              "cable-helper": cable_helper, "bluetooth-helper": bluetooth_helper}
   public = {"check": check, "start": start, "stop": stop, "status": status, "newkey": newkey}
   if command in internal:
     internal[command]()
@@ -1659,6 +2430,8 @@ def main(command):
     return network_command(*[*sys.argv[2:4], ""][:2])
   if command == "cable":
     return set_cable(sys.argv[2] if len(sys.argv) > 2 else "")
+  if command == "bluetooth":
+    return set_bluetooth(sys.argv[2] if len(sys.argv) > 2 else "")
   if command in PERMISSIONS:
     return set_permission(command, sys.argv[2] if len(sys.argv) > 2 else "")
   if command in public:
