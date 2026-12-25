@@ -13,7 +13,7 @@ You need about 20 minutes, parked. Leave the car **off** until a step tells you 
 
 Streaming while driving is **experimental**. comma only allows its own live view with the car off, and this has not been tested on a real comma yet.
 
-The script in step 2 is built to stay out of openpilot's way: it changes no openpilot files, runs outside openpilot, reads openpilot's data without connecting to it, and uses only spare processor time. It still adds heat and work to the device that helps drive your car. So:
+The script in step 2 is built to stay out of openpilot's way: it changes no openpilot files, runs outside openpilot, reads openpilot's data without connecting to it, and uses only spare processor time. It still adds heat and work to the device that helps drive your car. If the comma stays at 90 °C or more for a few seconds, the script stops the video and stats over the network for the rest of that drive. [Bluetooth stats](#get-stats-over-bluetooth) go on. So:
 
 1. Try it parked with the car on for at least 15 minutes.
 2. If openpilot shows any new warning, such as high temperature, lagging or a process error, [stop it](#stop-or-remove-everything) and don't use it on the road.
@@ -59,6 +59,8 @@ python3 /tmp/commaauto_stream.py autostart on
 ```
 
 You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
+
+After an update, some versions first compile for a while, for example the mvl-boston branches. Autostart then waits until openpilot runs, and starts once the car is off, never in the middle of that drive. `status` says what it is waiting for, or why it did not start.
 
 ### Beta: do step 2 from the app
 
@@ -253,6 +255,8 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 |---|---|
 | Scan finds nothing | Using the private network? Don't scan: do [step 5](#5-check-it-before-you-drive) instead. Otherwise, the car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Connect**. |
 | It worked yesterday | The comma probably rebooted. Repeat step 2 with the car off, or turn on autostart. |
+| Autostart is on, but nothing streams | Run `status` on the comma. After an update, autostart may wait until openpilot has compiled and the car is off. |
+| Video stopped during a drive and does not come back | The comma may have been too hot: `status` then says so until the car has been off for 5 minutes. Streaming can start again on the next drive. |
 | "Needs an access key" or "access key is wrong" | Pair again: run `start` on the comma and scan the code. |
 | "Did not prove it has your access key" | The app reached something that isn't your paired comma. Check the IP address. |
 | Data but no picture | Is **Stats only, no video** on, on the **Device** tab? Then that is why. Otherwise, turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |

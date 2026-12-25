@@ -23,6 +23,7 @@ How it stays out of openpilot's way:
   - It reads openpilot's messages through a read-only view of memory. It never subscribes:
     openpilot has a fixed number of subscriber slots, and taking one can disrupt driving.
   - It uses only spare CPU time, has a memory limit, and is first to go if memory runs out.
+  - If the comma gets hot, it stops for the rest of the drive, before openpilot has to.
 
 It keeps the access key in /data/commaauto.key, and a small file beside it if you allow the
 driver camera or microphone, or use the private network, the cable or Bluetooth. "autostart on" also keeps a copy of
@@ -48,6 +49,7 @@ an address and blocks everything the comma itself tries to send through it, so i
 phone's mobile data. The block is there before the cable gets an address. If it cannot be made, the cable is
 turned off instead. All of this is gone after a reboot.
   - It works only while streaming is ready. Without it, some versions use the cable for the internet by themselves.
+    With "autostart on" the block is also there while autostart waits, is paused or could not start.
 
 Bluetooth works only where the comma's own system has it, and only while sunnypilot's own Bluetooth is off. It runs
 while the car is on. One phone at a time gets the stats, after it proved that it has the access key, and they are
@@ -56,6 +58,7 @@ encrypted. The phone cannot send anything but that proof. Afterwards the radio i
 import base64
 import ctypes
 import fcntl
+import hashlib
 import hmac
 import http.client
 import importlib
@@ -75,6 +78,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.environ.get("COMMAAUTO_ROOT", "/data/openpilot")
@@ -82,12 +86,19 @@ PARAMS = os.environ.get("COMMAAUTO_PARAMS", "/data/params/d")
 RUN_DIR = os.environ.get("COMMAAUTO_RUN", "/tmp")
 PID_FILE = os.path.join(RUN_DIR, "commaauto_stream.pid")
 LOG_FILE = os.path.join(RUN_DIR, "commaauto_stream.log")
+HASH_FILE = os.path.join(RUN_DIR, "commaauto_stream.sha256")  # of the script that is running
+WAITING_FILE = os.path.join(RUN_DIR, "commaauto_stream.waiting")  # why autostart has not started streaming
+GUARD_FILE = os.path.join(RUN_DIR, "commaauto_stream.guard")  # the process that only guards the cable
+HOT_FILE = os.path.join(RUN_DIR, "commaauto_stream.hot")  # exists while streaming is off because of heat
 KEY_FILE = os.environ.get("COMMAAUTO_KEY", "/data/commaauto.key")
 PORT = int(os.environ.get("COMMAAUTO_PORT", "5001"))
 INTERNAL_PORT = PORT + 10  # openpilot's own service, reachable from this device only
 MAX_RESTARTS_PER_DRIVE = 5
 MAX_MEMORY_MB = 500
 MAX_SYSTEM_MEMORY_PERCENT = int(os.environ.get("COMMAAUTO_MAX_MEMORY", "80"))  # openpilot disengages above 90
+MAX_TEMPERATURE = 90  # openpilot disengages above 96 C, or 100 C on the comma four
+HOT_SECONDS = float(os.environ.get("COMMAAUTO_HOT_SECONDS", "5"))
+TOO_HOT = 75  # exit code of the streaming service
 MAX_LOG_BYTES = 1024 * 1024
 SHM = os.environ.get("COMMAAUTO_SHM", "/dev/shm")
 INSTALLED = os.environ.get("COMMAAUTO_INSTALLED", "/data/commaauto_stream.py")
@@ -115,6 +126,8 @@ BLUETOOTH_START_LIMIT = float(os.environ.get("COMMAAUTO_BLUETOOTH_LIMIT", "45"))
 BLUETOOTH_MAX_TRIES = 3
 SYSTEM = os.environ.get("COMMAAUTO_SYSTEM", "/")
 BOOT_DELAY = float(os.environ.get("COMMAAUTO_BOOT_DELAY", "90"))
+BOOT_RETRY = float(os.environ.get("COMMAAUTO_BOOT_RETRY", "60"))
+BOOT_MAX_TRIES = int(os.environ.get("COMMAAUTO_BOOT_TRIES", "45"))
 # openpilot's control loops, camera and car connection run on cores 3 to 7. What it runs on 0 to 2
 # has real-time priority, so it always goes ahead of this.
 SPARE_CORES = {0, 1, 2} & os.sched_getaffinity(0)
@@ -189,11 +202,16 @@ def reader_slots():
   raise Unsupported("the message format is not recognised")
 
 
+def queue_path(service):
+  path = os.path.join(SHM, f"msgq_{service}")
+  return path if os.path.exists(path) else os.path.join(SHM, service)  # the name in openpilot release3
+
+
 class PassiveQueue:
   """Reads the newest message of a msgq queue from a read-only mapping. The writer cannot notice it."""
 
   def __init__(self, service, slots):
-    self.path = os.path.join(SHM, f"msgq_{service}")
+    self.service = service
     self.header = (3 + 3 * slots) * 8
     self.view = None
     self.size = 0
@@ -201,7 +219,7 @@ class PassiveQueue:
 
   def open(self):
     try:
-      fd = os.open(self.path, os.O_RDONLY)
+      fd = os.open(queue_path(self.service), os.O_RDONLY)
     except FileNotFoundError:
       return False
     try:
@@ -619,14 +637,42 @@ def refuse_unless_parked():
   return True
 
 
-def running_pid():
+def running_pid(path=PID_FILE):
   try:
-    with open(PID_FILE) as f:
+    with open(path) as f:
       pid = int(f.read())
     with open(f"/proc/{pid}/cmdline", "rb") as f:
       return pid if b"commaauto_stream.py" in f.read() else None
   except (FileNotFoundError, ProcessLookupError, ValueError):
     return None
+
+
+def script_hash():
+  with open(__file__, "rb") as f:
+    return hashlib.sha256(f.read()).hexdigest()
+
+
+def remember_running(pid):
+  with open(PID_FILE, "w") as f:
+    f.write(str(pid))
+  with open(HASH_FILE, "w") as f:
+    f.write(script_hash())
+
+
+def read_note(path):
+  """Returns what a small file in RUN_DIR says, or nothing if it is not there."""
+  try:
+    with open(path) as f:
+      return f.read()
+  except FileNotFoundError:
+    return ""
+
+
+def discard(path):
+  try:
+    os.remove(path)
+  except FileNotFoundError:
+    pass
 
 
 def encoder_path():
@@ -1164,7 +1210,7 @@ NEVER = float("-inf")
 ALERT_FIELDS = "enabled state alertText1 alertText2 alertSize alertStatus"
 # The least number of seconds between two messages, and the fields. "!" marks those that are sent even when they are 0 or false.
 BLUETOOTH_FIELDS = {
-  "selfdriveState": (0, ALERT_FIELDS + " experimentalMode personality!"),
+  "selfdriveState": (0, ALERT_FIELDS + " experimentalMode! personality!"),
   "carState": (0, "vEgo vEgoCluster vCruiseCluster steeringAngleDeg leftBlinker rightBlinker leftBlindspot rightBlindspot aEgo standstill "
                   "gasPressed brakePressed steeringRateDeg steeringTorque gearShifter cruiseState.enabled"),
   "radarState": (0.4, " ".join(f"{lead}.{name}" for lead in ("leadOne", "leadTwo") for name in ("status", "present", "dRel", "vRel", "yRel", "radar"))),
@@ -1916,6 +1962,8 @@ def supervise(cable=None):
   ]
   children = []
   restarts = 0
+  too_hot = False
+  discard(HOT_FILE)
   quick_checks = 0
   allowed = read_permissions()
   network = AutomaticNetwork()
@@ -1944,6 +1992,10 @@ def supervise(cable=None):
       network.step(car)
       cable.step()
       bluetooth.step(car)
+      # openpilot also reports "off" when it stops because of heat, so only a longer stop ends the drive
+      if too_hot and network.off_since is not None and time.monotonic() - network.off_since >= NETWORK_OFF_AFTER:
+        too_hot = False
+        discard(HOT_FILE)
       if car != "on":
         if children:
           stop_all()
@@ -1953,11 +2005,19 @@ def supervise(cable=None):
           print("memory is getting low, so streaming stays off for this drive", flush=True)
         stop_all()
         restarts = MAX_RESTARTS_PER_DRIVE + 1
+      elif too_hot:
+        pass
       elif not children and restarts <= MAX_RESTARTS_PER_DRIVE:
         set_streaming_flag(True)
         for command, cwd in commands:
           children.append(launch(command, cwd))
         quick_checks = 200
+      elif any(c.poll() == TOO_HOT for c in children):
+        print("the comma is getting hot, so streaming stays off for this drive", flush=True)
+        stop_all()
+        too_hot = True
+        with open(HOT_FILE, "w"):
+          pass
       elif children:
         try:
           problem = "a streaming process stopped" if any(c.poll() is not None for c in children) else None
@@ -1987,6 +2047,23 @@ def supervise(cable=None):
     bluetooth.end()
     stop_all()
     bluetooth.wait()
+    discard(HOT_FILE)
+
+
+def stop_when_hot(stats):
+  """Ends the streaming service when the comma stays hot. supervise() then stops the encoder too."""
+  hot_since = None
+  while True:
+    time.sleep(1)
+    stats.update()
+    if not stats.updated["deviceState"]:
+      continue
+    if stats["deviceState"].maxTempC < MAX_TEMPERATURE:
+      hot_since = None
+      continue
+    hot_since = hot_since or time.monotonic()
+    if time.monotonic() - hot_since >= HOT_SECONDS:
+      os._exit(TOO_HOT)
 
 
 def serve():
@@ -1995,6 +2072,7 @@ def serve():
     raise Unsupported("the access key is missing; run start again")
   allowed = read_permissions()  # fixed for the life of this process; supervise() restarts it on a change
   webrtcd = load_webrtcd(allowed)
+  threading.Thread(target=stop_when_hot, args=(webrtcd.messaging.SubMaster(["deviceState"]),), daemon=True).start()
   start_gate(key, allowed)
   arg_count = webrtcd.webrtcd_thread.__code__.co_argcount
   webrtcd.webrtcd_thread(*("127.0.0.1", INTERNAL_PORT, False)[:arg_count])
@@ -2003,7 +2081,7 @@ def serve():
 # --- commands ---
 
 def start():
-  if running_pid():
+  if running_pid() and not read_note(WAITING_FILE):
     print("Already streaming.")
     print_key(read_key() or "?" * 16)
     return 0
@@ -2012,6 +2090,9 @@ def start():
   preflight()
   if refuse_unless_parked():  # the check above takes a while, and the car may have been started
     return 1
+  if running_pid() and stop() != 0:  # autostart was still waiting, and this takes over
+    return 1
+  discard(WAITING_FILE)
   key = read_key() or create_key()
   if os.path.exists(STREAMING_FLAG):
     print("Note: the comma restarted while it was streaming last time. If that was not you, stop using this.")
@@ -2021,8 +2102,7 @@ def start():
       [sys.executable, os.path.abspath(__file__), "supervise"],
       stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
     )
-  with open(PID_FILE, "w") as f:
-    f.write(str(process.pid))
+  remember_running(process.pid)
   print("Ready. CommaAuto can connect whenever the car is on, until the comma reboots.")
   print_key(key)
   print_permissions()
@@ -2039,6 +2119,7 @@ def stop():
   os.kill(pid, signal.SIGTERM)
   for _ in range(150):
     if running_pid() is None:
+      discard(WAITING_FILE)
       print("Stopped.")
       print_network_left_on()
       return 0
@@ -2111,6 +2192,8 @@ def print_network():
     print(f"Network name: {saved[0]}")
   print(f"Automatic network: {'on' if automatic_network() else 'off'}")
   print(f"USB cable: {'on' if cable_allowed() else 'off'}")
+  if cable_allowed() and running_pid() is None and running_pid(GUARD_FILE) is None:
+    print("The comma's uploads over the cable are not blocked while streaming is not ready. Unplug the phone.")
   print(f"Bluetooth: {'on' if bluetooth_allowed() else 'off'}")
 
 
@@ -2300,8 +2383,8 @@ def print_older_version_notes():
   pid = running_pid()
   if pid is None:
     print("It works only while streaming is ready, so also run: start")
-  elif os.path.getmtime(__file__) > os.path.getmtime(PID_FILE):
-    print("Streaming was started before this file was copied here. Run stop, then start, to use this version.")
+  elif read_note(HASH_FILE) != script_hash():
+    print("Streaming was started with another version of this file. Run stop, then start, to use this version.")
   if startup_lines()[1] and not same_file_content(INSTALLED, os.path.abspath(__file__)):
     print("Autostart uses another version of this file. To update it, run: autostart on")
 
@@ -2325,10 +2408,15 @@ def newkey():
 
 
 def status():
-  print("Streaming is ready." if running_pid() else "Not streaming.")
+  pid, waiting = running_pid(), read_note(WAITING_FILE)
+  print("Streaming is ready." if pid and not waiting else "Not streaming.")
+  if pid and os.path.exists(HOT_FILE):
+    print("It is off for the rest of this drive, because the comma got hot.")
   if startup_lines()[1]:
-    paused = os.path.exists(STREAMING_FLAG) and not running_pid()
+    paused = os.path.exists(STREAMING_FLAG) and not pid
     print("Autostart is paused: the comma restarted while streaming." if paused else "Autostart is on.")
+    if waiting:
+      print(f"Autostart {'is still waiting' if pid else 'did not start'}: {waiting}.")
   print_permissions()
   print_network()
   return 0
@@ -2404,25 +2492,79 @@ def autostart(setting):
   return 0
 
 
+def guard_cable(cable):
+  """Keeps the comma's uploads off the cable while nothing streams. It ends when start takes over."""
+  with open(GUARD_FILE, "w") as f:
+    f.write(str(os.getpid()))
+  while cable_allowed() and running_pid() is None:
+    cable.step()
+    time.sleep(1)
+
+
+def wait_for_openpilot(cable):
+  """Returns whether streaming can start. After an update, openpilot can first compile for a long time."""
+  def wait(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+      cable.step()  # a phone that is already plugged in must not wait for its block
+      time.sleep(1)
+
+  def note(reason):
+    print(f"autostart: {reason}", flush=True)
+    with open(WAITING_FILE, "w") as f:
+      f.write(reason)
+
+  wait(BOOT_DELAY)  # let openpilot finish starting first
+  # openpilot creates this queue once it runs, which is after compiling. Until then, only look for that file.
+  late = not os.path.exists(queue_path("deviceState"))
+  if late:
+    note("openpilot is not running yet. After an update it may first compile")
+    while not os.path.exists(queue_path("deviceState")):
+      wait(1)
+    wait(BOOT_DELAY)
+  for _ in range(BOOT_MAX_TRIES):
+    if late and car_state() != "off":  # by now the car may be moving
+      note("it starts once the car is off")
+      while car_state() != "off":
+        wait(1)
+    with ThreadPoolExecutor(1) as pool:
+      check = pool.submit(preflight)
+      while not check.done():
+        wait(1)
+    try:
+      check.result()
+      if not late or car_state() == "off":
+        return True
+      continue
+    except Unsupported as e:
+      note(str(e))
+    except subprocess.TimeoutExpired:
+      note("the check of this openpilot version took too long")
+    late = True
+    wait(BOOT_RETRY)
+  return False
+
+
 def boot():
   """Started by continue.sh. Whatever goes wrong here, openpilot has already been left alone."""
   os.setsid()
   log = os.open(LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
   os.dup2(log, 1)
   os.dup2(log, 2)
+  yield_to_openpilot(os.getpid())
+  first_to_go(os.getpid())
+  cable = Cable()
   if os.path.exists(STREAMING_FLAG):
     print("The comma restarted while it was streaming, so autostart stayed off. Run start to use it again.", flush=True)
+    guard_cable(cable)
     return
-  with open(PID_FILE, "w") as f:
-    f.write(str(os.getpid()))
-  yield_to_openpilot(os.getpid())
-  cable = Cable()
-  end = time.monotonic() + BOOT_DELAY  # let openpilot finish starting first
-  while time.monotonic() < end:
-    cable.step()  # a phone that is already plugged in must not wait for its block
-    time.sleep(1)
-  preflight()
-  supervise(cable)
+  remember_running(os.getpid())
+  if wait_for_openpilot(cable):
+    discard(WAITING_FILE)
+    supervise(cable)
+  else:
+    discard(PID_FILE)
+    guard_cable(cable)
 
 
 def main(command):
