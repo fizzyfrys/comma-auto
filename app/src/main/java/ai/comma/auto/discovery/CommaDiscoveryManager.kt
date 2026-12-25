@@ -45,11 +45,12 @@ class CommaDiscoveryManager(
      * 1. Cached host on same /24 subnet
      * 2. Gateway, ARP / ip-neigh neighbors, common hotspot IPs
      * 3. Android NsdManager mDNS (_ssh._tcp for "comma SSH") & UDP 5004 broadcast
-     * 4. Prioritized parallel /24 subnet scan on port 5001 (SoftAP/Hotspot ahead of Wi-Fi client; excludes Wireless AA P2P & cellular)
+     * 4. If [sweep]: prioritized parallel /24 subnet scan on port 5001 (SoftAP/Hotspot ahead of Wi-Fi client; excludes Wireless AA P2P & cellular)
      */
     suspend fun discover(
         port: Int = WebrtcdApiClient.DEFAULT_PORT,
         cachedHost: String? = null,
+        sweep: Boolean = true,
         onProgress: (String) -> Unit = {},
     ): DiscoveredCommaDevice? = withContext(Dispatchers.IO) {
         val localIps = getLocalIpv4Addresses()
@@ -98,7 +99,7 @@ class CommaDiscoveryManager(
         }
 
         // Full /24 subnet sweep across prioritized LAN/hotspot subnets (excluding Wireless AA P2P & cellular)
-        val subnetHosts = buildSubnetScanList(localIps, exclude = priorityCandidates)
+        val subnetHosts = if (sweep) buildSubnetScanList(localIps, exclude = priorityCandidates) else emptyList()
         if (subnetHosts.isNotEmpty()) {
             onProgress("Scanning ${subnetHosts.size} local subnet hosts on port $port...")
             probeBatch(subnetHosts, port, timeoutMs = 450, maxConcurrency = 32)?.let { host ->

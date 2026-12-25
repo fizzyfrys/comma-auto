@@ -129,6 +129,12 @@ class SettingsBackupCodecTest {
         val restored = SettingsBackupCodec.importJson(json, current = original)!!.settings
         assertEquals(original, restored)
 
+        // Neither switches what is stored about the car's location, nor the demo
+        val other = SettingsBackupCodec.exportJson(original.copy(vehicleLocationEnabled = true, demoMode = true), emptyList(), null, null, emptyList())
+        assertEquals(original, SettingsBackupCodec.importJson(other, current = original)!!.settings)
+        val withLocation = original.copy(vehicleLocationEnabled = true)
+        assertEquals(withLocation, SettingsBackupCodec.importJson(json, current = withLocation)!!.settings)
+
         // A backup written before these fields existed must not reset them.
         val old = SettingsBackupCodec.importJson("""{"schemaVersion":1,"settings":{}}""", current = original)!!.settings
         assertEquals(ConnectivityMode.WIFI_DIRECT_AP, old.connectivityMode)

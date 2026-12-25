@@ -21,6 +21,8 @@ data class RecordedClip(
     val starred: Boolean = false,
     val roadName: String = "",
     val eventCount: Int = 0,
+    /** Set by the app because of an event. Unlike the user's own [starred], the storage limit may still delete it. */
+    val autoStarred: Boolean = false,
 )
 
 /**
@@ -68,6 +70,7 @@ class ClipStore(
                     starred = obj.optBoolean("starred", false),
                     roadName = obj.optString("roadName", ""),
                     eventCount = obj.optInt("eventCount", 0),
+                    autoStarred = obj.optBoolean("autoStarred", false),
                 )
             }.getOrNull()
         }.sortedByDescending { it.createdAtMs }
@@ -92,6 +95,7 @@ class ClipStore(
             put("starred", updated.starred)
             put("roadName", updated.roadName)
             put("eventCount", updated.eventCount)
+            put("autoStarred", updated.autoStarred)
         }
         val payload = json.toString(2)
         val tmpFile = File(recordingsDir, "${updated.id}.json.tmp")
@@ -105,7 +109,7 @@ class ClipStore(
 
     fun setStarred(id: String, starred: Boolean): RecordedClip? = synchronized(lock) {
         val current = listClips().firstOrNull { it.id == id } ?: return null
-        return saveMetadata(current.copy(starred = starred))
+        return saveMetadata(current.copy(starred = starred, autoStarred = false))
     }
 
     fun incrementEventCount(id: String, autoStar: Boolean = false): RecordedClip? = synchronized(lock) {
@@ -113,7 +117,7 @@ class ClipStore(
         return saveMetadata(
             current.copy(
                 eventCount = current.eventCount + 1,
-                starred = current.starred || autoStar,
+                autoStarred = current.autoStarred || autoStar,
             ),
         )
     }
@@ -131,19 +135,33 @@ class ClipStore(
         listClips().sumOf { it.sizeBytes }
     }
 
+    fun hasFreeSpace(): Boolean = recordingsDir.usableSpace >= MIN_FREE_BYTES
+
     /**
-     * Deletes oldest unstarred clips until total clip size is <= [limitBytes].
-     * Starred clips are never pruned automatically. Returns number of clips deleted.
+     * Videos the app was still writing when it was killed. They cannot be played. Ask before anything records or
+     * saves, because a video that is being written looks the same.
      */
-    fun enforceStorageLimit(limitBytes: Long): Int = synchronized(lock) {
+    fun unfinishedFiles(): List<File> = synchronized(lock) {
+        recordingsDir.listFiles { f ->
+            f.isFile && OWN_VIDEO_NAME.matches(f.name) &&
+                !File(recordingsDir, "${f.nameWithoutExtension}.json").exists() &&
+                !File(recordingsDir, "${f.nameWithoutExtension}.json.tmp").exists()
+        }.orEmpty().toList()
+    }
+
+    /**
+     * Deletes clips until total clip size is <= [limitBytes]: oldest unstarred ones first, then the oldest the app
+     * starred itself. The user's own stars and [justSavedId] are never deleted. Returns number of clips deleted.
+     */
+    fun enforceStorageLimit(limitBytes: Long, justSavedId: String? = null): Int = synchronized(lock) {
         if (limitBytes <= 0L) return 0
         val allClips = listClips()
         var total = allClips.sumOf { it.sizeBytes }
         if (total <= limitBytes) return 0
 
         val candidates = allClips
-            .filter { !it.starred }
-            .sortedBy { it.createdAtMs }
+            .filter { !it.starred && it.id != justSavedId }
+            .sortedWith(compareBy({ it.autoStarred }, { it.createdAtMs }))
 
         var deleted = 0
         for (clip in candidates) {
@@ -189,5 +207,12 @@ class ClipStore(
             runCatching { resolver.delete(uri, null, null) }
             null
         }
+    }
+
+    companion object {
+        private const val MIN_FREE_BYTES = 200L * 1024L * 1024L
+
+        /** The names HudVideoRecorder and RollingClipBuffer give their files. */
+        private val OWN_VIDEO_NAME = Regex("""(comma|loop)_\d{8}_\d{6}_\d+\.mp4""")
     }
 }

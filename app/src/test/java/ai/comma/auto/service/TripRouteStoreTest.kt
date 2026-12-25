@@ -28,6 +28,21 @@ class TripRouteStoreTest {
     }
 
     @Test
+    fun aSavedRouteThatContinuesIsReplaced() {
+        val store = newStore()
+        fun drive(vararg seconds: Int) = seconds.forEach {
+            store.recordPoint(37.0 + it * 0.001, -122.0, 20.0, engaged = true, madsOnly = false, nowMs = it * 1_000L)
+        }
+        drive(10, 20)
+        store.finalizeTrip("t", "", "", keepOpen = true)
+        assertEquals(2, store.listRoutes().single().points.size)
+        drive(30)
+        store.finalizeTrip("t", "", "")
+        assertEquals(3, store.listRoutes().single().points.size)
+        assertEquals(0, store.activePointCount())
+    }
+
+    @Test
     fun discardedTripDoesNotLeakIntoNextOne() {
         val store = newStore()
         store.recordPoint(37.0, -122.0, 5.0, engaged = false, madsOnly = false, nowMs = 1_000L)
