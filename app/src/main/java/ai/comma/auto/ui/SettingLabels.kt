@@ -188,9 +188,6 @@ internal val HudPreset.labelRes: Int
         HudPreset.CITY_WIDE -> R.string.style_city
     }
 
-/** The chosen style, or null once any setting it controls was changed by hand. */
-internal fun CommaSettings.matchingPreset(): HudPreset? = activePreset.takeIf { applyPreset(it) == this }
-
 @StringRes
 internal fun displayProfileLabel(profile: String): Int = when (profile) {
     CommaSettings.DISPLAY_WIDESCREEN_1280X720 -> R.string.profile_wide

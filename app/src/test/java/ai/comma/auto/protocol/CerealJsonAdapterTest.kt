@@ -1,10 +1,12 @@
 package ai.comma.auto.protocol
 
 import ai.comma.auto.model.EngagementStatus
+import ai.comma.auto.model.OpenpilotGeneration
 import ai.comma.auto.model.OpenpilotUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,6 +123,8 @@ class CerealJsonAdapterTest {
         assertFalse(snap.hasActiveReducedTarget)
         assertEquals(112.0, snap.setSpeed, 0.5)
         assertEquals(54, snap.autospeedTargetDisplay)
+        // With the car's own cruise control, openpilot's plan does not slow the car down.
+        assertNull(snap.copy(enabled = true, latActive = true, longActive = false).autospeedTargetDisplay)
         assertEquals(-1.2, snap.effectiveAccelMs2, 1e-6)
         assertEquals(-1.35, snap.actuatorsAccel, 1e-6)
         assertEquals(ai.comma.auto.model.DrivingPersonality.RELAXED, snap.personality)
@@ -363,5 +367,135 @@ class CerealJsonAdapterTest {
         adapter.apply(state, """{"type":"gpsLocationExternal","data":{"hasFix":false,"latitude":0.0,"longitude":0.0}}""")
         assertTrue(state.snapshot().gpsFix)
         assertEquals(37.0, state.snapshot().gpsLat, 1e-9)
+    }
+
+    private fun CerealJsonAdapter.send(state: OpenpilotUiState, type: String, data: String) =
+        apply(state, """{"type":"$type","data":$data}""")
+
+    @Test
+    fun gasWhileDrivingByHandIsNotEngaged() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        adapter.send(state, "selfdriveState", """{"enabled":false,"state":"disabled"}""")
+        adapter.send(state, "carControl", """{"latActive":false,"longActive":false}""")
+        adapter.send(state, "onroadEvents", """[{"name":"gasPressedOverride","overrideLongitudinal":true}]""")
+        assertEquals(EngagementStatus.DISENGAGED, state.snapshot().status)
+
+        adapter.send(state, "selfdriveState", """{"enabled":true,"state":"overriding"}""")
+        assertEquals(EngagementStatus.OVERRIDE, state.snapshot().status)
+    }
+
+    @Test
+    fun crashWarningOfThePlannerCountsOnlyWhileEngaged() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        adapter.send(state, "longitudinalPlan", """{"fcw":true}""")
+        adapter.send(state, "selfdriveState", """{"enabled":false,"state":"disabled"}""")
+        assertFalse(state.snapshot().fcw)
+        assertEquals("", state.snapshot().effectiveAlertText1)
+
+        adapter.send(state, "selfdriveState", """{"enabled":true,"state":"enabled"}""")
+        assertEquals("BRAKE!", state.snapshot().effectiveAlertText1)
+    }
+
+    @Test
+    fun oneSleepyCameraFrameIsNoSleepWarning() {
+        val state = OpenpilotUiState()
+        CerealJsonAdapter().send(
+            state, "driverMonitoringState",
+            """{"activePolicy":"vision","visionPolicyState":{"alwaysOnSleep":{"warning":false},"distractedTypes":{"sleep":true}}}""",
+        )
+        assertFalse(state.snapshot().dmSleepWarning)
+        assertEquals("", state.snapshot().effectiveAlertText1)
+    }
+
+    @Test
+    fun missingThrottleInformationIsNotNoThrottle() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        adapter.send(state, "longitudinalPlan", """{"allowThrottle":false}""")
+        assertTrue(state.snapshot().allowThrottle)
+        adapter.send(state, "longitudinalPlan", """{"allowThrottle":true}""")
+        adapter.send(state, "longitudinalPlan", """{"allowThrottle":false}""")
+        assertFalse(state.snapshot().allowThrottle)
+        adapter.reset()
+        adapter.send(state, "longitudinalPlan", """{"allowThrottle":false}""")
+        assertTrue(state.snapshot().allowThrottle)
+    }
+
+    @Test
+    fun speedTargetIsShownOnlyWhenThePlanSlowsDown() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        for ((speeds, target) in listOf("[18.0,19.0,21.0]" to null, "[25.0,24.9,24.8]" to null, "[25.0,22.0,20.0]" to 72.0)) {
+            adapter.send(state, "longitudinalPlan", """{"speeds":$speeds}""")
+            assertEquals(speeds, target, state.snapshot().plannedSpeedKph)
+        }
+    }
+
+    @Test
+    fun theCommaTellsWhetherExperimentalModeHasASwitch() {
+        fun snapshot(selfdriveState: String, generation: OpenpilotGeneration) = OpenpilotUiState().also { state ->
+            state.setPreferences(generation = generation)
+            val adapter = CerealJsonAdapter()
+            adapter.send(state, "carControl", """{"latActive":true,"longActive":true}""")
+            adapter.send(state, "longitudinalPlan", """{"shouldStop":true}""")
+            adapter.send(state, "selfdriveState", """{"enabled":true,"state":"enabled",$selfdriveState}""")
+        }.snapshot()
+
+        for (setting in OpenpilotGeneration.entries) {
+            val normal = snapshot(""""experimentalMode":false,"deprecated":{}""", setting)
+            assertFalse(normal.autospeedActive)
+            assertTrue(normal.isStopping) // behind a stopped car
+            assertTrue(snapshot(""""experimentalMode":true""", setting).legacyExperimental)
+            assertTrue(snapshot(""""deprecated":{"experimentalMode":false}""", setting).autospeedActive)
+            // Over Bluetooth the field may be missing, and then the setting decides.
+            assertEquals(setting == OpenpilotGeneration.V1_AUTOSPEED, snapshot(""""alertText1":""""", setting).autospeedActive)
+        }
+    }
+
+    @Test
+    fun saysWhyOpenpilotCannotBeEngaged() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        fun reason(events: String, cruiseState: String): String? {
+            adapter.send(state, "onroadEvents", events)
+            adapter.send(state, "carState", """{"cruiseState":$cruiseState}""")
+            return state.snapshot().notReadyReason
+        }
+        val on = """{"available":true}"""
+        val off = """{"available":false}"""
+        val lowMemory = """{"name":"lowMemory","noEntry":true}"""
+        assertNull(reason("[]", on))
+        assertNull(reason("[]", """{"enabled":false}"""))
+        assertNull(reason("""[{"name":"wrongGear","noEntry":true},{"name":"doorOpen"}]""", on))
+        assertEquals("SEATBELT", reason("""[$lowMemory,{"name":"seatbeltNotLatched","noEntry":true}]""", off))
+        assertEquals("NOT READY", reason("[$lowMemory]", on))
+        assertEquals("CRUISE OFF", reason("[$lowMemory]", off))
+        assertEquals("CRUISE OFF", reason("[]", off))
+        state.resetTelemetry()
+        assertNull(state.snapshot().notReadyReason)
+    }
+
+    @Test
+    fun carSignDoesNotReplaceWhatSunnypilotDecided() {
+        val state = OpenpilotUiState()
+        val adapter = CerealJsonAdapter()
+        adapter.send(state, "carStateSP", """{"speedLimit":20.0}""")
+        assertEquals(20.0, state.snapshot().activeSpeedLimitMs!!, 1e-6)
+
+        val plan = """{"speedLimit":{"resolver":{"speedLimit":0.0,"speedLimitLast":11.0,"speedLimitLastValid":true,"speedLimitFinalLast":11.0,"source":"none"}}}"""
+        adapter.send(state, "longitudinalPlanSP", plan)
+        adapter.send(state, "carStateSP", """{"speedLimit":20.0}""")
+        assertEquals(11.0, state.snapshot().activeSpeedLimitMs!!, 1e-6)
+        assertFalse(state.snapshot().speedLimitValid)
+    }
+
+    @Test
+    fun pausedMadsReachesTheHud() {
+        val state = OpenpilotUiState()
+        CerealJsonAdapter().send(state, "selfdriveStateSP", """{"mads":{"state":"paused","enabled":true,"active":false,"available":true}}""")
+        assertTrue(state.snapshot().isMadsPaused)
+        assertTrue(state.snapshot().madsAvailable)
     }
 }

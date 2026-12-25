@@ -57,7 +57,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Stopped Lead Departure Alert (`LEAD MOVING ▲` + chime) | CommaAuto | Yes | Yes | `LeadDepartureDetector` alerts when a stopped lead vehicle pulls ahead at a green light |
 | [x] | Driver monitoring rotating awareness cone + Model Confidence Ball | Both | Yes | Yes | 100° head-pose cone (`visionPolicyState`) & smoothed confidence dot from `disengagePredictions` |
 | [x] | Turn-signal blinkers, blind-spot glow & blinker+blindspot red escalation | RiView | Yes | Yes | Escalates to urgent red edge pulse + `◄ BLIND SPOT ►` pill + chime when turn signal conflicts with occupied blind spot |
-| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) + safety audio chimes | Both | Yes | Yes | Respects Android Auto `visibleArea`/`stableArea`; optional `SafetyAudioEngine` tones & critical TTS |
+| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) + safety audio chimes | Both | Yes | Yes | Respects Android Auto `visibleArea`/`stableArea`; optional `SafetyAudioEngine` tones & critical TTS, played as navigation guidance with audio focus |
 | [x] | `Detailed` HUD layout (Steering & Lead bottom pills + Bottom Status Bar) | RiView | Yes | Yes | `STEER`/`TARGET`/`ACTUAL`, `GAP`/`REL`/`LEAD`, and clock/CPU/MEM/DISK/PWR/Wi-Fi/Calib/Gear bar |
 | [x] | Per-section HUD visibility toggles (9 independent flags) | RiView | N/A | Yes | Toggle road name, speed limit, torque arc, confidence ball, nav guidance, status bar, G-force, compass & trip strip |
 | [x] | Night dimming (`Off`, `Auto`, `Always`) synced to head unit dark mode | CommaView | Yes | Yes | Follows `carContext.isDarkMode` or sunset/sunrise schedule |
@@ -73,12 +73,10 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Receive `navInstruction` & `navRoute` telemetry from comma `navd` | RiView | Yes | Yes | Next maneuver, distance, remaining distance/ETA, and lane guidance |
 | [x] | 3D AR turn chevrons projected on planned road path | Both | Yes | Yes | Animated approach chevrons along planned path before turns/exits |
 | [x] | Turn-by-turn banner card with lane guidance arrows | Both | Yes | Yes | Glanceable card on HUD showing maneuver arrow, primary/secondary street, and active lanes |
-| [x] | Share place from Google Maps (`ACTION_SEND` / `geo:`) & short-link resolution | Both | N/A | Yes | `SharedPlaceParser` parses coordinates/URLs and resolves `maps.app.goo.gl` redirects on `Dispatchers.IO` |
-| [x] | Send / clear `navDestination` over WebRTC DataChannel | Both | N/A | Yes | Transmit or clear destination directly on comma `navd` |
-| [x] | Saved Places (`Home`, `Work`, favorites, recents) | Both | N/A | Yes | Quick-send saved destinations in companion `Navigate` dialog |
+| [–] | Send destinations or shared places to the comma | Both | N/A | No | The streaming script drops every incoming message on purpose, so the app cannot change what the comma does |
 | [x] | Spoken turn-by-turn voice prompts & critical safety TTS alerts | CommaView | Yes (via Phone) | Yes | `NavSpeechEngine` speaks once per approach (`<=250m`), imminent (`<=60m`), arrival (`<=35m`) & critical alerts |
 | [~] | Google Maps / Waze background routing & Heads-Up Notification coexistence | CommaAuto | Adapted | Yes | Omits `NavigationManager.navigationStarted()` so Google Maps or Waze keeps routing focus, voice prompts, and turn HUN banners atop CommaAuto |
-| [~] | Embedded mini-map & Mapbox/Stadia token routing | Both | Limited | Limited | Android Auto `NavigationTemplate` forbids third-party embedded map canvases inside the video surface; `navd` telemetry & destination sending work without external SDK keys |
+| [~] | Embedded mini-map & Mapbox/Stadia token routing | Both | Limited | Limited | Android Auto `NavigationTemplate` forbids third-party embedded map canvases inside the video surface; `navd` telemetry works without external SDK keys |
 
 ---
 

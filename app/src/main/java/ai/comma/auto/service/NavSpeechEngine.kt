@@ -2,8 +2,11 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import android.content.Context
+import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
@@ -80,7 +83,7 @@ class NavPromptTracker {
     }
 }
 
-class NavSpeechEngine(context: Context) {
+class NavSpeechEngine(context: Context, private val audio: AlertAudio) {
     private val lock = Any()
     private val appContext = context.applicationContext
     private val tracker = NavPromptTracker()
@@ -96,12 +99,7 @@ class NavSpeechEngine(context: Context) {
     fun maybeSpeak(snapshot: OpenpilotUiSnapshot, enabled: Boolean) = synchronized(lock) {
         if (!enabled) return@synchronized
         val prompt = tracker.nextPrompt(snapshot) ?: return@synchronized
-        val engine = ensureTtsLocked()
-        if (ttsReady) {
-            engine.speak(prompt, TextToSpeech.QUEUE_FLUSH, null, "comma_nav_${System.currentTimeMillis()}")
-        } else {
-            pendingSpeech = prompt to TextToSpeech.QUEUE_FLUSH
-        }
+        sayLocked(prompt, TextToSpeech.QUEUE_FLUSH)
     }
 
     fun speakAlert(text: String, enabled: Boolean, nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
@@ -109,12 +107,20 @@ class NavSpeechEngine(context: Context) {
         if (text == lastAlertText && lastAlertAtMs != Long.MIN_VALUE && nowMs - lastAlertAtMs < 8_000L) return@synchronized
         lastAlertText = text
         lastAlertAtMs = nowMs
+        sayLocked(text, TextToSpeech.QUEUE_ADD)
+    }
+
+    fun speakTest() = synchronized(lock) { sayLocked("CommaAuto sound test", TextToSpeech.QUEUE_ADD) }
+
+    private fun sayLocked(text: String, queueMode: Int) {
         val engine = ensureTtsLocked()
-        if (ttsReady) {
-            engine.speak(text, TextToSpeech.QUEUE_ADD, null, "comma_alert_$nowMs")
-        } else {
-            pendingSpeech = text to TextToSpeech.QUEUE_ADD
-        }
+        if (ttsReady) speak(engine, text, queueMode) else pendingSpeech = text to queueMode
+    }
+
+    private fun speak(engine: TextToSpeech, text: String, queueMode: Int) {
+        val id = "speech_${UUID.randomUUID()}"
+        audio.hold(id, MAX_SPEECH_MS)
+        if (engine.speak(text, queueMode, null, id) != TextToSpeech.SUCCESS) audio.release(id)
     }
 
     fun reset() = synchronized(lock) {
@@ -150,13 +156,27 @@ class NavSpeechEngine(context: Context) {
                     }
                 }
                 if (pending != null) {
-                    runCatching {
-                        created.speak(pending.first, pending.second, null, "comma_pending_${System.currentTimeMillis()}")
-                    }
+                    runCatching { speak(created, pending.first, pending.second) }
                 }
             }
         }
+        created.setAudioAttributes(AlertAudio.attributes(AudioAttributes.CONTENT_TYPE_SPEECH))
+        created.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String) = Unit
+                override fun onDone(utteranceId: String) = audio.release(utteranceId)
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String) = audio.release(utteranceId)
+                override fun onStop(utteranceId: String, interrupted: Boolean) = audio.release(utteranceId)
+            },
+        )
         tts = created
         return created
+    }
+
+    private companion object {
+        /** Longer than any phrase, for a speech engine that never says it is done. */
+        const val MAX_SPEECH_MS = 20_000L
     }
 }

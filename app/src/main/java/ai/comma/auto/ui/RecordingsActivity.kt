@@ -116,6 +116,11 @@ class RecordingsActivity : AppCompatActivity() {
             getString(R.string.storage_limit_fmt, limitGb),
         )
 
+        val ownStarsFillLimit = allClips.filter { it.starred }.sumOf { it.sizeBytes } >= limitBytes
+        findViewById<TextView>(R.id.txtStorageNote).setText(
+            if (ownStarsFillLimit) R.string.recordings_stars_over_limit else R.string.recordings_limit_note,
+        )
+
         clipsContainer.removeAllViews()
         if (activeFilter == GalleryFilter.SNAPS) {
             renderSnapshotsList(snapshotCapturer.listSnapshots())
@@ -124,7 +129,7 @@ class RecordingsActivity : AppCompatActivity() {
 
         val visibleClips = when (activeFilter) {
             GalleryFilter.ALL -> allClips
-            GalleryFilter.STARRED -> allClips.filter { it.starred }
+            GalleryFilter.STARRED -> allClips.filter { it.starred || it.autoStarred }
             GalleryFilter.EVENTS -> allClips.filter { it.eventCount > 0 }
             GalleryFilter.SNAPS -> emptyList()
         }
@@ -189,10 +194,10 @@ class RecordingsActivity : AppCompatActivity() {
                 clip.fileName
             }
             val title = TextView(this).apply {
-                val decorated = if (clip.starred) {
-                    getString(R.string.clip_title_starred_fmt, baseTitle)
-                } else {
-                    baseTitle
+                val decorated = when {
+                    clip.starred -> getString(R.string.clip_title_starred_fmt, baseTitle)
+                    clip.autoStarred -> getString(R.string.clip_title_auto_starred_fmt, baseTitle)
+                    else -> baseTitle
                 }
                 text = if (clip.eventCount > 0) {
                     getString(R.string.clip_title_events_fmt, decorated, countText(R.plurals.count_events, clip.eventCount))

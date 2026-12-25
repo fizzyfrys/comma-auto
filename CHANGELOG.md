@@ -10,6 +10,13 @@ All notable changes to **CommaAuto** are documented in this file.
 - Browser View needs a key. Only the real Android Auto can connect to the app. App data is no longer included in Android cloud backup.
 
 ### Added
+- **The HUD says why openpilot can't be engaged**, such as "DOOR OPEN", "SEATBELT" or "CRUISE OFF", instead of only "STANDBY". This needs Wi-Fi or the cable.
+- When sunnypilot waits for you to confirm a new speed limit, the HUD says which button to press, such as "PRESS + FOR 45".
+- The app sees by itself whether the comma has an Experimental Mode switch. The openpilot version setting is used only if the comma doesn't tell.
+- The trip timeline shows when openpilot stopped by itself, and why. A bookmark made on the comma is also saved in the app.
+- After a drive, the Drive tab shows your last drive. Tap it to open your trips.
+- **Play a test sound**, in Settings, Sounds on the phone and on the car's Sound screen while parked. A sample also plays when you change Alert sounds.
+- The script stops the video and the network stats for the rest of the drive if the comma stays at 90 °C or more. `status` shows this. Bluetooth stats go on.
 - **The car view fits every screen shape.** Video framing has a new choice, **Automatic**: the picture keeps its shape, and speed, limits, navigation and status go around it or on its edges. It is the default for new installs. If you already used the app, your framing stays as it was, and the Drive tab offers Automatic once.
 - **HUD size** (small, normal, large) and **Driver side** (left, right) in the display settings, and in the car under Setup, Display, More. When space runs out, details are hidden and the picture gets smaller before speed, limits, status or navigation go.
 - **A guide, "How do you want to connect?"** It asks at most three questions, recommends one way with the reason, and compares the others. Each way has a setup with one action per step and a check at the end, and remembers where you were. Open it from the first card, from **How to connect** on the Device tab, or when a connection fails.
@@ -33,6 +40,13 @@ All notable changes to **CommaAuto** are documented in this file.
   - Set up and manage sets up streaming over SSH step by step, pairs the phone, and shows software, storage and temperature. It can also reboot the comma, check for updates and change metric units. The comma refuses every change unless it reports that the car is off.
 
 ### Changed
+- **Chimes and spoken alerts play as navigation guidance.** They lower music while they play, and a phone on silent or vibrate no longer mutes them. Not yet tested in a car.
+- Long recordings are saved in parts of 5 minutes, so a crash or an empty battery costs at most the last part. Recording stops cleanly when the phone is almost full, and the HUD says so.
+- The storage limit now works while you drive. Recordings the app starred itself (☆) are deleted after unstarred ones, and your own stars (★) are never deleted. Recordings tells you when your own stars fill the limit.
+- The distance to the car ahead is shown in feet when you use mph.
+- Styles no longer change the camera, so switching style does not interrupt the picture. If you use Night or City, your camera stays as it is now until you change it.
+- Less heat and battery use: camera pictures are not converted when nothing shows or records them, and when the comma is off the app scans the whole network only once a minute.
+- Removed: Destinations and sharing a place to the app. The comma never accepted them, although the app said they were sent.
 - **Beta: the phone app has four new tabs**: Drive, Library, Device and Settings. Connect is now in Device, the HUD options are in Settings under Display, and the demo controls are in Settings under Help.
 - The Drive tab shows one status line that says what is wrong and offers the next step. Less used actions are under ⋮. Record, Mark and Save last 20 s need a live or demo picture.
 - Android Auto: Mark, Save clip, Camera and Setup at the top; Layout and Record at the side, with Reconnect only when needed. Setup has fewer, clearer screens, and rare settings can only be changed while parked. Swipe and pinch gestures were removed because Android Auto never passed them on.
@@ -43,6 +57,23 @@ All notable changes to **CommaAuto** are documented in this file.
 - The notification permission is asked for once, when you first record or open Browser view.
 
 ### Fixed
+- Pressing the gas while driving by hand is no longer shown, announced or counted as engaged.
+- No more false "BRAKE!" while openpilot is off, or "Sleep Detected" from a single camera frame.
+- Newer openpilot versions no longer always show "AUTO SLOW" and a grey path. Normal mode no longer says "AUTO 1.0", and the AUTO speed shows only when openpilot plans to slow down.
+- With automatic camera choice, Experimental Mode no longer keeps the wide camera on at high speed.
+- The device temperature warning follows the comma's own limits instead of starting at 85 °C.
+- With map-only speed limits in sunnypilot, the speed limit sign and the speed warning use the same limit.
+- "MADS · PAUSED" and its spoken cue now appear when sunnypilot pauses steering.
+- A loose cable or turning the phone no longer splits a drive: within 2 minutes the same trip and route continue.
+- Autostart waits while openpilot is still compiling after an update, instead of giving up until the next reboot. It then starts once the car is off, never in the middle of a drive. `status` says what it is waiting for.
+- With autostart, the USB cable's upload block stays in place while autostart waits, is paused or could not start. `status` warns you when the cable is not blocked.
+- On openpilot `release3`, the script finds openpilot's data under the name that version uses.
+- The script no longer says by mistake that streaming was started with an older version of the file.
+- In the car, demo mode can only be started or changed while parked. It can be stopped at any time.
+- Trying the built-in styles no longer loses your own HUD setup. Choose Custom to get it back.
+- Restoring a backup no longer deletes your routes and parked spot, and never starts the demo.
+- **Enter address** in Set up and manage asks for the address right there.
+- The car's Status screen updates while it is open, and the car screen says why the connection fails, for example when an access key is needed.
 - Speed, turn signals and blind spot warnings stay next to small and medium alerts, also on small and square screens. When the data has stopped, the screen says so even over a full-screen alert.
 - On newer versions, a comma with a SIM card may have sent the stream out over mobile data instead of back to the phone. The script now answers on the network the phone came from.
 - Screens stay clear of the status bar, navigation bar, camera cutout and keyboard, including on Android 15 and newer.

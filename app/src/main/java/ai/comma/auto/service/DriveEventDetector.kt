@@ -16,6 +16,8 @@ class DriveEventDetector {
     private val lock = Any()
     private var wasEngaged: Boolean = false
     private var wasCritical: Boolean = false
+    private var wasCommaBookmark: Boolean = false
+    private var lastBookmarkMs: Long = Long.MIN_VALUE
     private var steerSaturatedSinceMs: Long = Long.MIN_VALUE
 
     private var lastDisengageMs: Long = Long.MIN_VALUE
@@ -46,13 +48,14 @@ class DriveEventDetector {
         if (wasEngaged && !snap.isEngaged && snap.vEgo >= 2.2) {
             if (lastDisengageMs == Long.MIN_VALUE || nowMs - lastDisengageMs >= COOLDOWN_DISENGAGE_MS) {
                 lastDisengageMs = nowMs
+                val stopReason = snap.openpilotStopReason
                 events.add(
                     DriveEvent(
                         id = nextId(nowMs),
                         timestampMs = nowMs,
                         type = DriveEventType.DISENGAGEMENT,
-                        title = "openpilot Disengaged",
-                        detail = "$speedVal $unit${if (snap.brakePressed) " · Brake" else ""}",
+                        title = if (stopReason != null) "openpilot Stopped Itself" else "openpilot Disengaged",
+                        detail = "$speedVal $unit" + (stopReason ?: if (snap.brakePressed) "Brake" else "").let { if (it.isEmpty()) it else " · $it" },
                         speedMs = snap.vEgo,
                         roadName = snap.roadName,
                         latitude = lat,
@@ -211,10 +214,7 @@ class DriveEventDetector {
         }
 
         // 6. Thermal warning
-        val thermalHot = snap.maxTempC >= 85.0 ||
-            snap.thermalStatus.equals("red", ignoreCase = true) ||
-            snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (thermalHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
+        if (snap.isDeviceHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             events.add(
                 DriveEvent(
@@ -236,6 +236,14 @@ class DriveEventDetector {
         return events
     }
 
+    /** True once when the comma confirms a bookmark made there, unless the app made one just before. */
+    fun commaBookmarked(snap: OpenpilotUiSnapshot, nowMs: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
+        val shown = snap.alertType.startsWith("userBookmark")
+        val isNew = shown && !wasCommaBookmark
+        wasCommaBookmark = shown
+        isNew && (lastBookmarkMs == Long.MIN_VALUE || nowMs - lastBookmarkMs >= BOOKMARK_REPEAT_MS)
+    }
+
     fun createManualBookmark(
         snap: OpenpilotUiSnapshot,
         note: String = "",
@@ -244,6 +252,7 @@ class DriveEventDetector {
         activeClipId: String? = null,
         clipOffsetSec: Int = 0,
     ): DriveEvent = synchronized(lock) {
+        lastBookmarkMs = nowMs
         val unit = if (snap.isMetric) "km/h" else "mph"
         val speedVal = snap.displaySpeed.roundToInt()
         val roadPart = snap.roadName.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
@@ -268,6 +277,7 @@ class DriveEventDetector {
     fun reset() = synchronized(lock) {
         wasEngaged = false
         wasCritical = false
+        wasCommaBookmark = false
         steerSaturatedSinceMs = Long.MIN_VALUE
         lastDisengageMs = Long.MIN_VALUE
         lastCriticalMs = Long.MIN_VALUE
@@ -282,6 +292,7 @@ class DriveEventDetector {
     private fun nextId(nowMs: Long): String = "ev_${nowMs}_${seq.incrementAndGet()}"
 
     companion object {
+        private const val BOOKMARK_REPEAT_MS = 2_000L
         private const val COOLDOWN_DISENGAGE_MS = 6_000L
         private const val COOLDOWN_CRITICAL_MS = 8_000L
         private const val COOLDOWN_BLINDSPOT_MS = 6_000L

@@ -2,9 +2,6 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
-import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
 import java.util.Locale
 
 enum class SafetyCue {
@@ -205,10 +202,7 @@ class SafetyCueDetector {
         }
         prevOverspeed = overspeedNow
 
-        val hot = snap.maxTempC >= 85.0 ||
-            snap.thermalStatus.equals("red", ignoreCase = true) ||
-            snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (hot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
+        if (snap.isDeviceHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             cues.add(SafetyCue.THERMAL_WARN)
         }
@@ -294,12 +288,9 @@ internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
     }
 }
 
-class SafetyAudioEngine(
-    @Suppress("UNUSED_PARAMETER") context: Context,
-) {
+class SafetyAudioEngine(private val audio: AlertAudio) {
     private val lock = Any()
     private val detector = SafetyCueDetector()
-    private var toneGenerator: ToneGenerator? = null
 
     fun evaluate(
         snap: OpenpilotUiSnapshot,
@@ -323,28 +314,23 @@ class SafetyAudioEngine(
 
     fun release() = synchronized(lock) {
         detector.reset()
-        runCatching { toneGenerator?.release() }
-        toneGenerator = null
+        audio.stopChime()
     }
 
-    private fun playCue(cue: SafetyCue) {
-        runCatching {
-            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75).also {
-                toneGenerator = it
-            }
-            when (cue) {
-                SafetyCue.ENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 110)
-                SafetyCue.DISENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 140)
-                SafetyCue.BLINDSPOT_DANGER -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 180)
-                SafetyCue.ROAD_EDGE_BLOCK -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 160)
-                SafetyCue.LEAD_DEPARTED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
-                SafetyCue.GREEN_LIGHT -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 150)
-                SafetyCue.CLOSING_FAST -> tg.startTone(ToneGenerator.TONE_CDMA_ABBR_ALERT, 180)
-                SafetyCue.MADS_PAUSED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 100)
-                SafetyCue.CRITICAL_ALERT -> tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 240)
-                SafetyCue.OVERSPEED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
-                SafetyCue.THERMAL_WARN -> tg.startTone(ToneGenerator.TONE_SUP_PIP, 180)
-            }
-        }
-    }
+    /** Tones in Hz, 0 for a pause. The more urgent, the higher and the more beeps. */
+    private fun playCue(cue: SafetyCue) = audio.playChime(
+        when (cue) {
+            SafetyCue.ENGAGED -> intArrayOf(660, 880)
+            SafetyCue.DISENGAGED -> intArrayOf(880, 587)
+            SafetyCue.BLINDSPOT_DANGER -> intArrayOf(1175, 0, 1175)
+            SafetyCue.ROAD_EDGE_BLOCK -> intArrayOf(988, 0, 988)
+            SafetyCue.LEAD_DEPARTED -> intArrayOf(784, 1047)
+            SafetyCue.GREEN_LIGHT -> intArrayOf(784, 1047, 1319)
+            SafetyCue.CLOSING_FAST -> intArrayOf(1319, 0, 1319, 0, 1319)
+            SafetyCue.MADS_PAUSED -> intArrayOf(698, 523)
+            SafetyCue.CRITICAL_ALERT -> intArrayOf(1568, 0, 1568, 0, 1568, 0, 1568)
+            SafetyCue.OVERSPEED -> intArrayOf(880)
+            SafetyCue.THERMAL_WARN -> intArrayOf(587, 0, 587)
+        },
+    )
 }

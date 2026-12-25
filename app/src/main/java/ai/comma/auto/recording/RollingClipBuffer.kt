@@ -93,6 +93,7 @@ class RollingClipBuffer(
         deviceName: String,
         reason: String,
         storageLimitBytes: Long,
+        automatic: Boolean = false,
     ): RecordedClip? = withContext(Dispatchers.IO) {
         val captured = snapshotFrames()
         if (captured.size < 2) return@withContext null
@@ -129,12 +130,13 @@ class RollingClipBuffer(
                 width = outW,
                 height = outH,
                 deviceName = deviceName.ifEmpty { "comma" },
-                starred = true,
+                starred = !automatic,
+                autoStarred = automatic,
                 roadName = clipLabel,
                 eventCount = 1,
             ),
         )
-        clipStore.enforceStorageLimit(storageLimitBytes)
+        clipStore.enforceStorageLimit(storageLimitBytes, justSavedId = clip.id)
         clip
     }
 

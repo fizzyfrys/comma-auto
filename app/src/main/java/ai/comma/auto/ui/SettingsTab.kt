@@ -98,7 +98,7 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
         choice(R.id.btnNightMode, R.string.label_night, NightMode.entries, { it.nightMode }, { it.labelRes }) { s, v ->
             s.copy(nightMode = v)
         },
-        choice(R.id.btnGeneration, R.string.label_generation, OpenpilotGeneration.entries, { it.generation }, { it.labelRes }) { s, v ->
+        choice(R.id.btnGeneration, R.string.label_generation, OpenpilotGeneration.entries, { it.generation }, { it.labelRes }, { R.string.generation_help }) { s, v ->
             s.copy(generation = v)
         },
         choice(R.id.btnAudioCopilotMode, R.string.label_sounds, AudioCopilotMode.entries, { it.audioCopilotMode }, { it.labelRes }) { s, v ->
@@ -123,10 +123,15 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
 
         btnStyle.setOnClickListener {
             val current = orchestrator.currentSettings().matchingPreset()
-            activity.showChoices(R.string.label_style, HudPreset.entries, current, { activity.getString(it.labelRes) }) {
-                orchestrator.applyPreset(it)
+            val hasCustom = current == null || orchestrator.settingsRepo.customStyle() != null
+            val styles = if (hasCustom) HudPreset.entries + null else HudPreset.entries
+            activity.showChoices(R.string.label_style, styles, current, { activity.getString(it?.labelRes ?: R.string.style_custom) }) {
+                if (it == null) orchestrator.applyCustomStyle() else orchestrator.applyPreset(it)
                 shell.refresh()
             }
+        }
+        activity.findViewById<View>(R.id.btnTestSound).setOnClickListener {
+            activity.toast(if (orchestrator.playTestSound()) R.string.msg_test_sound else R.string.msg_test_sound_off)
         }
         btnCamera.setOnClickListener { activity.showCameraChoices(orchestrator) { shell.refresh() } }
         activity.findViewById<View>(R.id.btnHudSections).setOnClickListener { showHudSectionsDialog() }

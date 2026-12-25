@@ -98,14 +98,15 @@ class TripRouteStore(
         spacing = 1
     }
 
-    fun finalizeTrip(tripId: String, roadName: String, modelName: String): StoredTripRoute? {
+    /** Saves the route, in place of an earlier one of the same trip. With [keepOpen] later points still belong to it. */
+    fun finalizeTrip(tripId: String, roadName: String, modelName: String, keepOpen: Boolean = false): StoredTripRoute? {
         synchronized(lock) {
             if (activePoints.size < 2) {
-                clearActiveLocked()
+                if (!keepOpen) clearActiveLocked()
                 return null
             }
             val pts = activePoints.toList()
-            clearActiveLocked()
+            if (!keepOpen) clearActiveLocked()
             val route = StoredTripRoute(
                 tripId = tripId,
                 startedAtMs = pts.first().timestampMs,
@@ -113,7 +114,7 @@ class TripRouteStore(
                 modelName = modelName,
                 points = pts,
             )
-            val updated = (listOf(route) + loadLocked()).take(MAX_STORED_ROUTES)
+            val updated = (listOf(route) + loadLocked().filter { it.tripId != tripId }).take(MAX_STORED_ROUTES)
             saveLocked(updated)
             return route
         }

@@ -16,8 +16,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.text.format.Formatter
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
@@ -131,11 +134,29 @@ class CommaControlActivity : AppCompatActivity() {
             return
         }
         when (state.step) {
-            SetupStep.ADD_ADDRESS -> finish()
+            SetupStep.ADD_ADDRESS -> askForAddress()
             SetupStep.CREATE_KEY -> model.createKey()
             SetupStep.CONNECT, SetupStep.DONE -> model.run(DeviceAction.ReadInfo)
             SetupStep.START -> confirm(DeviceAction.StartStreamer)
         }
+    }
+
+    private fun askForAddress() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.hint_comma_ip)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val box = LinearLayout(this).apply {
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.action_enter_address)
+            .setView(box)
+            .setPositiveButton(R.string.action_save) { _, _ -> model.useAddress(input.text.toString().trim()) }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
     }
 
     private fun show(state: CommaControlState) {
@@ -174,7 +195,7 @@ class CommaControlActivity : AppCompatActivity() {
 
     private fun showSteps(state: CommaControlState) {
         val info = state.info
-        setText(R.id.txtStepAddress, state.host?.let { getString(R.string.setup_address_fmt, it) } ?: getString(R.string.setup_no_address))
+        setText(R.id.txtStepAddress, state.host?.let { getString(R.string.setup_address_fmt, it) } ?: getString(R.string.setup_address_needed))
         setText(R.id.txtStepKey, getString(if (state.publicKey != null) R.string.setup_key_ready else R.string.setup_key_missing))
         val keyNeeded = state.publicKey != null && info == null
         for (id in listOf(R.id.txtKeyHelp, R.id.txtKeyWarning, R.id.rowKey)) findViewById<View>(id).isVisible = keyNeeded

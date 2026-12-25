@@ -82,4 +82,33 @@ class OpenpilotUiStateTest {
         assertEquals("mapd", snapAfterPlan.speedLimitSource)
         assertEquals("active", snapAfterPlan.speedLimitAssistState)
     }
+
+    @Test
+    fun namesTheButtonThatConfirmsANewLimit() {
+        val waiting = OpenpilotUiState().snapshot().copy(
+            speedLimitAssistState = "preActive", speedLimitFinalLastMs = 20.1168, vCruiseCluster = 64.4, // 45 and 40 mph
+        )
+        assertEquals('+', waiting.speedLimitConfirmButton)
+        assertEquals('-', waiting.copy(vCruiseCluster = 80.5).speedLimitConfirmButton)
+        assertEquals(null, waiting.copy(vCruiseCluster = 72.4).speedLimitConfirmButton)
+        assertEquals(null, waiting.copy(vCruiseCluster = 0.0).speedLimitConfirmButton)
+        assertEquals(null, waiting.copy(speedLimitAssistState = "active").speedLimitConfirmButton)
+        assertEquals(null, waiting.copy(alertText1 = "Set to 80 mph", alertSize = OpenpilotUiState.ALERT_SIZE_SMALL).speedLimitConfirmButton)
+    }
+
+    @Test
+    fun distanceToTheCarAheadFollowsTheUnit() {
+        val snap = OpenpilotUiState().snapshot()
+        assertEquals("115 ft", snap.copy(isMetric = false).leadDistanceText(35.0))
+        assertEquals("35 m", snap.copy(isMetric = true).leadDistanceText(35.0))
+    }
+
+    @Test
+    fun normalWorkingTemperatureIsNotHot() {
+        val snap = OpenpilotUiState().snapshot().copy(maxTempC = 95.0)
+        assertEquals(false, snap.copy(thermalStatus = "green").isDeviceHot)
+        assertEquals(false, snap.isDeviceHot)
+        assertEquals(true, snap.copy(maxTempC = 96.0).isDeviceHot)
+        assertEquals(true, snap.copy(thermalStatus = "red").isDeviceHot)
+    }
 }

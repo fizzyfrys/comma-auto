@@ -35,7 +35,7 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 | **Fused GPS & Speed Limit** | Uses sunnypilot's fused GPS stream and car-reported speed limit when available | `gpsLocationSP`, `carStateSP` |
 
 ### Unique Companion & Safety Features
-- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save last 20 s` export to starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
+- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save last 20 s` export to a starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE` (marked ☆, and deleted before your own ★ recordings when space runs out).
 - **Voice Co-Pilot Mode (`Off` / `Chimes` / `Voice Co-Pilot`)** — Speaks concise alerts (`"Green light"`, `"Closing fast, 2.4 seconds"`, `"Road edge blocking lane change"`, `"Steering paused"`) via Android TTS alongside critical alerts and turn-by-turn prompts.
 - **Live Ride Comfort Score (0–100)** — Deterministic smoothness score (`SMOOTH` / `STEADY` / `FIRM` / `ROUGH`) derived from longitudinal/lateral jerk, steering rate spikes, hard braking, and lateral saturation.
 - **Driving Model Showdown** — Ranks openpilot/sunnypilot models side-by-side in **Trip Analytics** and Cockpit v3 by miles driven, assisted %, MADS %, comfort score, and disengagements per 100 mi.

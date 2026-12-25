@@ -112,7 +112,7 @@ It uses the phone's **USB tethering**. Tethering normally shares the phone's int
 
 **Good to know**
 
-- **The block works only while streaming is ready.** Without autostart, a rebooted comma has no block until you run `start`, and some versions then use the phone's mobile data by themselves. Unplug the phone until streaming is ready. To be sure on the first try, also turn off mobile data on the phone.
+- **The block works only while streaming is ready.** Without autostart, a rebooted comma has no block until you run `start`, and some versions then use the phone's mobile data by themselves. With autostart, the block is also there while autostart waits, is paused or could not start. `status` tells you when the cable is not blocked. Then unplug the phone until streaming is ready. To be sure on the first try, also turn off mobile data on the phone.
 - Some carriers block tethering or charge for it.
 - The comma's other USB devices, such as Ethernet adapters, are left alone. The spare port can't be used for something else at the same time.
 - We don't know yet whether every phone and comma agree on who is the USB host and who charges whom.

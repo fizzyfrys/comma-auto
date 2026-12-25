@@ -130,6 +130,10 @@ class DriveInsightsRepository(context: Context) {
 
     private var tripActive = false
     private var tripStartedAtMs = 0L
+    private var tripLastSampleMs = 0L
+
+    /** Set once the open trip has been saved, so that saving it again replaces it. */
+    private var tripSavedId: String? = null
     private var tripDistanceMeters = 0.0
     private var tripDurationSec = 0.0
     private var tripEngagedSec = 0.0
@@ -197,6 +201,7 @@ class DriveInsightsRepository(context: Context) {
                 tripActive = true
                 tripStartedAtMs = nowMs
             }
+            tripLastSampleMs = nowMs
             tripDistanceMeters += distanceDelta
             tripDurationSec += dtSec
             if (engaged) {
@@ -257,11 +262,11 @@ class DriveInsightsRepository(context: Context) {
         }
     }
 
-    fun markSessionEnded(nowMs: Long = System.currentTimeMillis()): TripSessionRecord? {
+    /** Saves the trip. With [keepOpen] it is only saved in case the app is killed: new samples still belong to it. */
+    fun markSessionEnded(nowMs: Long = System.currentTimeMillis(), keepOpen: Boolean = false): TripSessionRecord? {
         synchronized(lock) {
             ensureLoadedLocked()
             flushCountersLocked(nowMs, force = true)
-            sessionCountedAsDrive = false
             val durLong = tripDurationSec.roundToInt().toLong()
             val record = if (tripActive && (tripDistanceMeters >= MIN_TRIP_SAVE_DISTANCE_M || durLong >= MIN_TRIP_SAVE_DURATION_SEC)) {
                 val primaryRoad = tripRoadCounts.maxByOrNull { it.value }?.key.orEmpty()
@@ -275,9 +280,9 @@ class DriveInsightsRepository(context: Context) {
                 val engagedClamped = tripEngagedSec.roundToInt().toLong().coerceIn(0L, safeDur)
                 val madsClamped = tripMadsLatSec.roundToInt().toLong().coerceIn(0L, (safeDur - engagedClamped).coerceAtLeast(0L))
                 val created = TripSessionRecord(
-                    id = "trip_${tripStartedAtMs}_$nowMs",
+                    id = tripSavedId ?: "trip_${tripStartedAtMs}_$nowMs",
                     startedAtMs = tripStartedAtMs,
-                    endedAtMs = nowMs.coerceAtLeast(tripStartedAtMs),
+                    endedAtMs = tripLastSampleMs.coerceAtLeast(tripStartedAtMs),
                     distanceMeters = tripDistanceMeters,
                     durationSec = safeDur,
                     engagedSec = engagedClamped,
@@ -296,14 +301,18 @@ class DriveInsightsRepository(context: Context) {
                     forkName = tripForkName,
                 )
                 val existing = cachedTrips ?: loadTripsLocked()
-                val updated = (listOf(created) + existing).take(MAX_TRIPS)
+                val updated = (listOf(created) + existing.filter { it.id != created.id }).take(MAX_TRIPS)
                 cachedTrips = updated
                 saveTripsLocked(updated)
+                tripSavedId = created.id
                 created
             } else {
                 null
             }
-            resetTripLocked()
+            if (!keepOpen) {
+                sessionCountedAsDrive = false
+                resetTripLocked()
+            }
             return record
         }
     }
@@ -449,6 +458,8 @@ class DriveInsightsRepository(context: Context) {
     private fun resetTripLocked() {
         tripActive = false
         tripStartedAtMs = 0L
+        tripLastSampleMs = 0L
+        tripSavedId = null
         tripDistanceMeters = 0.0
         tripDurationSec = 0.0
         tripEngagedSec = 0.0

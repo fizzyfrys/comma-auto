@@ -88,6 +88,13 @@ class CommaDiscoveryManagerTest {
     }
 
     @Test
+    fun theAddressSweepCanBeLeftOut() = runBlocking {
+        val steps = mutableListOf<String>()
+        CommaDiscoveryManager(RuntimeEnvironment.getApplication()).discover(port = 1, sweep = false) { steps += it }
+        assertTrue(steps.toString(), steps.any { it.startsWith("Listening for mDNS") } && steps.none { it.startsWith("Scanning") })
+    }
+
+    @Test
     fun probeBatchReturnsEarlyWhenFastHostResponds() = runBlocking {
         val fastServer = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val port = fastServer.localPort

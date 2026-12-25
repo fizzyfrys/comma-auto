@@ -10,6 +10,7 @@ import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.ParkedOnlyOnClickListener
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 
@@ -42,22 +43,18 @@ class CommaCarSettingsScreen(
             )
             .apply {
                 if (!orchestrator.demoControlsVisible()) return@apply
+                // The demo hides the real road, so it can be stopped at any time but only started while parked.
                 addItem(
-                    carContext.toggleRow(R.string.car_demo, R.string.car_demo_text, settings.demoMode) { on ->
-                        orchestrator.updateSettings { it.copy(demoMode = on) }
-                        invalidate()
-                    },
-                )
-                addItem(
-                    Row.Builder()
-                        .setTitle(carContext.getString(R.string.label_demo_scenario))
-                        .addText(carContext.getString(settings.demoScenario.labelRes))
-                        .setOnClickListener {
-                            orchestrator.cycleDemoScenario()
+                    if (settings.demoMode) {
+                        carContext.toggleRow(R.string.car_demo, R.string.car_demo_text, true) {
+                            orchestrator.updateSettings { it.copy(demoMode = false) }
                             invalidate()
                         }
-                        .build(),
+                    } else {
+                        parkedOnly(R.string.car_demo, R.string.car_demo_text) { orchestrator.updateSettings { it.copy(demoMode = true) } }
+                    },
                 )
+                addItem(parkedOnly(R.string.label_demo_scenario, settings.demoScenario.labelRes) { orchestrator.cycleDemoScenario() })
             }
             .build()
 
@@ -67,6 +64,17 @@ class CommaCarSettingsScreen(
             .setSingleList(list)
             .build()
     }
+
+    private fun parkedOnly(@StringRes title: Int, @StringRes text: Int, onClick: () -> Unit): Row = Row.Builder()
+        .setTitle(carContext.getString(title))
+        .addText(carContext.getString(text))
+        .setOnClickListener(
+            ParkedOnlyOnClickListener.create {
+                onClick()
+                invalidate()
+            },
+        )
+        .build()
 
     private fun link(@StringRes title: Int, text: String, screen: () -> Screen): Row = Row.Builder()
         .setTitle(carContext.getString(title))

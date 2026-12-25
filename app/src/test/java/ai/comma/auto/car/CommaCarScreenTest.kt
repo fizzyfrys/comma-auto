@@ -1,24 +1,33 @@
 package ai.comma.auto.car
 
 import ai.comma.auto.CommaAutoApp
+import ai.comma.auto.model.CameraMode
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
+import ai.comma.auto.model.HudPreset
+import ai.comma.auto.model.PathColorTheme
+import ai.comma.auto.service.ConnectProblem
 import androidx.car.app.Screen
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.PaneTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.testing.ScreenController
 import androidx.car.app.testing.TestCarContext
 import androidx.car.app.validation.HostValidator
+import androidx.lifecycle.Lifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -145,5 +154,63 @@ class CommaCarScreenTest {
         orchestrator.setDemoUnlocked(false)
         assertFalse(orchestrator.currentSettings().demoMode)
         assertEquals(4, rows())
+    }
+
+    @Test
+    fun demoCanBeStoppedAnytimeButOnlyStartedWhileParked() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        orchestrator.setDemoUnlocked(true)
+        fun demoRows() = rows(CommaCarSettingsScreen(carContext, orchestrator)).takeLast(2)
+        val (running, scenario) = demoRows()
+        assertTrue(running.toggle!!.isChecked)
+        assertTrue(scenario.onClickDelegate!!.isParkedOnly)
+
+        orchestrator.updateSettings { it.copy(demoMode = false) }
+        val (stopped, _) = demoRows()
+        assertNull(stopped.toggle)
+        assertTrue(stopped.onClickDelegate!!.isParkedOnly)
+        assertEquals("the same screen to Android Auto", running.title.toString(), stopped.title.toString())
+    }
+
+    @Test
+    fun statusFollowsTheConnectionAndNamesAKeyProblem() {
+        val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        val controller = ScreenController(CommaCarStatusScreen(carContext, orchestrator)).moveToState(Lifecycle.State.RESUMED)
+        fun wait() = ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+        wait()
+        val before = controller.templatesReturned.size
+        wait()
+        assertEquals("nothing changed", before, controller.templatesReturned.size)
+
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        wait()
+        assertEquals(before + 1, controller.templatesReturned.size)
+        val pane = (controller.templatesReturned.last() as PaneTemplate).pane
+        assertTrue(pane.rows.first().texts.first().toString().startsWith("Live"))
+
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTING, connected = false, host = "192.0.2.1")
+        val connecting = orchestrator.uiState.snapshot()
+        assertEquals("Needs an access key. Pair on the phone while parked.", carContext.connectionText(connecting, ConnectProblem.ACCESS_KEY))
+        controller.moveToState(Lifecycle.State.DESTROYED)
+    }
+
+    @Test
+    fun cyclingStylesComesBackToTheOwnOne() {
+        val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
+        val own = orchestrator.updateSettings {
+            it.copy(
+                cameraMode = CameraMode.ROAD,
+                pathTheme = PathColorTheme.DRAGON_RAINBOW,
+                hudSections = it.hudSections.copy(showCompass = false),
+            )
+        }
+        assertNull(own.matchingPreset())
+        assertEquals(HudPreset.entries, HudPreset.entries.map { orchestrator.cyclePreset() })
+        assertEquals("a style never reconnects the picture", CameraMode.ROAD, orchestrator.currentSettings().cameraMode)
+        assertNull(orchestrator.cyclePreset())
+        assertEquals(own, orchestrator.currentSettings())
+        assertEquals(HudPreset.entries.first(), orchestrator.cyclePreset())
     }
 }

@@ -248,7 +248,7 @@ class DemoTelemetrySimulator(
             speedLimitLastValid = true,
             speedLimitFinalLastMs = 31.2928, // 70 mph
             speedLimitSource = "osm",
-            speedLimitAssistState = "enabled",
+            speedLimitAssistState = "active",
         )
         uiState.applyLongitudinalPlan(
             allowThrottle = !slowingCurve,
@@ -384,6 +384,7 @@ class DemoTelemetrySimulator(
         val sccVisionPhase = cycle in 12.0..17.5
         val sccMapPhase = cycle in 17.5..20.0
         val edgeBlockPhase = cycle in 7.0..9.5
+        val limitPromptPhase = cycle in 2.0..5.0
         val longActive = !madsOnlyPhase
 
         val aEgoVal = when {
@@ -481,14 +482,14 @@ class DemoTelemetrySimulator(
         uiState.applyLongitudinalPlanSP(
             vTargetKph = sccTargetKph,
             source = planSource,
-            speedLimitMs = 29.0576,
-            speedLimitLastMs = 29.0576,
+            speedLimitMs = if (limitPromptPhase) 31.2928 else 29.0576, // 70 or 65 mph
+            speedLimitLastMs = if (limitPromptPhase) 31.2928 else 29.0576,
             speedLimitOffsetMs = 2.2352,
             speedLimitValid = true,
             speedLimitLastValid = true,
-            speedLimitFinalLastMs = 31.2928,
+            speedLimitFinalLastMs = if (limitPromptPhase) 33.528 else 31.2928, // 75 or 70 mph
             speedLimitSource = "osm",
-            speedLimitAssistState = "enabled",
+            speedLimitAssistState = if (limitPromptPhase) "preActive" else "active",
             scc = SunnypilotSccState(
                 visionEnabled = true,
                 visionActive = sccVisionPhase,
@@ -669,7 +670,7 @@ class DemoTelemetrySimulator(
             speedLimitLastValid = true,
             speedLimitFinalLastMs = 15.6464,
             speedLimitSource = "osm",
-            speedLimitAssistState = "enabled",
+            speedLimitAssistState = "active",
             scc = SunnypilotSccState(visionEnabled = true, mapEnabled = true),
             greenLightAlert = greenPhase,
             leadDepartAlert = greenPhase,
