@@ -12,6 +12,7 @@ class LowDataConnectivityTest {
         assertEquals(ConnectivityMode.WIFI_DIRECT_AP, ConnectivityMode.AUTO_LAN.next())
         assertEquals(ConnectivityMode.COMMA_AP_SCOPED, ConnectivityMode.WIFI_DIRECT_AP.next())
         assertEquals(ConnectivityMode.AUTO_LAN, ConnectivityMode.COMMA_AP_SCOPED.next())
+        assertEquals(ConnectivityMode.AUTO_LAN, ConnectivityMode.BLUETOOTH.next())
     }
 
     @Test

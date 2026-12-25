@@ -5,7 +5,10 @@ import ai.comma.auto.R
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.service.ConnectProblem
+import android.Manifest
 import android.app.Activity
+import android.bluetooth.BluetoothManager
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
@@ -106,7 +109,7 @@ class ConnectGuideScreenTest {
         orchestrator.setStatsOnly(true)
         val activity = open(GuideState(page = GuidePage.WAYS))
         assertEquals("All ways to connect", activity.text(R.id.txtGuideTitle))
-        assertTrue(activity.text(R.id.txtGuideBluetooth).startsWith("Why no Bluetooth?"))
+        assertTrue(activity.text(R.id.txtGuideBluetooth).startsWith("Bluetooth carries stats, never video."))
         val wifi = activity.view(R.id.guideWays) as ViewGroup
         assertEquals("In use now", wifi.getChildAt(0).findViewById<TextView>(R.id.txtWayInUse).text.toString())
         wifi.getChildAt(0).findViewById<View>(R.id.btnWayChoose).performClick()
@@ -136,6 +139,81 @@ class ConnectGuideScreenTest {
         left.answer(1)
         left.click(R.id.btnGuideOther)
         assertTrue(orchestrator.currentSettings().telemetryOnly)
+    }
+
+    private fun Activity.names() = shown().filter { it.id == R.id.txtWayName }.map { (it as TextView).text.toString() }
+
+    @Test
+    fun bluetoothComesSecondOnlyForStatsWithoutAHotspot() {
+        val name = "Bluetooth, stats only (experimental)"
+        for (car in AndroidAuto.entries) {
+            val fits = open(GuideState(GuidePage.WAYS, car, video = false, hotspot = false))
+            assertEquals("$car", 1, fits.names().indexOf(name))
+            assertEquals(ConnectWay.entries.size, fits.names().size)
+            assertEquals(1, fits.filledButtons().size)
+            val card = (fits.view(R.id.guideWays) as ViewGroup).getChildAt(1)
+            assertTrue(card.findViewById<TextView>(R.id.txtWayReason).text.startsWith("This also fits you, but only if"))
+            for (other in listOf(true to false, false to true, true to true)) {
+                val ways = open(GuideState(GuidePage.WAYS, car, video = other.first, hotspot = other.second)).view(R.id.guideWays) as ViewGroup
+                val plain = ways.children.single { it.findViewById<TextView>(R.id.txtWayName)?.text == name }
+                assertFalse(plain.findViewById<View>(R.id.txtWayReason).isVisible)
+            }
+        }
+    }
+
+    @Test
+    fun bluetoothAsksForItsPermissionOnlyInItsOwnStep() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSystemService(BluetoothManager::class.java).adapter.let { shadowOf(it).setEnabled(true) }
+        val activity = open(GuideState(GuidePage.WAYS))
+        activity.choose(ConnectWay.BLUETOOTH)
+        assertEquals(ConnectivityMode.BLUETOOTH, orchestrator.currentSettings().connectivityMode)
+        assertFalse("the user's own choice stays", orchestrator.currentSettings().telemetryOnly)
+        repeat(4) {
+            assertNull(shadowOf(activity).lastRequestedPermission)
+            activity.click(R.id.btnGuideNext)
+        }
+        assertEquals("Allow Bluetooth", activity.text(R.id.txtGuideTitle))
+        assertFalse(activity.view(R.id.txtGuideCheck).isVisible)
+        activity.click(R.id.btnGuideAction)
+        val request = shadowOf(activity).lastRequestedPermission
+        assertEquals(
+            setOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT), request.requestedPermissions.toSet(),
+        )
+        fun answer(result: Int) =
+            activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions, IntArray(2) { result })
+        answer(PackageManager.PERMISSION_DENIED)
+        assertTrue(activity.text(R.id.txtGuideCheck).startsWith("Android did not allow Bluetooth."))
+
+        shadowOf(app).grantPermissions(*request.requestedPermissions)
+        val allowed = open()
+        assertEquals("This phone's Bluetooth is on and allowed.", allowed.text(R.id.txtGuideCheck))
+        app.getSystemService(BluetoothManager::class.java).adapter.let { shadowOf(it).setEnabled(false) }
+        assertEquals("This phone's Bluetooth is off.", open().text(R.id.txtGuideCheck))
+
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "")
+        allowed.click(R.id.btnGuideNext)
+        assertEquals("It works! Stats arrive from your comma over Bluetooth.", allowed.text(R.id.txtGuideCheck))
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        assertEquals("Look again", open().text(R.id.btnGuideNext))
+    }
+
+    @Test
+    fun overBluetoothTheScreensPromiseNoVideoAndShowNoAddress() {
+        orchestrator.updateSettings { it.copy(manualHost = "192.0.2.1", connectivityMode = ConnectivityMode.BLUETOOTH) }
+        val main = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        main.findViewById<View>(R.id.nav_device).performClick()
+        val switch = main.view(R.id.switchStatsOnly) as CompoundButton
+        assertTrue(switch.isChecked && !switch.isEnabled)
+        assertFalse(main.view(R.id.btnLinkSetup).isVisible)
+        assertEquals("How to connect: Bluetooth, stats only (experimental)", main.text(R.id.btnConnectBy))
+        val snap = orchestrator.uiState.snapshot()
+        assertTrue(main.diagnosticsLine(snap).contains("Bluetooth"))
+        assertEquals(R.string.check_not_found_bt, driveStatus(snap, ConnectProblem.NOT_FOUND).help)
+
+        orchestrator.updateSettings { it.copy(connectivityMode = ConnectivityMode.AUTO_LAN) }
+        main.refresh()
+        assertTrue(switch.isEnabled && !switch.isChecked)
     }
 
     @Test

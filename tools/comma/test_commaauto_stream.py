@@ -1,7 +1,9 @@
 """Run with: python3 tools/comma/test_commaauto_stream.py (any computer, no comma needed)."""
+import hmac
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import struct
@@ -520,8 +522,9 @@ class StreamTest(unittest.TestCase):
     self.command("network", "off")
     self.wait(lambda: not self.broadcasting())
     self.command("network", "auto", "off")
+    served = len(self.lines("served"))  # a drive of two seconds can end before the service is up
     self.onroad(True)
-    self.wait(lambda: len(self.lines("served")) == 3)
+    self.wait(lambda: len(self.lines("served")) > served)
     time.sleep(1)
     self.assertFalse(self.broadcasting())
 
@@ -690,6 +693,752 @@ class StreamTest(unittest.TestCase):
     self.assertIsNone(c.read_dhcp(answer, b"else"))
     for length in range(len(answer)):
       c.read_dhcp(answer[:length], b"abcd")  # cut off anywhere, it must not fail
+
+
+# --- Bluetooth ---
+
+STATS_MESSAGING = MESSAGING.replace("def log_from_bytes(data): raise ValueError", """
+import json, types
+class Enum:
+  def __init__(self, name): self.name = name
+  def __str__(self): return self.name
+class List:  # like the ones of openpilot, which have no __iter__
+  def __init__(self, items): self.items = list(items)
+  def __len__(self): return len(self.items)
+  def __getitem__(self, i): return self.items[i]
+def build(value):
+  if isinstance(value, dict): return Enum(value["enum"]) if "enum" in value else types.SimpleNamespace(**{k: build(v) for k, v in value.items()})
+  return List(build(v) for v in value) if isinstance(value, list) else value
+def log_from_bytes(data): return build(json.loads(data))
+""")
+SYSTEMCTL = """#!/bin/sh
+cd "$COMMAAUTO_RUN"
+echo "$*" >> systemctl.log
+case "$1" in
+  is-active) [ -e "$2.service" ] && echo active || echo inactive ;;
+  start) [ -e broken ] && exit 1; [ -e slow ] && sleep 2; touch "$2.service" bluetooth.service ;;
+  stop) rm -f "$2.service" ;;
+esac
+"""
+SUDO = """#!/bin/sh
+echo sudo $* >> "$COMMAAUTO_RUN/sudo"
+[ "$2" = timeout ] || exit 0
+shift 3
+exec "$@"
+"""
+KEY = "ABCDEFGHJKMNPQRS"
+PHONE_NONCE, COMMA_NONCE = bytes(range(16)), bytes(range(16, 32))
+VECTORS = {
+  "hello": "0101000102030405060708090a0b0c0d0e0f",
+  "challenge": "0201101112131415161718191a1b1c1d1e1f9a85d60b9e2f0396e50d2b4bed6adc7bc03ebeec4b8ba7bd9d27c545dd564806",
+  "proof": "03630d24dd0a5cd8b0aecda11acbfb747f31f6b37538fc506a443eaf4bc1c89493",
+  "data": ["100000000086f25d030a1cd4ca33519166da8fad72c823637492e2b10a3da65bbc1eea60ccf46d97acf56ec255425ecba065f2fd600480de99c1cfe8134edfdbf077",
+           "10000000015f377ef48d6e656a7430014b0e8154dba11331dd9b6e68d2c924b36e4da15a5695ae95585af48345a1",
+           "100000000235300ed7745c1ada30e8972f98b6817dd6c124ec159b2701f3b229efc1104d1cedf8882ea781744cd6"],
+}
+VECTORS = {name: bytes.fromhex(v) if isinstance(v, str) else [bytes.fromhex(f) for f in v] for name, v in VECTORS.items()}
+
+
+class TestPhone:
+  """Follows the phone's rules, so that it accepts nothing that the app would refuse."""
+
+  def __init__(self, c, key):
+    self.c, self.key, self.nonce, self.keys = c, key, os.urandom(16), None
+    self.counter, self.text, self.messages = 0, b"", []
+    self.hello = b"\x01\x01" + self.nonce
+
+  def read(self, frame):
+    """Returns what the phone writes next, if anything."""
+    if frame[0] == 2 and self.keys is None:
+      nonces = self.nonce, frame[2:18]
+      if frame[18:].hex() == self.c.sign(self.key, "bt1 comma", *nonces):
+        self.keys = [self.c.sign(self.key, label, *nonces) for label in ("bt1 encrypt", "bt1 authenticate")]
+        return b"\x03" + bytes.fromhex(self.c.sign(self.key, "bt1 phone", *nonces))
+    elif frame[0] == 0x10 and self.keys:
+      assert frame[1:5] == struct.pack("!I", self.counter), "a frame is missing"
+      assert bytes.fromhex(self.c.sign(self.keys[1], frame[:5], frame[5:-16]))[:16] == frame[-16:], "changed on the way"
+      # sealing twice gives the text back
+      more, _ = head = struct.unpack("!BI", self.xor(frame)[:5])
+      self.text += self.xor(frame)[5:]
+      self.counter += 1
+      if not more:
+        self.messages.append((time.monotonic(), head[1], self.parse(self.text)))
+        self.text = b""
+    return None
+
+  def xor(self, frame):
+    stream = b"".join(hmac.digest(self.keys[0].encode(), frame[1:5] + struct.pack("!I", i), "sha256") for i in range(17))
+    return bytes(a ^ b for a, b in zip(frame[5:-16], stream))
+
+  @staticmethod
+  def parse(text):
+    found, text, at = {}, text.decode(), 0
+    while at < len(text):
+      part, at = json.JSONDecoder().raw_decode(text, at)
+      found[part["type"]] = part["data"]
+    return found
+
+
+class BluetoothRulesTest(unittest.TestCase):
+  def setUp(self):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import commaauto_stream as c
+    self.c, self.sent, self.dropped = c, [], []
+    self.link = c.BluetoothLink(KEY, self.sent.append, self.dropped.append)
+    old, c.secrets.token_bytes = c.secrets.token_bytes, lambda n: COMMA_NONCE
+    self.addCleanup(setattr, c.secrets, "token_bytes", old)
+
+  def write(self, value, device="/a", offset=0, mtu=517, now=0.0):
+    self.link.on_write(device, value, offset, mtu, now)
+
+  def pair(self, mtu=517):
+    self.write(VECTORS["hello"], mtu=mtu)
+    self.link.on_confirm(0)
+    self.write(VECTORS["proof"], mtu=mtu)
+    self.assertEqual(self.link.phone, "/a")
+    self.sent.clear()
+
+  def test_the_agreed_bytes(self):
+    self.write(VECTORS["hello"])
+    self.assertEqual(self.sent, [VECTORS["challenge"]])
+    self.link.on_confirm(0)
+    self.write(VECTORS["proof"])
+    text = b'{"type":"carState","data":{"vEgo":12.5}}'
+    self.link.send_text(text, 0.25)
+    self.link.on_confirm(0.3)
+    self.link.piece = 20
+    self.link.send_text(text, 0.45)
+    self.assertEqual(self.sent[1:], VECTORS["data"][:2])  # the third waits for the phone to confirm
+    self.link.on_confirm(0.5)
+    self.assertEqual(self.sent[1:], VECTORS["data"])
+    self.assertEqual(self.dropped, [])
+
+  def test_everything_else_a_phone_says_ends_the_connection(self):
+    hello, proof = VECTORS["hello"], VECTORS["proof"]
+    comma_proof = b"\x03" + VECTORS["challenge"][18:]
+    flipped = proof[:-1] + bytes([proof[-1] ^ 1])
+    for writes in ([b""], [hello[:-1]], [hello + b"\0"], [b"\x01\x02" + hello[2:]], [b"\x07" + hello[1:]], [proof], [hello, hello], [hello, proof[:-1]],
+                   [hello, comma_proof], [hello, flipped], [hello, proof, proof], [hello, proof, hello], [hello, proof, b"x"]):
+      self.setUp()
+      for value in writes:
+        self.assertEqual(self.dropped, [])
+        self.write(value)
+      self.assertEqual((self.dropped, self.link.phone), (["/a"], None), writes)
+      sent = len(self.sent)
+      self.write(hello, now=5)  # no second try before it is really gone
+      self.link.on_confirm(5)
+      self.write(proof, now=5)
+      self.assertEqual((len(self.sent), self.link.phone), (sent, None))
+      self.link.gone("/a")
+      self.write(hello, now=6)
+      self.assertEqual(len(self.sent), sent + 1)
+      self.doCleanups()
+    for wrong in ({"offset": 1}, {"mtu": 127}, {"mtu": 0}):
+      self.setUp()
+      self.write(hello, **wrong)
+      self.assertEqual((self.dropped, self.sent), (["/a"], []))
+      self.doCleanups()
+
+  def test_an_old_proof_is_worth_nothing(self):
+    self.pair()
+    self.link.gone("/a")
+    self.c.secrets.token_bytes = os.urandom
+    self.write(VECTORS["hello"], now=2)
+    self.write(VECTORS["proof"], now=2)
+    self.assertEqual((self.link.phone, self.dropped), (None, ["/a"]))
+
+  def test_one_hello_a_second_and_one_phone_at_a_time(self):
+    for i in range(20):
+      self.write(b"\x01\x01" + os.urandom(16), device=f"/{i}", now=i * 0.1)
+    self.assertEqual([d for d, v in self.link.visitors.items() if v.nonces], ["/0", "/10"])
+    self.assertEqual(self.dropped, [])
+    self.setUp()
+    self.link.seen("/quiet", 0)
+    self.pair()
+    self.assertEqual(self.dropped, ["/quiet"])
+    self.link.seen("/late", 1)
+    self.write(VECTORS["hello"], device="/later", now=2)
+    self.assertEqual((set(self.dropped), self.link.phone), ({"/quiet", "/late", "/later"}, "/a"))
+
+  def test_a_silent_phone_is_let_go(self):
+    self.link.seen("/quiet", 0)
+    self.link.tick(9.9)
+    self.assertEqual(self.dropped, [])
+    self.link.tick(10.1)
+    self.assertEqual(self.dropped, ["/quiet"])
+    self.pair()
+    self.link.send_text(b"x" * 2000, 1)
+    self.assertEqual(len(self.sent), 1)  # never more than one on its way
+    self.assertTrue(self.link.is_busy())
+    self.link.tick(3.9)
+    self.assertEqual(self.link.phone, "/a")
+    self.link.tick(4.1)
+    self.assertEqual((self.link.phone, self.dropped[-1], self.link.is_busy()), (None, "/a", False))
+
+  def test_frames_fit_every_connection(self):
+    for mtu, longest in ((128, 125), (185, 182), (517, 512)):
+      self.setUp()
+      self.pair(mtu)
+      self.link.send_text(b"x" * 1500, 1)
+      while self.link.is_busy():
+        self.link.on_confirm(1)
+      self.assertEqual(max(map(len, self.sent)), longest)
+      self.assertEqual(sum(len(f) - 26 for f in self.sent), 1500)
+
+
+class BluetoothStatsTest(unittest.TestCase):
+  """What is sent, how often, and when nothing may be sent."""
+
+  def setUp(self):
+    sys.path.insert(0, str(SCRIPT.parent))
+    import commaauto_stream as c
+    self.c = c
+
+    class SubMaster:
+      def __init__(self, services):
+        self.services, self.data, self.updated, self.next_update = services, {}, {}, 0.0
+
+      def update(self):
+        self.updated = {s: s in newest for s in self.services}
+        self.data |= {s: newest[s] for s in self.services if s in newest}
+
+    self.newest = newest = {}
+    self.stats = c.BluetoothStats(type("messaging", (), {"SubMaster": SubMaster}))
+
+  def publish(self, **messages):
+    scope = {}
+    exec(STATS_MESSAGING, scope)
+    self.newest.clear()
+    self.newest.update({name: scope["build"](value) for name, value in messages.items()})
+
+  def message(self, now):
+    self.stats.update(now)
+    raw = self.stats.message(now)
+    return TestPhone.parse(raw), len(raw)
+
+  def everything(self, i=0):
+    number, yes = 100.111 + i, True
+    lead = {"present": yes, "dRel": number, "vRel": number, "yRel": number, "radar": yes}
+    enum = lambda name: {"enum": name}
+    return {
+      "selfdriveState": {"enabled": yes, "experimentalMode": yes, "alertText1": "openpilot Unavailable", "alertText2": "Steering Temporarily Unavailable",
+                         "alertSize": enum("small"), "alertStatus": enum("userPrompt"), "state": enum("overriding"), "personality": enum("aggressive")},
+      "carState": {name: number for name in ("vEgo", "vEgoCluster", "vCruiseCluster", "steeringAngleDeg", "aEgo", "steeringRateDeg", "steeringTorque")} |
+                  {"leftBlinker": yes, "rightBlindspot": yes, "gasPressed": yes, "gearShifter": enum("drive"), "cruiseState": {"enabled": yes}},
+      "radarState": {"leadOne": lead, "leadTwo": lead},
+      "carControl": {"longActive": yes, "latActive": yes, "actuators": {"accel": number, "steeringAngleDeg": number}},
+      "selfdriveStateSP": {"mads": {"enabled": yes, "active": yes, "available": yes, "state": enum("softDisabling")}},
+      "longitudinalPlanSP": {"vTarget": number, "longitudinalPlanSource": enum("speedLimitAssist"), "e2eAlerts": {"greenLightAlert": yes, "leadDepartAlert": yes},
+                             "speedLimit": {"assist": {"state": enum("preActive")}, "resolver": {
+                               "speedLimit": number, "speedLimitLast": number, "speedLimitOffset": number, "speedLimitValid": yes,
+                               "speedLimitLastValid": yes, "speedLimitFinalLast": number, "source": enum("map")}}},
+      "carStateSP": {"speedLimit": number}, "onroadEvents": [{"overrideLongitudinal": yes, "name": "x"}, {"overrideLongitudinal": False}],
+      "liveMapDataSP": {"speedLimitAheadValid": yes, "speedLimitAhead": number, "speedLimitAheadDistance": number, "roadName": "Königstraße " * 40},
+      "deviceState": {"deviceType": enum("tizi"), "maxTempC": number, "cpuTempC": [number, number + 5], "thermalStatus": enum("ok"),
+                      "networkType": enum("wifi"), "memoryUsagePercent": 55, "freeSpacePercent": 0.0, "networkStrength": enum("good"),
+                      "powerDrawW": number, "started": yes},
+      "carParams": {"brand": "honda", "flags": 12, "maxLateralAccel": number},
+    }
+
+  def test_only_the_agreed_fields(self):
+    self.publish(selfdriveState={"enabled": False, "alertText1": "Größe", "personality": {"enum": "relaxed"}, "secret": 1},
+                 carState={"vEgo": 12.3456, "aEgo": -0.001, "vCruiseCluster": float("nan"), "leftBlinker": False, "rightBlinker": True,
+                           "gearShifter": {"enum": "drive"}, "cruiseState": {"enabled": False, "speed": 5}, "canValid": True},
+                 radarState={"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {"present": False}},
+                 deviceState={"cpuTempC": [50.0, 61.26], "freeSpacePercent": 0.0, "started": False})
+    message, _ = self.message(10)
+    self.assertEqual(message, {
+      "selfdriveState": {"alertText1": "Größe", "personality": "relaxed"},
+      "carState": {"vEgo": 12.35, "rightBlinker": True, "gearShifter": "drive", "cruiseState": {}},
+      "radarState": {"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {}},
+      "deviceState": {"cpuTempC": 61.26, "freeSpacePercent": 0.0, "started": False}})
+    self.assertTrue(set(self.c.BLUETOOTH_FIELDS) <= self.c.SERVICES)
+
+  def test_silence_instead_of_old_data(self):
+    for missing in ("carState", "selfdriveState"):
+      self.publish(carState={"vEgo": 1.0}, selfdriveState={"enabled": True})
+      now = 100 if missing == "carState" else 200
+      self.assertIn("carState", self.message(now)[0])
+      del self.newest[missing]
+      self.assertNotEqual(self.message(now + 0.9)[1], 0)
+      self.assertEqual(self.message(now + 1.1)[1], 0)
+    self.publish(carState={"vEgo": 1.0}, selfdriveState={"enabled": True}, radarState={"leadOne": {"present": True}})
+    self.message(300)
+    self.stats.new_session()
+    del self.newest["radarState"]
+    self.assertNotIn("radarState", self.message(304)[0])  # a new phone gets no old lead car
+
+  def test_an_alert_and_the_speed_limit_never_wait(self):
+    self.publish(**self.everything())
+    last = []
+    for tick in range(20):
+      message = list(self.message(500 + tick * 0.2)[0])
+      self.assertIn("selfdriveState", message + last)  # the phone may have dropped the last one as late
+      last = message
+      if "longitudinalPlanSP" in message:
+        self.assertGreater(message.index("carStateSP"), message.index("longitudinalPlanSP"))
+
+  def test_size_and_rate(self):
+    for changing in (True, False):
+      self.setUp()
+      times, sizes, first = {}, [], self.everything()["carParams"]
+      for tick in range(100):  # 20 seconds
+        self.publish(**self.everything(tick if changing else 0) | {"carParams": first})
+        if tick:
+          del self.newest["carParams"]  # comes only once
+        message, size = self.message(1000 + tick * 0.2)
+        sizes.append(size)
+        for name in message:
+          times.setdefault(name, []).append(tick)
+      self.assertEqual(set(times), set(self.c.BLUETOOTH_FIELDS))
+      self.assertEqual(len(times["carState"]), 100)
+      self.assertEqual(len(times["carParams"]), 1)
+      self.assertLess(max(sizes), 900)
+      self.assertLess(sum(sizes) / 20, 4000 if changing else 3000)
+      self.assertLess(max(b - a for t in times.values() for a, b in zip(t, t[1:])), 20)  # none is left out for long
+      self.assertLess(max(t[0] for t in times.values()), 10)
+      if changing:
+        self.assertLess(max(b - a for a, b in zip(times["radarState"], times["radarState"][1:])), 6)
+
+
+def simulated_bluetooth_missing():
+  try:
+    import jeepney  # noqa: F401
+  except ImportError:
+    return "needs jeepney"
+  return None if shutil.which("dbus-daemon") else "needs dbus-daemon"
+
+
+class SimulatedBluez:
+  """The parts of BlueZ that the script uses, on a private message bus. Its radio is there while the simulated btattach runs."""
+
+  ADAPTER = "/org/bluez/hci0"
+
+  def __init__(self, run, address):
+    import jeepney
+    from jeepney.io.blocking import open_dbus_connection
+    self.j, self.run = jeepney, run
+    self.bus = open_dbus_connection(bus=address)
+    self.lock = threading.Lock()
+    self.properties = {"Name": "comma-1234abcd", "Alias": "My comma", "Powered": False, "Pairable": True}
+    self.devices, self.waiting, self.log, self.refuse = {}, {}, [], set()
+    self.app = self.advertiser = None
+    self.phones, self.confirm = {}, True
+    for method, signature, body in (("RequestName", "su", ("org.bluez", 0)), ("AddMatch", "s", ("type='signal',interface='org.freedesktop.DBus.Properties'",)),
+                                    ("AddMatch", "s", ("type='signal',member='NameOwnerChanged'",))):
+      self.bus.send_and_get_reply(self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, signature, body), timeout=5)
+    threading.Thread(target=self.serve, daemon=True).start()
+
+  def call(self, service, path, interface, method, signature=None, body=()):
+    return self.j.new_method_call(self.j.DBusAddress(path, bus_name=service, interface=interface), method, signature, body)
+
+  def send(self, message, then=None):
+    with self.lock:
+      serial = next(self.bus.outgoing_serial)
+      if then:
+        self.waiting[serial] = then
+      self.bus.send(message, serial=serial)
+
+  def serve(self):
+    fields = self.j.HeaderFields
+    while True:
+      try:
+        message = self.bus.receive()
+      except Exception:
+        return
+      kind, header = message.header.message_type, message.header.fields
+      if kind == self.j.MessageType.method_return:
+        self.waiting.pop(header[fields.reply_serial], lambda _: None)(message)
+      elif kind == self.j.MessageType.signal:
+        if header[fields.member] == "NameOwnerChanged" and message.body[2] == "" and message.body[0] in (self.app, self.advertiser):
+          self.app = self.advertiser = None  # BlueZ forgets a program that ended
+        elif header.get(fields.path) == "/commaauto/gatt/service/tx":
+          self.indication(bytes(message.body[1]["Value"][1]))
+      elif kind == self.j.MessageType.method_call:
+        self.handle(message, header[fields.path], header[fields.member], header[fields.sender])
+
+  def handle(self, message, path, member, sender):
+    done = lambda *reply: self.send(self.j.new_method_return(message, *reply))
+    if member not in ("GetManagedObjects", "Set"):
+      self.log.append(member)
+    if member in self.refuse:
+      self.send(self.j.new_error(message, "org.bluez.Error.Failed"))
+    elif member == "GetManagedObjects":
+      done("a{oa{sa{sv}}}", (self.objects(),))
+    elif member == "Set":
+      name, value = message.body[1], message.body[2][1]
+      self.log.append(f"{name}={value}")
+      self.properties[name] = value if (name, value) != ("Alias", "") else self.properties["Name"]
+      done()
+    elif member == "RegisterApplication":
+      if self.app == sender:
+        self.send(self.j.new_error(message, "org.bluez.Error.AlreadyExists"))
+      else:  # answered only after our objects were read, as the real one does
+
+        def registered(reply):
+          self.gatt, self.app = reply.body[0], sender
+          done()
+        self.send(self.call(sender, message.body[0], "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"), registered)
+    elif member == "RegisterAdvertisement":
+
+      def advertised(reply):
+        self.advertisement, self.advertiser = reply.body[0], sender
+        done()
+      self.send(self.call(sender, message.body[0], "org.freedesktop.DBus.Properties", "GetAll", "s", ("org.bluez.LEAdvertisement1",)), advertised)
+    elif member == "UnregisterAdvertisement":
+      self.advertiser = None
+      done()
+    elif member == "UnregisterApplication":
+      self.app = None
+      done()
+    elif member == "Disconnect":
+      self.leave(path)
+      done()
+
+  def objects(self):
+    if not (self.run / "btattach.service").exists():
+      self.properties["Powered"] = False
+      return {"/org/bluez": {}}
+    kinds = {str: "s", bool: "b"}
+    adapter = {name: (kinds[type(value)], value) for name, value in self.properties.items()}
+    return {self.ADAPTER: {"org.bluez.Adapter1": adapter, "org.bluez.GattManager1": {},
+                           "org.bluez.LEAdvertisingManager1": {"ActiveInstances": ("y", int(self.advertiser is not None))}},
+            **{path: {"org.bluez.Device1": {"Connected": ("b", up)}} for path, up in list(self.devices.items())}}
+
+  def set_connected(self, device, up):
+    self.devices[device] = up
+    self.send(self.j.new_signal(self.j.DBusAddress(device, interface="org.freedesktop.DBus.Properties"), "PropertiesChanged", "sa{sv}as",
+                                ("org.bluez.Device1", {"Connected": ("b", up)}, [])))
+
+  def join(self, device, phone):
+    self.phones[device] = phone
+    self.set_connected(device, True)
+    self.write(device, phone.hello)
+
+  def leave(self, device):
+    self.phones.pop(device, None)
+    if self.devices.get(device):
+      self.set_connected(device, False)
+
+  def write(self, device, value, mtu=247):
+    self.send(self.call(self.app, "/commaauto/gatt/service/rx", "org.bluez.GattCharacteristic1", "WriteValue", "aya{sv}",
+                        (value, {"device": ("o", device), "mtu": ("q", mtu), "link": ("s", "LE")})))
+
+  def indication(self, frame):
+    for device, phone in list(self.phones.items()):  # it reaches every phone
+      if (answer := phone.read(frame)) is not None:
+        self.write(device, answer)
+    if self.confirm and self.phones:
+      message = self.call(self.app, "/commaauto/gatt/service/tx", "org.bluez.GattCharacteristic1", "Confirm")
+      message.header.flags = self.j.MessageFlag.no_reply_expected
+      self.send(message)
+
+
+class BluetoothTest(StreamTest):
+  """The whole way from openpilot's messages to a phone, with a simulated radio."""
+  locals().update({name: None for name in dir(StreamTest) if name.startswith("test_")})  # only its helpers, not its tests again
+
+  def setUp(self):
+    super().setUp()
+    base = Path(self.tmp.name)
+    system = base / "system"
+    for part in ("usr/comma/btattach.sh", "usr/lib/systemd/system/btattach.service"):
+      (system / part).parent.mkdir(parents=True, exist_ok=True)
+      (system / part).touch()
+    self.system = system
+    (self.root / "openpilot/cereal/messaging.py").write_text(STATS_MESSAGING)
+    shm = base / "shm"
+    shm.mkdir()
+    for name, text in (("systemctl", SYSTEMCTL), ("sudo", SUDO)):
+      (base / name).write_text(text)
+      (base / name).chmod(0o755)
+    self.env |= {"COMMAAUTO_SYSTEM": str(system), "COMMAAUTO_SHM": str(shm), "COMMAAUTO_BLUETOOTH_RETRY": "1", "COMMAAUTO_BLUETOOTH_LIMIT": "2"}
+    self.marker = base / "key.bluetooth-found"
+    self.log = self.run / "commaauto_stream.log"
+
+  def start_bluez(self):
+    if reason := simulated_bluetooth_missing():
+      self.skipTest(reason)
+    import jeepney
+    daemon = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True)
+    self.addCleanup(daemon.stdout.close)
+    self.addCleanup(daemon.wait)
+    self.addCleanup(daemon.terminate)
+    address = daemon.stdout.readline().strip()
+    # the real library instead of the stand-in for the network tests
+    self.env |= {"DBUS_SYSTEM_BUS_ADDRESS": address, "PYTHONPATH": str(Path(jeepney.__file__).parent.parent)}
+    self.bluez = SimulatedBluez(self.run, address)
+    self.addCleanup(self.command, "stop")
+    self.key = self.script().KEY_ALPHABET[:16]
+    (Path(self.tmp.name) / "key").write_text(self.key)
+
+  def publish(self):
+    """openpilot, 20 times a second."""
+    self.car = {"vEgo": 10.0, "gearShifter": {"enum": "drive"}, "cruiseState": {"enabled": True}}
+    self.alert = ""
+    self.publishing = True
+    files = {}
+
+    def send(service, data):
+      raw = json.dumps({service: data, "valid": True, "logMonoTime": 1}).encode()
+      if service not in files:
+        files[service] = [open(Path(self.env["COMMAAUTO_SHM"]) / f"msgq_{service}", "w+b"), 0, 0]
+      f, cycle, offset = files[service]
+      header, size = (3 + 3 * 15) * 8, 65536
+
+      def put(at, data):
+        f.seek(at)
+        f.write(data)
+        f.flush()
+
+      if f.seek(0, 2) == 0:
+        put(0, bytes(header + size))
+      if size - offset - ((len(raw) + 15) & ~7) - 8 <= 0:
+        put(header + offset, struct.pack("<q", -1))
+        cycle, offset = cycle + 1, 0
+      put(header + offset, struct.pack("<q", len(raw)) + raw)
+      offset = (offset + 8 + len(raw) + 7) & ~7
+      put(8, struct.pack("<Q", cycle << 32 | offset))
+      files[service][1:] = cycle, offset
+
+    stop = threading.Event()
+
+    def work():
+      while not stop.wait(0.05):
+        if self.publishing:
+          send("carState", self.car)
+          send("selfdriveState", {"enabled": True, "alertText1": self.alert, "state": {"enum": "enabled"}, "personality": {"enum": "standard"}})
+          send("radarState", {"leadOne": {"present": True, "dRel": 42.0}, "leadTwo": {"present": False}})
+      for f, *_ in files.values():
+        f.close()
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    self.addCleanup(thread.join)
+    self.addCleanup(stop.set)
+
+  def assert_as_before(self):
+    self.assertFalse(self.marker.exists())
+    self.assertFalse((self.run / "btattach.service").exists())
+    self.assertFalse((self.run / "bluetooth.service").exists())
+    self.assertEqual((self.bluez.properties["Alias"], self.bluez.properties["Powered"]), ("My comma", False))
+
+  def is_on(self):
+    return (Path(self.tmp.name) / "key.bluetooth").exists()
+
+  def test_refusals_change_nothing(self):
+    def refused(text, code=1, setting="on"):
+      result = self.command("bluetooth", setting)
+      self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+      self.assertIn(text, result.stdout)
+      self.assertFalse(self.is_on() or self.marker.exists())
+      self.assertFalse(any(line.startswith(("start", "stop")) for line in self.lines("systemctl.log")))
+
+    refused("Use: bluetooth on, or bluetooth off", 2, "maybe")
+    self.onroad(True)
+    refused("Turn the car off")
+    self.onroad(False)
+    refused("Run start first to get an access key.")
+    (Path(self.tmp.name) / "key").write_text(KEY)
+    for part in ("usr/comma/btattach.sh", "usr/lib/systemd/system/btattach.service"):
+      (self.system / part).unlink()
+      refused("This version of the comma's system has no Bluetooth, and this script cannot add it. sunnypilot master, staging and dev have it.")
+      (self.system / part).touch()
+    theirs = "sunnypilot's own Bluetooth is on. Turn it off on the comma under Settings, Bluetooth, then try again."
+    (self.params / "BluetoothEnabled").write_text("1")
+    refused(theirs)
+    (self.params / "BluetoothEnabled").write_text("0")
+    (self.run / "btattach.service").touch()
+    refused("Something else on the comma is using Bluetooth, so it was left alone.")
+    self.marker.write_text('{"boot": "an earlier one", "service": false}')
+    self.assertIn("Something else", self.command("bluetooth", "on").stdout)
+    self.marker.unlink()
+    (self.run / "btattach.service").unlink()
+    manager = self.root / "openpilot/sunnypilot/system/ble/bluetooth_manager.py"
+    manager.parent.mkdir(parents=True)
+    manager.touch()
+    refused(theirs)  # its switch is on until it is turned off
+    (self.params / "BluetoothAllowed").write_text("1")
+    refused(theirs)
+    self.assertIn("USB cable: off\nBluetooth: off\n", self.command("status").stdout)
+    self.assertEqual(self.command("bluetooth", "off").stdout, "Bluetooth: off\n")
+
+  def test_the_trial_puts_everything_back(self):
+    self.start_bluez()
+    self.onroad(False)
+    params = {p: p.read_bytes() for p in self.params.iterdir()}
+    before = self.snapshot()
+    result = self.command("bluetooth", "on")
+    self.assertIn("Bluetooth: on\nIt sends stats only, never video, and only while the car is on.\nPhones still need the access key. "
+                  "Do not pair the phone in Android's Bluetooth settings.\n", result.stdout)
+    self.assertTrue(result.stdout.endswith("This stays on until you run: bluetooth off\n"))
+    self.assertTrue(self.is_on())
+    self.assert_as_before()
+    self.assertEqual([line for line in self.bluez.log if line != "Disconnect"], [
+      "Pairable=False", "Alias=comma", "Powered=True", "RegisterApplication", "RegisterAdvertisement",
+      "UnregisterAdvertisement", "UnregisterApplication", "Powered=False", "Alias=My comma"])
+    self.assertEqual(self.bluez.advertisement, {"Type": ("s", "peripheral"), "ServiceUUIDs": ("as", ["336c0101-ac41-47c8-9d53-014728bdb31a"])})
+    flags = {path: found["org.bluez.GattCharacteristic1"]["Flags"][1] for path, found in self.bluez.gatt.items() if path.endswith("x")}
+    self.assertEqual(flags, {"/commaauto/gatt/service/rx": ["write"], "/commaauto/gatt/service/tx": ["indicate"]})
+    self.assertEqual((before, params), (self.snapshot(), {p: p.read_bytes() for p in self.params.iterdir()}))
+    self.command("bluetooth", "off")
+
+    # a name that was never changed is not saved as if it were
+    self.bluez.properties["Alias"] = self.bluez.properties["Name"]
+    (self.run / "bluetooth.service").touch()  # this one was running before, so it keeps running
+    self.assertTrue("Bluetooth: on" in self.command("bluetooth", "on").stdout)
+    self.assertEqual(self.bluez.log[-1], "Alias=")
+    self.assertTrue((self.run / "bluetooth.service").exists())
+    self.command("bluetooth", "off")
+
+    for step in ("broken", "RegisterApplication", "RegisterAdvertisement"):
+      self.bluez.properties["Alias"] = "My comma"
+      (self.run / "bluetooth.service").unlink(missing_ok=True)
+      (self.run / "broken").touch() if step == "broken" else self.bluez.refuse.add(step)
+      result = self.command("bluetooth", "on")
+      self.assertIn("The comma's Bluetooth did not start. Nothing was turned on.", result.stdout)
+      self.assertEqual((result.returncode, self.is_on()), (1, False))
+      self.assert_as_before()
+      (self.run / "broken").unlink(missing_ok=True)
+      self.bluez.refuse.clear()
+
+    (self.run / "slow").touch()
+    trial = subprocess.Popen([sys.executable, str(SCRIPT), "bluetooth", "on"], env=self.env, stdout=subprocess.PIPE, text=True)
+    self.wait(lambda: self.marker.exists())
+    self.onroad(True)
+    shown = trial.communicate(timeout=30)[0]
+    self.assertIn("Turn the car off", shown)
+    self.assertFalse(self.is_on())
+    self.assert_as_before()
+
+  def drive(self):
+    self.start_bluez()
+    self.publish()
+    self.onroad(False)
+    self.assertTrue("Bluetooth: on" in self.command("bluetooth", "on").stdout)
+    self.command("start")
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    time.sleep(1.2)
+
+  def helpers(self):
+    return [pid for pid in self.children() if b"bluetooth-helper" in Path(f"/proc/{pid}/cmdline").read_bytes()]
+
+  def test_a_drive(self):
+    self.drive()
+    phone = TestPhone(self.script(), self.key)
+    stranger = TestPhone(self.script(), "WRONGKEYWRONGKEY")
+    self.bluez.set_connected("/org/bluez/hci0/quiet", True)
+    self.bluez.join("/org/bluez/hci0/stranger", stranger)
+    time.sleep(1.1)
+    self.bluez.join("/org/bluez/hci0/phone", phone)
+    self.wait(lambda: phone.messages)
+    self.assertEqual(phone.messages[0][2]["carState"], {"vEgo": 10.0, "gearShifter": "drive", "cruiseState": {"enabled": True}})
+    self.assertIn("selfdriveState", phone.messages[0][2])
+    self.wait(lambda: self.bluez.advertiser is None and list(self.bluez.phones) == ["/org/bluez/hci0/phone"])
+    self.assertFalse(self.bluez.devices["/org/bluez/hci0/quiet"])
+    self.assertEqual((stranger.messages, stranger.keys), ([], None))
+
+    start = len(phone.messages)
+    time.sleep(3)
+    self.assertIn(len(phone.messages) - start, range(12, 18))
+    self.assertTrue(any("radarState" in message for _, _, message in phone.messages))
+    ages = [arrived - sent / 1000 for arrived, sent, _ in phone.messages]
+    self.assertLess(max(ages) - min(ages), 0.2)
+
+    changed = time.monotonic()
+    self.alert = "TAKE CONTROL"
+    alerted = lambda: [at for at, _, message in phone.messages if message.get("selfdriveState", {}).get("alertText1")]
+    self.wait(alerted)
+    self.assertLess(alerted()[0] - changed, 0.35)  # with openpilot's 50 ms and a busy computer
+
+    self.publishing = False  # openpilot stops talking: no old speed may arrive
+    time.sleep(1.5)
+    silent = len(phone.messages)
+    time.sleep(1)
+    self.assertEqual(len(phone.messages), silent)
+    self.publishing = True
+    self.wait(lambda: len(phone.messages) > silent)
+
+    self.bluez.confirm = False  # the phone is out of reach
+    self.wait(lambda: not self.bluez.phones, 6)
+    self.wait(lambda: self.bluez.advertiser)
+    self.bluez.confirm = True
+    again = TestPhone(self.script(), self.key)
+    self.bluez.join("/org/bluez/hci0/again", again)
+    self.wait(lambda: again.messages)
+    self.bluez.write("/org/bluez/hci0/again", b"set the speed")
+    self.wait(lambda: not self.bluez.phones)
+
+    self.onroad(False)
+    self.wait(lambda: not self.marker.exists() and not self.helpers())
+    self.assert_as_before()
+    self.assertNotIn(self.key, self.log.read_text())
+    self.assertNotIn("bluetooth:", self.log.read_text())
+
+  def test_what_can_go_wrong_on_the_road(self):
+    self.drive()
+    served = len(self.lines("served"))
+    os.kill(self.helpers()[0], signal.SIGKILL)
+    self.wait(lambda: self.bluez.advertiser is None)
+    self.assertTrue(self.marker.exists())
+    self.wait(lambda: self.bluez.advertiser)  # it starts again, after tidying up
+    self.assertEqual(json.loads(self.marker.read_text())["alias"], "My comma")
+
+    manager = self.root / "openpilot/sunnypilot/system/ble/bluetooth_manager.py"
+    manager.parent.mkdir(parents=True)
+    manager.touch()  # sunnypilot's own Bluetooth takes over
+    self.wait(lambda: not self.marker.exists() and self.bluez.advertiser is None)
+    time.sleep(3)
+    self.assert_as_before()  # its switch is on, but no phone is paired, so nobody else would turn the radio off
+    self.assertEqual(self.log.read_text().count("bluetooth: sunnypilot's own Bluetooth is on"), 1)
+    self.wait(lambda: self.helpers() == [])  # it tries a few times more
+    self.assertEqual(len(self.lines("served")), served)  # the stream never noticed
+    manager.unlink()
+
+    self.onroad(False)
+    time.sleep(2)
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    enabled = self.params / "BluetoothEnabled"
+    enabled.write_text("1")  # now sunnypilot really uses the radio
+    self.wait(lambda: not self.marker.exists() and self.bluez.advertiser is None)
+    self.assertTrue((self.run / "btattach.service").exists())
+    self.assertTrue(self.bluez.properties["Powered"])
+    enabled.unlink()
+    (self.run / "btattach.service").unlink()
+    (self.run / "bluetooth.service").unlink()
+    self.bluez.properties["Alias"] = "My comma"
+
+    self.onroad(False)
+    time.sleep(2)
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    self.assertEqual(self.command("bluetooth", "off").returncode, 0)  # works during a drive
+    self.wait(lambda: not self.marker.exists() and not self.helpers())
+    self.assert_as_before()
+
+    self.onroad(False)
+    self.command("bluetooth", "on")
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    self.assertIn("Stopped", self.command("stop").stdout)
+    self.wait(lambda: not self.helpers())
+    self.assert_as_before()
+    self.onroad(False)
+    self.command("start")
+    self.onroad(True)
+    self.wait(lambda: self.bluez.advertiser)
+    os.kill(int((self.run / "commaauto_stream.pid").read_text()), signal.SIGKILL)
+    self.wait(lambda: self.children() == [])
+    self.assert_as_before()
+
+    # after a power cut the radio is off, but its name was still the neutral one
+    self.onroad(False)
+    self.bluez.properties["Alias"] = "comma"
+    self.marker.write_text('{"boot": "an earlier one", "service": false, "alias": "My comma"}')
+    self.command("bluetooth", "off")
+    self.assert_as_before()
 
 
 if __name__ == "__main__":

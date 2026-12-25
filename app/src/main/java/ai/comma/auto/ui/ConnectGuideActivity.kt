@@ -2,14 +2,13 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.R
+import ai.comma.auto.bluetooth.BluetoothStatsClient
 import ai.comma.auto.discovery.PrivateNetwork
-import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.service.CommaSettings
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -18,6 +17,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -48,6 +48,13 @@ class ConnectGuideActivity : AppCompatActivity() {
     private lateinit var txtCheck: TextView
     private lateinit var btnNext: MaterialButton
     private lateinit var btnOther: MaterialButton
+
+    private var bluetoothRefused = false
+    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        bluetoothRefused = !BluetoothStatsClient.isAllowed(this)
+        if (!bluetoothRefused) orchestrator.reconnectNow()
+        if (state.page == GuidePage.STEPS) showStepState()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -223,11 +230,13 @@ class ConnectGuideActivity : AppCompatActivity() {
         title(if (best != null) R.string.guide_best_title else R.string.guide_all_ways, R.string.guide_ways_text)
         val inUse = ConnectWay.inUse(orchestrator.currentSettings(), state.way)
         if (best != null) {
-            addWay(best.way, inUse, getString(best.reason))
+            addWay(best.way, inUse, getString(best.reason), best = true)
+            if (state.bluetoothFits) addWay(ConnectWay.BLUETOOTH, inUse, getString(R.string.way_bt_reason))
             layoutInflater.inflate(R.layout.item_connect_heading, ways)
         }
         // What can't work here comes last
-        ConnectWay.entries.filter { it != best?.way }.sortedBy { it.obstacle(state.car) != null }.forEach { addWay(it, inUse, null) }
+        ConnectWay.entries.filter { it != best?.way && !(it == ConnectWay.BLUETOOTH && state.bluetoothFits) }
+            .sortedBy { it.obstacle(state.car) != null }.forEach { addWay(it, inUse, null) }
 
         btnNext.isVisible = best == null
         btnOther.isVisible = best != null
@@ -235,7 +244,7 @@ class ConnectGuideActivity : AppCompatActivity() {
         other(R.string.guide_ask_again) { go(state.copy(page = GuidePage.CAR)) }
     }
 
-    private fun addWay(way: ConnectWay, inUse: ConnectWay, reason: String?) {
+    private fun addWay(way: ConnectWay, inUse: ConnectWay, reason: String?, best: Boolean = false) {
         val card = layoutInflater.inflate(R.layout.item_connect_way, ways, false)
         fun line(id: Int, text: String?) = card.findViewById<TextView>(id).run {
             isVisible = text != null
@@ -251,7 +260,7 @@ class ConnectGuideActivity : AppCompatActivity() {
         line(R.id.txtWayGood, getString(R.string.way_good_fmt, getString(way.goodFor)))
         line(R.id.txtWayNeeds, getString(R.string.way_needs_fmt, getString(way.needs)))
         line(R.id.txtWayData, getString(R.string.way_data_fmt, getString(way.data)))
-        val button = card.findViewById<MaterialButton>(if (reason != null) R.id.btnWayBest else R.id.btnWayChoose)
+        val button = card.findViewById<MaterialButton>(if (best) R.id.btnWayBest else R.id.btnWayChoose)
         val label = getString(if (way == state.way && state.step > 0) R.string.way_continue else R.string.way_choose)
         button.isVisible = true
         button.text = label
@@ -261,8 +270,8 @@ class ConnectGuideActivity : AppCompatActivity() {
     }
 
     private fun choose(way: ConnectWay) {
-        if (way == ConnectWay.COMMA_NETWORK && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            toast(R.string.link_android_too_old)
+        way.obstacle(car = null)?.let { tooOld ->
+            toast(tooOld)
             return
         }
         orchestrator.chooseConnection(way.mode)
@@ -297,13 +306,22 @@ class ConnectGuideActivity : AppCompatActivity() {
                 val hasNetwork = PrivateNetwork.of(settings.commaApSsid, settings.commaApPassphrase) != null
                 showPaired(settings.accessKey, if (hasNetwork) R.string.step_pair_network_done else R.string.step_pair_network_missing, hasNetwork)
             }
+            GuideStep.BT_ALLOW -> {
+                val allowed = BluetoothStatsClient.isAllowed(this)
+                val works = allowed && BluetoothStatsClient.isOn(this)
+                txtCheck.isVisible = allowed || bluetoothRefused
+                txtCheck.setTextIfChanged(
+                    getString(if (works) R.string.step_bt_allow_done else if (allowed) R.string.bt_off else R.string.bt_permission),
+                )
+                txtCheck.setTextColor(getColor(if (works) R.color.comma_green_muted else R.color.comma_text_primary))
+            }
             GuideStep.CHECK -> {
                 val check = checkConnection(
                     way = way,
                     car = state.car,
                     mode = settings.connectivityMode,
                     snap = orchestrator.uiState.snapshot(),
-                    statsOnly = settings.telemetryOnly,
+                    statsOnly = settings.statsOnly,
                     problem = orchestrator.connectProblem,
                     link = orchestrator.linkStatus(),
                     over = arrivesOver(settings),
@@ -328,6 +346,7 @@ class ConnectGuideActivity : AppCompatActivity() {
     private fun arrivesOver(settings: CommaSettings): ConnectWay? {
         val host = orchestrator.uiState.snapshot().activeHost ?: return null
         return when {
+            host.isEmpty() -> ConnectWay.BLUETOOTH // the only way without an address
             orchestrator.isStreamingOverLink() -> ConnectWay.inUse(settings, null)
             orchestrator.isOnUsbCable(host) -> ConnectWay.USB_CABLE
             // A typed or saved address can be anywhere, such as behind a VPN
@@ -344,10 +363,11 @@ class ConnectGuideActivity : AppCompatActivity() {
 
     /** An address typed for another network would be in the way. Direct links are tried again on their own screen. */
     private fun lookAgain(way: ConnectWay) {
-        if (way.mode != ConnectivityMode.AUTO_LAN) {
-            open(GuideAction.DIRECT_LINK)
-        } else {
-            orchestrator.updateSettings(forceReconnect = true) {
+        when {
+            way.mode.isDirectLink -> open(GuideAction.DIRECT_LINK)
+            way == ConnectWay.BLUETOOTH ->
+                orchestrator.updateSettings(forceReconnect = true) { it.copy(connectivityMode = way.mode, demoMode = false) }
+            else -> orchestrator.updateSettings(forceReconnect = true) {
                 it.copy(connectivityMode = way.mode, manualHost = "", autoDiscover = true, demoMode = false)
             }
         }
@@ -366,6 +386,7 @@ class ConnectGuideActivity : AppCompatActivity() {
             state.way?.mode?.takeIf { it != orchestrator.currentSettings().connectivityMode }?.let(orchestrator::chooseConnection)
             startActivity(Intent(this, DirectLinkActivity::class.java))
         }
+        GuideAction.ALLOW_BLUETOOTH -> bluetoothPermission.launch(BluetoothStatsClient.PERMISSIONS)
     }
 
     private fun openFirst(@StringRes none: Int, vararg screens: Intent) {

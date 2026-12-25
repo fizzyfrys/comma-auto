@@ -42,6 +42,7 @@ internal val ConnectivityMode.labelRes: Int
         ConnectivityMode.AUTO_LAN -> R.string.connect_by_wifi
         ConnectivityMode.WIFI_DIRECT_AP -> R.string.connect_by_phone
         ConnectivityMode.COMMA_AP_SCOPED -> R.string.connect_by_comma
+        ConnectivityMode.BLUETOOTH -> R.string.connect_by_bt
     }
 
 internal fun LinkStatus.describe(context: Context): String = context.getString(

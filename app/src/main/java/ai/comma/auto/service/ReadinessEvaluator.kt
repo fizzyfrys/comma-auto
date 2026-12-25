@@ -70,7 +70,11 @@ object ReadinessEvaluator {
         // 2. WebRTC Link & Topology
         val linkOk = !snapshot.telemetryStale && snapshot.linkQuality != LinkQualityGrade.POOR
         val linkWarn = snapshot.linkQuality == LinkQualityGrade.FAIR || snapshot.telemetryStale
-        val rttPart = if (snapshot.linkStats.rttMs >= 0) "${snapshot.linkStats.rttMs}ms" else "${snapshot.videoFps}fps"
+        val rttPart = when {
+            snapshot.overBluetooth -> "${snapshot.telemetryFps} updates/s"
+            snapshot.linkStats.rttMs >= 0 -> "${snapshot.linkStats.rttMs}ms"
+            else -> "${snapshot.videoFps}fps"
+        }
         checks.add(
             ReadinessCheck(
                 name = "WebRTC Link",
@@ -106,31 +110,34 @@ object ReadinessEvaluator {
             ),
         )
 
-        // 5. Calibration
-        val calibrationKnown = snapshot.calStatus.isNotEmpty()
-        val calibrated = calibrationKnown && !snapshot.isCalibrating
-        checks.add(
-            ReadinessCheck(
-                name = "Calibration",
-                detail = when {
-                    !calibrationKnown -> "no data"
-                    calibrated -> "100%"
-                    else -> "${snapshot.calPerc}%"
-                },
-                ok = calibrated,
-                warning = !calibrated,
-            ),
-        )
+        // Bluetooth does not carry these two
+        if (!snapshot.overBluetooth) {
+            // 5. Calibration
+            val calibrationKnown = snapshot.calStatus.isNotEmpty()
+            val calibrated = calibrationKnown && !snapshot.isCalibrating
+            checks.add(
+                ReadinessCheck(
+                    name = "Calibration",
+                    detail = when {
+                        !calibrationKnown -> "no data"
+                        calibrated -> "100%"
+                        else -> "${snapshot.calPerc}%"
+                    },
+                    ok = calibrated,
+                    warning = !calibrated,
+                ),
+            )
 
-        // 6. GPS Fix
-        checks.add(
-            ReadinessCheck(
-                name = "GPS",
-                detail = if (snapshot.gpsFix) "Fixed" else "No fix",
-                ok = snapshot.gpsFix,
-                warning = !snapshot.gpsFix,
-            ),
-        )
+            // 6. GPS Fix
+            checks.add(
+                ReadinessCheck(
+                    name = "GPS",
+                    detail = if (snapshot.gpsFix) "Fixed" else "No fix",
+                    ok = snapshot.gpsFix,
+                    warning = !snapshot.gpsFix,
+                ),
+            )
+        }
 
         // 7. Speed limit: only sunnypilot sends one, and plenty of roads have none, so it is information only
         if (snapshot.sunnypilotDetected) {

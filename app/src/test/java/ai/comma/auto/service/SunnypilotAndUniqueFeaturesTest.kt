@@ -174,6 +174,10 @@ class SunnypilotAndUniqueFeaturesTest {
         assertEquals(LinkQualityGrade.POOR, statsOnly(5).copy(telemetryStale = true).linkQuality)
         assertEquals("video that stopped is still a problem", LinkQualityGrade.POOR, statsOnly(5).copy(statsOnly = false).linkQuality)
 
+        // Bluetooth carries no calibration or GPS, which is no reason for a warning
+        val overBluetooth = statsOnly(-1).copy(overBluetooth = true, calStatus = "", gpsFix = false, telemetryFps = 5)
+        assertEquals(ReadinessStatus.READY, ReadinessEvaluator.evaluate(overBluetooth, settings).overallStatus)
+
         val warnSnap = readySnap.copy(maxTempC = 92.0, freeSpacePercent = 8.0)
         val warn = ReadinessEvaluator.evaluate(warnSnap, settings)
         assertEquals(ReadinessStatus.ATTENTION, warn.overallStatus)

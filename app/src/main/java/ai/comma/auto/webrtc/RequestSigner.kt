@@ -35,13 +35,15 @@ internal object RequestSigner {
         return signature != null && MessageDigest.isEqual(expected.toByteArray(), signature.toByteArray())
     }
 
-    private fun sign(key: String, vararg parts: ByteArray): String {
+    fun sign(key: String, vararg parts: ByteArray): String = digest(key, *parts).toHex()
+
+    fun digest(key: String, vararg parts: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key.toByteArray(), "HmacSHA256")) }
         for (part in parts) {
             mac.update(ByteBuffer.allocate(8).putLong(part.size.toLong()).array())
             mac.update(part)
         }
-        return mac.doFinal().toHex()
+        return mac.doFinal()
     }
 
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.US, it) }

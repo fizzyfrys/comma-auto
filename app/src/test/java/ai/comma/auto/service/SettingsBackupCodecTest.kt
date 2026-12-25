@@ -139,6 +139,19 @@ class SettingsBackupCodecTest {
     }
 
     @Test
+    fun bluetoothIsKeptAndLeavesTheVideoChoiceAlone() {
+        val original = CommaSettings(connectivityMode = ConnectivityMode.BLUETOOTH)
+        assertTrue(original.statsOnly)
+        val json = SettingsBackupCodec.exportJson(original, emptyList(), null, null, emptyList())
+        val restored = SettingsBackupCodec.importJson(json)!!.settings
+        assertEquals(ConnectivityMode.BLUETOOTH, restored.connectivityMode)
+        assertFalse(restored.telemetryOnly)
+        // What an older app does with a way it does not know
+        val unknown = json.replace("BLUETOOTH", "SOMETHING_NEWER")
+        assertEquals(ConnectivityMode.AUTO_LAN, SettingsBackupCodec.importJson(unknown)!!.settings.connectivityMode)
+    }
+
+    @Test
     fun passwordsStayOutOfTheDiagnosticsReport() {
         val settings = CommaSettings(wifiDirectPassphrase = "secret-direct", commaApPassphrase = "secret-ap", accessKey = "SECRETKEY")
         val report = DiagnosticsBundleBuilder.buildReport(

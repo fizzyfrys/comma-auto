@@ -2,6 +2,7 @@ package ai.comma.auto.car
 
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.model.ConnectionPhase
+import ai.comma.auto.model.ConnectivityMode
 import androidx.car.app.Screen
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.PaneTemplate
@@ -57,6 +58,9 @@ class CommaCarScreenTest {
         orchestrator.setStatsOnly(true)
         val withoutVideo = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
         assertEquals(listOf("Reconnect", "Show video"), withoutVideo.pane.actions.map { it.title.toString() })
+        orchestrator.updateSettings { it.copy(telemetryOnly = false, connectivityMode = ConnectivityMode.BLUETOOTH) }
+        val bluetooth = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
+        assertEquals("there is no video to show", listOf("Reconnect"), bluetooth.pane.actions.map { it.title.toString() })
         assertEquals("the same screen to Android Auto", status.pane.rows.map { it.title.toString() }, withoutVideo.pane.rows.map { it.title.toString() })
     }
 

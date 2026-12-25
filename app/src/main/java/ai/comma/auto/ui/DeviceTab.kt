@@ -52,6 +52,7 @@ internal class DeviceTab(shell: PhoneShell) {
             orchestrator.connectProblem == ConnectProblem.ACCESS_KEY -> activity.getString(R.string.device_found_needs_key)
             snap.phase == ConnectionPhase.DISCOVERING || snap.phase == ConnectionPhase.CONNECTING ->
                 activity.getString(R.string.device_searching)
+            snap.overBluetooth && snap.phase == ConnectionPhase.CONNECTED -> activity.getString(R.string.device_over_bt)
             else -> activity.getString(R.string.device_no_address)
         },
     )

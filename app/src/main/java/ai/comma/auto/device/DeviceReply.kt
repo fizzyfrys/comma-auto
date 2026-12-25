@@ -41,9 +41,9 @@ internal class DeviceReply(text: String) {
     val streamerMessage: String? get() = section("output").ifEmpty { section("status") }
         .lastOrNull { line -> line.isNotBlank() && SECRETS.none { line.startsWith(it) } }?.take(300)
 
-    /** What the script printed about switching the cable, without the line that only repeats the choice. */
+    /** What the script printed about switching the cable, without the lines that only repeat a choice. */
     val cableNotes: String?
-        get() = section("output").filter { it.isNotBlank() && !it.startsWith("USB cable: ") }.joinToString("\n").take(1000).ifEmpty { null }
+        get() = section("output").filter { it.isNotBlank() && !it.startsWith("USB cable: ") && !it.startsWith("Bluetooth: ") }.joinToString("\n").take(1000).ifEmpty { null }
 
     val accessKey: AccessKey?
         get() = section("output").firstNotNullOfOrNull { ACCESS_KEY.matchEntire(it) }

@@ -104,7 +104,7 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
         captureControls.isVisible = !welcome || snap.isRecording
 
         val status = currentStatus()
-        val statsOnly = settings.telemetryOnly && snap.canCapture
+        val statsOnly = settings.statsOnly && snap.canCapture
         txtStatus.setTextIfChanged(
             if (statsOnly) activity.getString(R.string.drive_stats_only_fmt, status.line(activity)) else status.line(activity),
         )
@@ -201,6 +201,9 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
 
     private fun linkLine(snap: OpenpilotUiSnapshot): String {
         if (!snap.isConnected) return currentStatus().line(activity)
+        if (snap.overBluetooth) {
+            return activity.getString(R.string.connect_by_bt) + " · " + activity.getString(R.string.stats_only_rate_fmt, snap.telemetryFps)
+        }
         val delay = if (snap.linkStats.rttMs >= 0) {
             activity.getString(R.string.link_rtt_fmt, snap.linkStats.rttMs)
         } else {

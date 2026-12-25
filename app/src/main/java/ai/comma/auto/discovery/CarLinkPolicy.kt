@@ -84,7 +84,7 @@ object CarLinkPolicy {
     fun decide(now: LinkInputs): LinkPlan {
         val join = now.mode == ConnectivityMode.COMMA_AP_SCOPED
         return when {
-            now.mode == ConnectivityMode.AUTO_LAN -> no(LinkReason.MODE_OFF)
+            !now.mode.isDirectLink -> no(LinkReason.MODE_OFF)
             join && now.sdk < Build.VERSION_CODES.TIRAMISU -> no(LinkReason.ANDROID_TOO_OLD)
             !now.configured || (join && !now.approved && !now.setup) -> no(LinkReason.NOT_SET_UP)
             !now.permissionGranted -> no(LinkReason.NEEDS_PERMISSION)

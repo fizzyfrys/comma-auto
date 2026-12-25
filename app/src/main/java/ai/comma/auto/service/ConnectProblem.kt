@@ -7,4 +7,8 @@ enum class ConnectProblem {
 
     /** Nothing streams at the address, which is normal while the comma is parked. */
     NO_ANSWER,
+
+    /** This phone's Bluetooth is off. The app never turns it on itself. */
+    BLUETOOTH_OFF,
+    BLUETOOTH_PERMISSION,
 }
