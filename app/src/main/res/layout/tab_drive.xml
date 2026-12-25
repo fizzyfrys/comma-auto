@@ -225,6 +225,9 @@
                 style="@style/Text.CommaAuto.Body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
                 android:text="@string/drive_trip_summary_idle" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

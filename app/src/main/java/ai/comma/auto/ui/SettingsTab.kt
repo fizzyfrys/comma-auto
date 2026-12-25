@@ -123,10 +123,15 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
 
         btnStyle.setOnClickListener {
             val current = orchestrator.currentSettings().matchingPreset()
-            activity.showChoices(R.string.label_style, HudPreset.entries, current, { activity.getString(it.labelRes) }) {
-                orchestrator.applyPreset(it)
+            val hasCustom = current == null || orchestrator.settingsRepo.customStyle() != null
+            val styles = if (hasCustom) HudPreset.entries + null else HudPreset.entries
+            activity.showChoices(R.string.label_style, styles, current, { activity.getString(it?.labelRes ?: R.string.style_custom) }) {
+                if (it == null) orchestrator.applyCustomStyle() else orchestrator.applyPreset(it)
                 shell.refresh()
             }
+        }
+        activity.findViewById<View>(R.id.btnTestSound).setOnClickListener {
+            activity.toast(if (orchestrator.playTestSound()) R.string.msg_test_sound else R.string.msg_test_sound_off)
         }
         btnCamera.setOnClickListener { activity.showCameraChoices(orchestrator) { shell.refresh() } }
         activity.findViewById<View>(R.id.btnHudSections).setOnClickListener { showHudSectionsDialog() }

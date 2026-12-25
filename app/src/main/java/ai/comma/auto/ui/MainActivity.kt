@@ -44,7 +44,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var btnMore: View
     private lateinit var preview: PreviewCard
-    private lateinit var destinations: Destinations
     private lateinit var driveTab: DriveTab
     private lateinit var libraryTab: LibraryTab
     private lateinit var deviceTab: DeviceTab
@@ -56,8 +55,8 @@ class MainActivity : AppCompatActivity() {
     private var lastTitleTapMs = 0L
     private var autoOpenedLiveSession = false
 
-    /** A scanned key or shared place still waiting for an answer, so that turning the phone does not lose it. */
-    private var pendingLink: Array<String>? = null
+    /** A scanned key still waiting for an answer, so that turning the phone does not lose it. */
+    private var pendingLink: String? = null
     private var openDialog: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,8 +69,7 @@ class MainActivity : AppCompatActivity() {
         padForSystemBars(findViewById(R.id.mainRoot), bottomBar = bottomNav)
 
         preview = PreviewCard(shell)
-        destinations = Destinations(shell)
-        driveTab = DriveTab(shell, destinations)
+        driveTab = DriveTab(shell)
         libraryTab = LibraryTab(shell)
         deviceTab = DeviceTab(shell)
         settingsTab = SettingsTab(shell, onSectionChanged = ::showSelectedTab)
@@ -94,9 +92,7 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString(STATE_SECTION)?.let { settingsTab.open(SettingsTab.Section.valueOf(it)) }
         bottomNav.selectedItemId = savedInstanceState?.getInt(STATE_TAB) ?: currentTab
         showSelectedTab()
-        savedInstanceState?.getStringArray(STATE_LINK)?.let { link ->
-            if (link[0] == LINK_PAIR) confirmPairing(Uri.parse(link[1])) else openSharedPlace(link[1], link[2])
-        }
+        savedInstanceState?.getString(STATE_LINK)?.let { confirmPairing(Uri.parse(it)) }
         handleIncomingIntent(intent)
     }
 
@@ -109,7 +105,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, currentTab)
         outState.putBoolean(STATE_LIVE_OPENED, autoOpenedLiveSession)
-        outState.putStringArray(STATE_LINK, pendingLink)
+        outState.putString(STATE_LINK, pendingLink)
         outState.putString(STATE_SECTION, settingsTab.openSection?.name)
     }
 
@@ -227,24 +223,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent) {
-        val raw = when (intent.action) {
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_VIEW -> intent.data?.toString()
-            else -> null
-        } ?: return
+        if (intent.action != Intent.ACTION_VIEW) return
         intent.action = null
         pendingLink = null
-        intent.data?.takeIf { it.scheme == "commaauto" }?.let {
-            confirmPairing(it)
-            return
-        }
-        val name = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { getString(R.string.dest_name_shared) }
-        openSharedPlace(raw, name)
-    }
-
-    private fun openSharedPlace(raw: String, name: String) {
-        pendingLink = arrayOf(LINK_PLACE, raw, name)
-        destinations.handleShared(raw, fallbackName = name) { pendingLink = null }
+        intent.data?.takeIf { it.scheme == "commaauto" }?.let(::confirmPairing)
     }
 
     /** Any app or web page can open this link, so nothing changes until the user agrees. */
@@ -254,7 +236,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.pair_invalid, Toast.LENGTH_LONG).show()
             return
         }
-        pendingLink = arrayOf(LINK_PAIR, uri.toString())
+        pendingLink = uri.toString()
         val canJoin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val message = getString(
             when {
@@ -287,8 +269,6 @@ class MainActivity : AppCompatActivity() {
         const val STATE_TAB = "tab"
         const val STATE_LINK = "link"
         const val STATE_LIVE_OPENED = "live_opened"
-        const val LINK_PAIR = "pair"
-        const val LINK_PLACE = "place"
         const val STATE_SECTION = "section"
         val TABS = listOf(
             R.id.nav_drive to R.id.tabDrive,

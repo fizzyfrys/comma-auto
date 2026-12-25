@@ -1378,6 +1378,8 @@ class OpenpilotUiState {
         actuatorsAccel = actuatorsAccel,
         madsEnabled = madsEnabled,
         madsActive = madsActive,
+        madsState = madsState,
+        madsAvailable = madsAvailable,
         fcw = fcw && enabled, // the planner predicts crashes while the driver drives too; openpilot warns only when engaged
         plannedSpeedKph = plannedSpeedKph,
         stockPlanSource = stockPlanSource,

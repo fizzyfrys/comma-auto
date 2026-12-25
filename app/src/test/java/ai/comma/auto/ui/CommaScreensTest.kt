@@ -359,4 +359,19 @@ class CommaScreensTest {
             R.id.btnNetworkOff, R.id.btnNetworkLogin, R.id.btnNetworkAuto, R.id.btnCable, R.id.btnAutostart, R.id.btnNextStep,
         )
     }
+
+    @Test
+    fun addressIsAskedForInPlace() {
+        orchestrator.updateSettings { it.copy(manualHost = "") }
+        val activity = openControls()
+        assertEquals("Enter address", activity.text(R.id.btnNextStep))
+        activity.view(R.id.btnNextStep).performClick()
+        val window = dialog()!!.window!!.decorView as android.view.ViewGroup
+        val views = ArrayList<View>().also { window.addFocusables(it, View.FOCUS_DOWN) }
+        views.filterIsInstance<android.widget.EditText>().single().setText(" 127.0.0.1 ")
+        confirm()
+        assertFalse(activity.isFinishing)
+        waitFor("address") { activity.text(R.id.txtStepAddress) == "Address: 127.0.0.1" }
+        assertEquals("a fixed address would block the cable", "", orchestrator.currentSettings().manualHost)
+    }
 }

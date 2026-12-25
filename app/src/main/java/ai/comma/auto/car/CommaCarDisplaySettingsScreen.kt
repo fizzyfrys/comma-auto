@@ -3,7 +3,6 @@ package ai.comma.auto.car
 import ai.comma.auto.R
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.ui.labelRes
-import ai.comma.auto.ui.matchingPreset
 import androidx.annotation.StringRes
 import androidx.car.app.CarContext
 import androidx.car.app.Screen

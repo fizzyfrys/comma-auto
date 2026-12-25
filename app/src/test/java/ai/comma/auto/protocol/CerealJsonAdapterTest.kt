@@ -488,4 +488,12 @@ class CerealJsonAdapterTest {
         assertEquals(11.0, state.snapshot().activeSpeedLimitMs!!, 1e-6)
         assertFalse(state.snapshot().speedLimitValid)
     }
+
+    @Test
+    fun pausedMadsReachesTheHud() {
+        val state = OpenpilotUiState()
+        CerealJsonAdapter().send(state, "selfdriveStateSP", """{"mads":{"state":"paused","enabled":true,"active":false,"available":true}}""")
+        assertTrue(state.snapshot().isMadsPaused)
+        assertTrue(state.snapshot().madsAvailable)
+    }
 }

@@ -33,6 +33,16 @@ class CommaCarSoundScreen(
                     .build(),
             )
             .addItem(
+                Row.Builder()
+                    .setTitle(carContext.getString(R.string.action_test_sound))
+                    .setOnClickListener(
+                        ParkedOnlyOnClickListener.create {
+                            carContext.carToast(if (orchestrator.playTestSound()) R.string.msg_test_sound else R.string.msg_test_sound_off)
+                        },
+                    )
+                    .build(),
+            )
+            .addItem(
                 carContext.toggleRow(R.string.switch_dashcam_loop, R.string.car_loop_text, settings.dashcamLoopBuffer) { on ->
                     orchestrator.updateSettings { it.copy(dashcamLoopBuffer = on) }
                     invalidate()
