@@ -205,10 +205,7 @@ class SafetyCueDetector {
         }
         prevOverspeed = overspeedNow
 
-        val hot = snap.maxTempC >= 85.0 ||
-            snap.thermalStatus.equals("red", ignoreCase = true) ||
-            snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (hot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
+        if (snap.isDeviceHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             cues.add(SafetyCue.THERMAL_WARN)
         }

@@ -515,6 +515,12 @@ data class OpenpilotUiSnapshot(
     val gearShifter: String = "",
     val cruiseEnabled: Boolean = false,
     val overrideLongitudinal: Boolean = false,
+    /** Why openpilot cannot be engaged now, or null if it can or the comma did not say. */
+    val notReadyReason: String? = null,
+    /** Which alert the comma shows, as "event/type". Empty when it does not say. */
+    val alertType: String = "",
+    /** The comma's own reason when openpilot, not the driver, ended the last engagement. */
+    val openpilotStopReason: String? = null,
     val curvature: Double = 0.0,
     val desiredCurvature: Double = 0.0,
     val lateralControlKind: String = "",
@@ -626,13 +632,13 @@ data class OpenpilotUiSnapshot(
             !isMadsLatOnly &&
             (longActive || !carControlSeen || experimentalMode || stockPlanSource == "e2e")
 
-    /** True when the end-to-end planner is choosing speed (always on in 1.0+). */
+    /** True when the end-to-end planner is choosing speed (always on where Experimental Mode is gone). */
     val autospeedActive: Boolean
         get() = (generation == OpenpilotGeneration.V1_AUTOSPEED && hasOpenpilotLong) ||
             experimentalMode ||
             stockPlanSource == "e2e"
 
-    /** Pre-1.0 per-drive Experimental Mode (drives the orange EXP styling). */
+    /** Experimental Mode where the comma still has a switch for it (drives the orange EXP styling). */
     val legacyExperimental: Boolean
         get() = generation == OpenpilotGeneration.LEGACY && experimentalMode
 
@@ -640,13 +646,17 @@ data class OpenpilotUiSnapshot(
         get() = status != EngagementStatus.DISENGAGED
 
     val isStopping: Boolean
-        get() = autospeedActive && isEngaged && shouldStop && !standstill
+        get() = hasOpenpilotLong && isEngaged && shouldStop && !standstill
 
     val isStopped: Boolean
         get() = isEngaged && standstill
 
     val speedConv: Double
         get() = if (isMetric) MS_TO_KPH else MS_TO_MPH
+
+    /** Distance to a car ahead in the chosen unit; feet in steps of 5, so that the number does not flicker. */
+    fun leadDistanceText(meters: Double): String =
+        if (isMetric) "${meters.roundToInt()} m" else "${(meters * METERS_TO_FEET / 5.0).roundToInt() * 5} ft"
 
     val effectiveAccelMs2: Double
         get() = when {
@@ -668,6 +678,23 @@ data class OpenpilotUiSnapshot(
             val finalMs = if (speedLimitFinalLastMs > 0.0) speedLimitFinalLastMs else limit
             return displaySpeed.roundToInt() > (finalMs * speedConv).roundToInt() + overspeedTolerance
         }
+
+    /** The wheel button ('+' or '-') sunnypilot waits for before it takes over a new limit, or null. */
+    val speedLimitConfirmButton: Char?
+        get() {
+            if (speedLimitAssistState != "preActive" || !isCruiseSet || speedLimitFinalLastMs <= 0.0) return null
+            // With PCM cruise or on a comma four, sunnypilot says in words what to do, which may be something else.
+            if (effectiveAlertSize != OpenpilotUiState.ALERT_SIZE_NONE) return null
+            val set = (if (isMetric) rawCruiseKph else rawCruiseKph * KM_TO_MILE).roundToInt()
+            val limit = (speedLimitFinalLastMs * speedConv).roundToInt()
+            return if (set < limit) '+' else if (set > limit) '-' else null
+        }
+
+    /** What the comma itself calls too hot. It works normally up to 96 °C. */
+    val isDeviceHot: Boolean
+        get() = thermalStatus.equals("red", ignoreCase = true) ||
+            thermalStatus.equals("danger", ignoreCase = true) ||
+            (thermalStatus.isBlank() && maxTempC >= 96.0)
 
     val lateralG: Double
         get() = latAccelGot / GRAVITY_MS2
@@ -892,6 +919,7 @@ data class OpenpilotUiSnapshot(
 
     companion object {
         private const val LANE_GUARD_FULL_SCALE = 0.4
+        private const val METERS_TO_FEET = 3.28084
         private val COMPASS_CARDINALS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
     }
 }
@@ -990,11 +1018,14 @@ class OpenpilotUiState {
 
     private var enabled: Boolean = false
     private var experimentalMode: Boolean = false
+    private var hasExperimentalSwitch: Boolean? = null
     private var alertText1: String = ""
     private var alertText2: String = ""
     private var alertSize: Int = ALERT_SIZE_NONE
     private var alertStatus: Int = ALERT_STATUS_NORMAL
     private var openpilotState: String = ""
+    private var alertType: String = ""
+    private var openpilotStopReason: String? = null
 
     private var pathX: DoubleArray = DoubleArray(0)
     private var pathY: DoubleArray = DoubleArray(0)
@@ -1104,6 +1135,7 @@ class OpenpilotUiState {
     private var speedLimitFinalLastMs: Double = 0.0
     private var speedLimitSource: String = "none"
     private var speedLimitAssistState: String = "disabled"
+    private var planSpeedLimitSeen: Boolean = false
     private var speedLimitMode: Int = SPEED_LIMIT_MODE_OFF
     private var speedLimitAheadValid: Boolean = false
     private var speedLimitAheadMs: Double = 0.0
@@ -1119,6 +1151,8 @@ class OpenpilotUiState {
     private var steeringTorque: Double = 0.0
     private var gearShifter: String = ""
     private var cruiseEnabled: Boolean = false
+    private var cruiseAvailable: Boolean? = null
+    private var notReadyReason: String? = null
     private var overrideLongitudinal: Boolean = false
     private var curvature: Double = 0.0
     private var desiredCurvature: Double = 0.0
@@ -1332,13 +1366,17 @@ class OpenpilotUiState {
         laneChangeDirection = laneChangeDirection,
         hudLayout = hudLayout,
         nightMode = nightMode,
-        generation = generation,
+        generation = when (hasExperimentalSwitch) {
+            true -> OpenpilotGeneration.LEGACY
+            false -> OpenpilotGeneration.V1_AUTOSPEED
+            null -> generation
+        },
         carControlSeen = carControlSeen,
         latActive = latActive,
         actuatorsAccel = actuatorsAccel,
         madsEnabled = madsEnabled,
         madsActive = madsActive,
-        fcw = fcw,
+        fcw = fcw && enabled, // the planner predicts crashes while the driver drives too; openpilot warns only when engaged
         plannedSpeedKph = plannedSpeedKph,
         stockPlanSource = stockPlanSource,
         dmIsActiveMode = dmIsActiveMode,
@@ -1382,6 +1420,9 @@ class OpenpilotUiState {
         gearShifter = gearShifter,
         cruiseEnabled = cruiseEnabled,
         overrideLongitudinal = overrideLongitudinal,
+        notReadyReason = if (cruiseAvailable == false && (notReadyReason == null || notReadyReason == NOT_READY)) "CRUISE OFF" else notReadyReason,
+        alertType = alertType,
+        openpilotStopReason = openpilotStopReason,
         curvature = curvature,
         desiredCurvature = desiredCurvature,
         lateralControlKind = lateralControlKind,
@@ -1599,11 +1640,14 @@ class OpenpilotUiState {
             vCruiseDeprecated = 0.0
             enabled = false
             experimentalMode = false
+            hasExperimentalSwitch = null
             alertText1 = ""
             alertText2 = ""
             alertSize = ALERT_SIZE_NONE
             alertStatus = ALERT_STATUS_NORMAL
             openpilotState = ""
+            alertType = ""
+            openpilotStopReason = null
             pathX = DoubleArray(0)
             pathY = DoubleArray(0)
             pathZ = DoubleArray(0)
@@ -1670,6 +1714,7 @@ class OpenpilotUiState {
             speedLimitFinalLastMs = 0.0
             speedLimitSource = "none"
             speedLimitAssistState = "disabled"
+            planSpeedLimitSeen = false
             speedLimitMode = SPEED_LIMIT_MODE_OFF
             speedLimitAheadValid = false
             speedLimitAheadMs = 0.0
@@ -1683,6 +1728,8 @@ class OpenpilotUiState {
             steeringTorque = 0.0
             gearShifter = ""
             cruiseEnabled = false
+            cruiseAvailable = null
+            notReadyReason = null
             overrideLongitudinal = false
             curvature = 0.0
             desiredCurvature = 0.0
@@ -1757,7 +1804,8 @@ class OpenpilotUiState {
 
     private fun updateEngagementStatusLocked() {
         status = when {
-            openpilotState == "preEnabled" || openpilotState == "overriding" || overrideLongitudinal ->
+            // The comma reports the gas pedal as an override even while nothing is engaged.
+            openpilotState == "preEnabled" || openpilotState == "overriding" || (overrideLongitudinal && (enabled || longActive)) ->
                 EngagementStatus.OVERRIDE
             enabled -> EngagementStatus.ENGAGED
             longActive && !latActive && !madsActive -> EngagementStatus.LONG_ONLY
@@ -1782,6 +1830,7 @@ class OpenpilotUiState {
         steeringTorque: Double = 0.0,
         gearShifter: String = "",
         cruiseEnabled: Boolean = false,
+        cruiseAvailable: Boolean? = null,
     ) {
         synchronized(lock) {
             this.leftBlinker = leftBlinker
@@ -1800,6 +1849,7 @@ class OpenpilotUiState {
             this.steeringTorque = steeringTorque
             if (gearShifter.isNotEmpty()) this.gearShifter = gearShifter
             this.cruiseEnabled = cruiseEnabled
+            this.cruiseAvailable = cruiseAvailable
             if (!this.vEgoClusterSeen && vEgoCluster != 0.0) {
                 this.vEgoClusterSeen = true
             }
@@ -1816,9 +1866,22 @@ class OpenpilotUiState {
         alertStatus: Int,
         openpilotState: String,
         personality: DrivingPersonality? = null,
+        alertType: String = "",
+        hasExperimentalSwitch: Boolean? = null,
     ) {
         synchronized(lock) {
             if (personality != null) this.personality = personality
+            if (hasExperimentalSwitch != null) this.hasExperimentalSwitch = hasExperimentalSwitch
+            if (enabled) {
+                openpilotStopReason = null
+            } else if (this.enabled) {
+                openpilotStopReason = when {
+                    alertType.endsWith("/immediateDisable") -> alertText2.ifBlank { alertText1 }
+                    this.openpilotState == "softDisabling" -> this.alertText2.ifBlank { this.alertText1 }
+                    else -> null
+                }
+            }
+            this.alertType = alertType
             this.enabled = enabled
             this.experimentalMode = experimentalMode
             this.alertText1 = alertText1
@@ -1853,8 +1916,9 @@ class OpenpilotUiState {
         }
     }
 
-    fun applyOnroadEvents(overrideLongitudinal: Boolean) {
+    fun applyOnroadEvents(overrideLongitudinal: Boolean, notReadyReason: String? = null) {
         synchronized(lock) {
+            this.notReadyReason = notReadyReason
             this.overrideLongitudinal = overrideLongitudinal
             updateEngagementStatusLocked()
             cachedSnapshot = null
@@ -2056,7 +2120,10 @@ class OpenpilotUiState {
             this.sunnypilotDetected = true
             this.vTargetKph = vTargetKph
             this.longitudinalPlanSource = source
-            if (speedLimitMs != null) this.speedLimitMs = speedLimitMs
+            if (speedLimitMs != null) {
+                this.speedLimitMs = speedLimitMs
+                planSpeedLimitSeen = true
+            }
             if (speedLimitLastMs != null) this.speedLimitLastMs = speedLimitLastMs
             if (speedLimitOffsetMs != null) this.speedLimitOffsetMs = speedLimitOffsetMs
             if (speedLimitValid != null) this.speedLimitValid = speedLimitValid
@@ -2145,7 +2212,8 @@ class OpenpilotUiState {
     fun applyCarStateSP(speedLimitMs: Double) {
         synchronized(lock) {
             this.sunnypilotDetected = true
-            if (speedLimitMs > 0.0 && (!this.speedLimitValid || this.speedLimitSource == "car" || this.speedLimitSource == "none")) {
+            // The plan already holds the car's sign when sunnypilot's settings allow it.
+            if (!planSpeedLimitSeen && speedLimitMs > 0.0 && (!this.speedLimitValid || this.speedLimitSource == "car" || this.speedLimitSource == "none")) {
                 this.speedLimitMs = speedLimitMs
                 this.speedLimitValid = true
                 this.speedLimitSource = "car"
@@ -2440,6 +2508,7 @@ class OpenpilotUiState {
         const val TRACE_HISTORY_LENGTH = 200
         const val GFORCE_HISTORY_LENGTH = 24
         const val RTT_HISTORY_LENGTH = 30
+        const val NOT_READY = "NOT READY"
         const val SPEED_LIMIT_MODE_OFF = 0
         const val SPEED_LIMIT_MODE_INFO = 1
         const val SPEED_LIMIT_MODE_WARNING = 2

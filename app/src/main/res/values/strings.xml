@@ -235,6 +235,7 @@
     <string name="label_generation">openpilot version</string>
     <string name="generation_v1">1.0 or newer</string>
     <string name="generation_legacy">0.9 to 0.11</string>
+    <string name="generation_help">Used only if the comma doesn\'t tell the app</string>
     <string name="label_sign">Speed limit sign</string>
     <string name="sign_auto">Automatic</string>
     <string name="sign_us">US</string>
@@ -342,6 +343,7 @@
     <string name="dash_wheel_angle">Wheel angle</string>
     <string name="dash_speed_control">Speed control</string>
     <string name="dash_stock">Stock</string>
+    <string name="dash_experimental">Experimental</string>
     <string name="dash_autospeed">Autospeed</string>
     <string name="dash_engaged">Engaged</string>
     <string name="dash_standby">Standby</string>

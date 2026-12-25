@@ -1146,6 +1146,7 @@ class CommaConnectionOrchestrator(
         }
         if (isDemo) return
 
+        if (eventDetector.commaBookmarked(snap, nowMs)) bookmarkMoment("Marked on the comma")
         val newEvents = eventDetector.evaluate(
             snap = snap,
             nowMs = nowMs,
@@ -1449,7 +1450,6 @@ class CommaConnectionOrchestrator(
         if (!activeSettings.demoMode && (activeSettings.statsOnly || !apiClient.canSwitchCamera)) return
 
         val desired = when {
-            snap.legacyExperimental -> CameraStreamType.WIDE_ROAD
             snap.vEgo < WIDE_CAM_MAX_SPEED_MS -> CameraStreamType.WIDE_ROAD
             snap.vEgo > ROAD_CAM_MIN_SPEED_MS -> CameraStreamType.ROAD
             else -> snap.streamType
