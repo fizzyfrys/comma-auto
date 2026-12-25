@@ -79,7 +79,7 @@ The key gives full access to your comma. If you lose the phone, remove the key f
 
 ## 3. Put the phone and comma on the same network
 
-**Easiest: let the app guide you.** On the **Device** tab, tap **How to connect** and then **Help me choose**. It asks three short questions, recommends one way, and shows one step at a time. [All ways compared](LOW_DATA_CONNECTIVITY.md), including a USB cable and why Bluetooth isn't one of them.
+**Easiest: let the app guide you.** On the **Device** tab, tap **How to connect** and then **Help me choose**. It asks three short questions, recommends one way, and shows one step at a time. [All ways compared](LOW_DATA_CONNECTIVITY.md), including a USB cable and Bluetooth.
 
 To do the most common way by hand: turn on your phone's **hotspot** (5 GHz if offered) and join it from the comma's Wi-Fi settings. This works for both wired and wireless Android Auto, on phones that can use both at once.
 
@@ -145,6 +145,36 @@ python3 /tmp/commaauto_stream.py cable on
 ```
 
 Then plug the phone into the comma's **spare** USB port and turn on **USB tethering** in the phone's hotspot settings. The script blocks the comma's uploads over the cable, so they can't use your mobile data. **After a reboot of the comma, plug the phone in only once streaming is ready.** [How it works and how to stop it](LOW_DATA_CONNECTIVITY.md#usb-cable).
+
+### Get stats over Bluetooth
+
+> Experimental: tested only with a simulated radio, never on a real comma. Do the parked test below before you drive with it.
+
+Bluetooth carries **stats only, never video**. It works with wired and wireless Android Auto and with the phone alone, and needs no hotspot. You need Android 12 or newer, and a comma version that [has Bluetooth](#which-versions-work). Release versions of sunnypilot and all openpilot versions don't have it.
+
+With the car **off**, streaming [set up](#2-start-streaming-on-the-comma) and the newest script on the comma:
+
+1. If your version has a **Bluetooth** switch in the comma's settings, turn it **off**. sunnypilot's own Bluetooth and this one can't share the radio.
+2. Run this on the comma. It tries the radio for up to a minute, puts everything back, and only then turns the option on:
+
+   ```bash
+   python3 /tmp/commaauto_stream.py bluetooth on
+   ```
+
+3. In the app, choose **Bluetooth, stats only** under **How to connect**. Don't pair the comma in Android's Bluetooth settings.
+
+If the command refuses, it says why and changes nothing. Bluetooth runs only while the car is on and streaming is ready, so turn on [autostart](#2-start-streaming-on-the-comma) once the parked test went well. To stop, run `bluetooth off`. That works at any time.
+
+**Parked test.** Do it in this order, and stop at the first problem:
+
+1. With the car off, run `systemctl is-active btattach bluetooth` before and after `bluetooth on`. Both answers must be the same as before.
+2. Turn the car on, stay parked and connect the phone. Android must not ask to pair.
+3. Leave it running for 30 minutes. If openpilot shows any new warning, such as a sensor problem, lagging or a process error, run `bluetooth off` and don't use it on the road.
+4. Play music and make a call over Android Auto. If either stutters more than without Bluetooth, turn it off.
+5. Walk away with the phone. The app must say within a few seconds that the data stopped.
+6. Turn the car off, wait half a minute, and run the command from number 1 again.
+
+[How it works](LOW_DATA_CONNECTIVITY.md#bluetooth).
 
 ## 4. Show the app in Android Auto
 
@@ -228,6 +258,7 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 | Data but no picture | Is **Stats only, no video** on, on the **Device** tab? Then that is why. Otherwise, turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |
 | "Direct link turned off" | Android Auto stopped soon after the direct link started, so the app went back to **Same Wi-Fi**. If you unplugged the phone yourself, choose the link again. |
 | The USB cable doesn't connect | Is USB tethering on, and did you run `cable on` on the comma? Unplug the cable and plug it in again. `/tmp/commaauto_stream.log` on the comma lists problems with it. |
+| Bluetooth finds nothing | Is the car on, is streaming ready, and did you run `bluetooth on`? Only one phone can connect at a time. `/tmp/commaauto_stream.log` on the comma lists problems with it. |
 | The direct link doesn't start | The **Device** tab says why, under **How to connect**. Usually the phone's Wi-Fi is in use. |
 | The phone can't find or join the comma's network | It is on only with the car, and until about 5 minutes after. Streaming must be running too: after a reboot of the comma, repeat step 2 or use autostart. With the car off, `network status` shows whether **Automatic network** is on. |
 | "Not set up on this phone, or Android has to ask again" | Android's question was declined, or came back, on two drives. While parked with the car on, open **Device → Set up the direct link** and tap **Connect**. |
@@ -252,24 +283,30 @@ To remove everything, connect to the comma as in step 2 and go through these in 
    ```
 
    This also deletes the copy of that network which openpilot saved on the comma, so do it before you delete any files.
-2. **If you turned autostart on,** run `python3 /data/commaauto_stream.py autostart off`. This also deletes the script in `/data`.
-3. **To remove the access key and every permission** (driver camera, microphone, private network, USB cable), run:
+2. **If you ever used Bluetooth,** run `python3 /tmp/commaauto_stream.py bluetooth off`. If the script has something left to tidy up, it does that now, so run it before you delete any files.
+3. **If you turned autostart on,** run `python3 /data/commaauto_stream.py autostart off`. This also deletes the script in `/data`.
+4. **To remove the access key and every permission** (driver camera, microphone, private network, USB cable, Bluetooth), run:
 
    ```bash
-   rm -f /data/commaauto.key /data/commaauto.key.allowed /data/commaauto.key.network /data/commaauto.key.network-auto /data/commaauto.key.cable
+   rm -f /data/commaauto.key /data/commaauto.key.allowed /data/commaauto.key.network /data/commaauto.key.network-auto /data/commaauto.key.cable /data/commaauto.key.bluetooth /data/commaauto.key.bluetooth-found
    ```
 
-   The private network's name and password are in `/data/commaauto.key.network`. Whether it may come on by itself is in `/data/commaauto.key.network-auto`, and whether phones may use the USB cable in `/data/commaauto.key.cable`.
-4. Reboot the comma. In the app, set **How to connect** to **Same Wi-Fi**.
+   The private network's name and password are in `/data/commaauto.key.network`. Whether it may come on by itself is in `/data/commaauto.key.network-auto`, and whether phones may use the USB cable in `/data/commaauto.key.cable`. Whether stats may go over Bluetooth is in `/data/commaauto.key.bluetooth`. `/data/commaauto.key.bluetooth-found` exists only while Bluetooth is in use, and holds how the radio was before.
+5. Reboot the comma. In the app, set **How to connect** to **Same Wi-Fi**.
 
 ## Which versions work
 
 Checked against the source code of these branches on 22 December 2026. That confirms the script can load the streaming service with the limits above, not that each version was run on a comma.
 
-| | Streaming | [Private network](#connect-without-the-phones-hotspot) |
-|---|---|---|
-| openpilot | `release3`, `release-tizi`, `release-mici`, `nightly`, `master` | All but `release3` and `master` |
-| sunnypilot | `release-tizi`, `release-mici`, `staging`, `dev`, `master` | All |
+| | Streaming | [Private network](#connect-without-the-phones-hotspot) | [Bluetooth stats](#get-stats-over-bluetooth) |
+|---|---|---|---|
+| openpilot | `release3`, `release-tizi`, `release-mici`, `nightly`, `master` | All but `release3` and `master` | None |
+| sunnypilot | `release-tizi`, `release-mici`, `staging`, `dev`, `master` | All | `staging`, `dev`, `master` |
+| [mvl-boston/openpilot](https://github.com/mvl-boston/openpilot) | `sp-honda-202607`, `sp-honda-dev-202608`, `0111-op-honda`, `0112-op-honda`, `op-honda-100` | All | `sp-honda-dev-202608` |
+
+The mvl-boston branches load with the script in our software check. None of them was tried on a comma.
+
+Bluetooth depends on the comma's system, which comes with the openpilot or sunnypilot version. `bluetooth on` checks it for you.
 
 ## Keep the same signature between builds
 
