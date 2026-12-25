@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Encodes live HUD frames rendered by [OpenpilotCanvasRenderer] directly into local H.264 MP4 clips
  * via [MediaCodec] + [MediaMuxer], with zero screen-capture permission prompts.
+ * An MP4 can only be played once it is closed, so a long recording becomes several files of [SEGMENT_MS].
  */
 class HudVideoRecorder(
     private val clipStore: ClipStore,
@@ -34,6 +35,7 @@ class HudVideoRecorder(
     private val showBadgesProvider: () -> Boolean,
     private val onStateChanged: (recording: Boolean, durationSec: Int) -> Unit,
     private val onLog: (String) -> Unit,
+    private val storageLimitBytes: () -> Long,
     private val onFailed: () -> Unit = {},
 ) {
     private val renderer = OpenpilotCanvasRenderer()
@@ -41,6 +43,7 @@ class HudVideoRecorder(
     private val stateLock = Any()
     private val pendingEventCount = AtomicInteger(0)
     private val pendingAutoStar = AtomicBoolean(false)
+    private val pendingUserStar = AtomicBoolean(false)
 
     private var recordJob: Job? = null
     private var stopping: Boolean = false
@@ -50,6 +53,10 @@ class HudVideoRecorder(
     private var activeFile: File? = null
     @Volatile
     private var activeStartedAtMs: Long = 0L
+    @Volatile
+    private var segmentStartedAtMs: Long = 0L
+    @Volatile
+    private var lastClip: RecordedClip? = null
     private var activeDeviceName: String = "comma"
     @Volatile
     private var activeRoadName: String = ""
@@ -60,17 +67,22 @@ class HudVideoRecorder(
 
     fun activeClipId(): String? = if (recording.get()) activeId.takeIf { it.isNotEmpty() } else null
 
+    /** Seconds into the file of [activeClipId]. */
     fun activeElapsedSec(): Int {
-        val started = activeStartedAtMs
+        val started = segmentStartedAtMs
         if (!recording.get() || started <= 0L) return 0
-        return ((System.currentTimeMillis() - started) / 1000L).toInt().coerceAtLeast(0)
+        return elapsedSecSince(started)
     }
 
-    fun noteClipEvent(autoStar: Boolean) {
+    private fun elapsedSecSince(startedAtMs: Long): Int =
+        ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(0)
+
+    /** A moment that the user marked counts as the user's own star, which the storage limit never deletes. */
+    fun noteClipEvent(autoStar: Boolean, byUser: Boolean = false) {
         if (!recording.get()) return
         pendingEventCount.incrementAndGet()
         if (autoStar) {
-            pendingAutoStar.set(true)
+            (if (byUser) pendingUserStar else pendingAutoStar).set(true)
         }
     }
 
@@ -79,23 +91,23 @@ class HudVideoRecorder(
         width: Int = DEFAULT_WIDTH,
         height: Int = DEFAULT_HEIGHT,
     ): Boolean = synchronized(stateLock) {
-        if (stopping || !recording.compareAndSet(false, true)) return@synchronized false
+        if (stopping || recording.get()) return@synchronized false
+        if (!clipStore.hasFreeSpace()) {
+            onLog("Not recording: this phone is almost full")
+            onFailed()
+            return@synchronized false
+        }
+        recording.set(true)
 
         val alignedW = (width / 16) * 16
         val alignedH = (height / 16) * 16
         activeWidth = alignedW.coerceAtLeast(640)
         activeHeight = alignedH.coerceAtLeast(368)
 
-        val now = System.currentTimeMillis()
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
-        val snap = snapshotProvider()
-        activeId = "comma_${stamp}_$now"
-        activeFile = clipStore.allocateClipFile(activeId)
-        activeStartedAtMs = now
-        activeDeviceName = snap.friendlyDeviceName.ifEmpty { "comma" }
-        activeRoadName = snap.roadName
-        pendingEventCount.set(0)
-        pendingAutoStar.set(false)
+        activeStartedAtMs = System.currentTimeMillis()
+        activeDeviceName = snapshotProvider().friendlyDeviceName.ifEmpty { "comma" }
+        lastClip = null
+        beginSegment()
 
         onStateChanged(true, 0)
         onLog("Recording started -> ${activeFile?.name}")
@@ -106,7 +118,20 @@ class HudVideoRecorder(
         true
     }
 
-    suspend fun stop(storageLimitBytes: Long): RecordedClip? = withContext(Dispatchers.IO) {
+    private fun beginSegment() = synchronized(stateLock) {
+        val now = System.currentTimeMillis()
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
+        activeId = "comma_${stamp}_$now"
+        activeFile = clipStore.allocateClipFile(activeId)
+        segmentStartedAtMs = now
+        activeRoadName = snapshotProvider().roadName
+        pendingEventCount.set(0)
+        pendingAutoStar.set(false)
+        pendingUserStar.set(false)
+    }
+
+    /** Returns the last file of the recording. */
+    suspend fun stop(): RecordedClip? = withContext(Dispatchers.IO) {
         val job = synchronized(stateLock) {
             if (stopping || !recording.getAndSet(false)) return@withContext null
             stopping = true
@@ -115,54 +140,9 @@ class HudVideoRecorder(
         try {
             job?.join()
 
-            val outFile: File?
-            val clipId: String
-            val startedAtMs: Long
-            val clipWidth: Int
-            val clipHeight: Int
-            val deviceName: String
-            val roadName: String
-            synchronized(stateLock) {
-                outFile = activeFile
-                clipId = activeId
-                startedAtMs = activeStartedAtMs
-                clipWidth = activeWidth
-                clipHeight = activeHeight
-                deviceName = activeDeviceName
-                roadName = activeRoadName
-            }
-
-            val elapsed = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
             onStateChanged(false, 0)
-
-            if (outFile == null || !outFile.exists() || outFile.length() < 1024L) {
-                runCatching { outFile?.delete() }
-                onLog("Recording stopped (no frames encoded)")
-                return@withContext null
-            }
-
-            val clip = clipStore.saveMetadata(
-                RecordedClip(
-                    id = clipId,
-                    filePath = outFile.absolutePath,
-                    fileName = outFile.name,
-                    createdAtMs = startedAtMs,
-                    durationSec = elapsed,
-                    sizeBytes = outFile.length(),
-                    width = clipWidth,
-                    height = clipHeight,
-                    deviceName = deviceName,
-                    starred = pendingAutoStar.get(),
-                    roadName = roadName,
-                    eventCount = pendingEventCount.get(),
-                ),
-            )
-            val pruned = clipStore.enforceStorageLimit(storageLimitBytes)
-            if (pruned > 0) {
-                onLog("Pruned $pruned old recording(s) to stay within quota")
-            }
-            onLog("Saved clip ${clip.fileName} (${clip.durationSec}s)")
-            clip
+            if (lastClip == null) onLog("Recording stopped (no frames encoded)")
+            lastClip
         } finally {
             synchronized(stateLock) {
                 stopping = false
@@ -170,8 +150,45 @@ class HudVideoRecorder(
         }
     }
 
-    private suspend fun kotlinx.coroutines.CoroutineScope.encodeLoop() {
-        val outFile = activeFile ?: return
+    /** Lists the finished file, so that nothing that happens later can lose it. */
+    private fun saveSegment(outFile: File) {
+        val clip = clipStore.saveMetadata(
+            RecordedClip(
+                id = activeId,
+                filePath = outFile.absolutePath,
+                fileName = outFile.name,
+                createdAtMs = segmentStartedAtMs,
+                durationSec = elapsedSecSince(segmentStartedAtMs).coerceAtLeast(1),
+                sizeBytes = outFile.length(),
+                width = activeWidth,
+                height = activeHeight,
+                deviceName = activeDeviceName,
+                starred = pendingUserStar.get(),
+                roadName = activeRoadName,
+                eventCount = pendingEventCount.get(),
+                autoStarred = pendingAutoStar.get(),
+            ),
+        )
+        lastClip = clip
+        onLog("Saved clip ${clip.fileName} (${clip.durationSec}s)")
+        val pruned = clipStore.enforceStorageLimit(storageLimitBytes(), justSavedId = clip.id)
+        if (pruned > 0) {
+            onLog("Pruned $pruned old recording(s) to stay within quota")
+        }
+    }
+
+    private suspend fun CoroutineScope.encodeLoop() {
+        while (encodeSegment() && isActive && recording.get() && clipStore.hasFreeSpace()) beginSegment()
+        if (recording.getAndSet(false)) { // nobody asked it to stop
+            if (!clipStore.hasFreeSpace()) onLog("Recording stopped: this phone is almost full")
+            onFailed()
+            onStateChanged(false, 0)
+        }
+    }
+
+    /** Encodes one file. Returns false when recording cannot go on; what can be played is kept either way. */
+    private suspend fun CoroutineScope.encodeSegment(): Boolean {
+        val outFile = activeFile ?: return false
         var codec: MediaCodec? = null
         var inputSurface: Surface? = null
         var muxer: MediaMuxer? = null
@@ -179,6 +196,8 @@ class HudVideoRecorder(
         var trackIndex = -1
         var lastReportedSec = -1
         var failed = false
+        var playable = false
+        val segmentEndMs = SystemClock.elapsedRealtime() + SEGMENT_MS
 
         try {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, activeWidth, activeHeight).apply {
@@ -195,7 +214,7 @@ class HudVideoRecorder(
             muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val bufferInfo = MediaCodec.BufferInfo()
 
-            while (isActive && recording.get()) {
+            while (isActive && recording.get() && SystemClock.elapsedRealtime() < segmentEndMs) {
                 val frameStartMs = SystemClock.elapsedRealtime()
                 val snap = snapshotProvider()
                 if (activeRoadName.isEmpty() && snap.roadName.isNotEmpty()) {
@@ -223,10 +242,11 @@ class HudVideoRecorder(
                 muxerStarted = pair.first
                 trackIndex = pair.second
 
-                val sec = ((System.currentTimeMillis() - activeStartedAtMs) / 1000L).toInt().coerceAtLeast(0)
+                val sec = elapsedSecSince(activeStartedAtMs)
                 if (sec != lastReportedSec) {
                     lastReportedSec = sec
                     onStateChanged(true, sec)
+                    if (!clipStore.hasFreeSpace()) break
                 }
                 val elapsedMs = SystemClock.elapsedRealtime() - frameStartMs
                 delay((FRAME_INTERVAL_MS - elapsedMs).coerceAtLeast(1L))
@@ -243,18 +263,17 @@ class HudVideoRecorder(
             runCatching { codec?.release() }
             runCatching { inputSurface?.release() }
             if (muxerStarted) {
-                runCatching { muxer?.stop() }
+                playable = runCatching { muxer?.stop() }.isSuccess
             }
             runCatching { muxer?.release() }
-            if (failed) {
-                val notifyStop = recording.getAndSet(false)
-                runCatching { outFile.delete() }
-                if (notifyStop) {
-                    onFailed()
-                    onStateChanged(false, 0)
-                }
-            }
         }
+        if (!playable || outFile.length() < 1024L) {
+            runCatching { outFile.delete() }
+            return false
+        }
+        return runCatching { saveSegment(outFile) }
+            .onFailure { onLog("Could not save the recording: ${it.message ?: it.javaClass.simpleName}") }
+            .isSuccess && !failed
     }
 
     private fun drainEncoder(
@@ -306,6 +325,7 @@ class HudVideoRecorder(
     companion object {
         const val DEFAULT_WIDTH = 1280
         const val DEFAULT_HEIGHT = 720
+        private const val SEGMENT_MS = 5L * 60L * 1000L
         private const val TARGET_FPS = 20
         private const val FRAME_INTERVAL_MS = 50L
         private const val BITRATE_BPS = 4_000_000

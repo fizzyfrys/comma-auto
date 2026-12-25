@@ -105,6 +105,8 @@ class WebRtcStatsParser {
 }
 
 interface WebRtcListener {
+    /** Asked for every frame. When this returns true the costly conversion to a picture is left out. */
+    fun skipVideoFrame(): Boolean
     fun onVideoBitmap(bitmap: Bitmap)
     fun onTelemetryMessage(message: String)
     fun onPeerConnectionState(state: PeerConnection.PeerConnectionState)
@@ -137,7 +139,7 @@ class WebRtcStreamClient(
     private var attachedVideoTrack: VideoTrack? = null
 
     private val videoSink = VideoSink { frame: VideoFrame ->
-        if (activeVideoGen != connectGeneration.get()) return@VideoSink
+        if (activeVideoGen != connectGeneration.get() || listener.skipVideoFrame()) return@VideoSink
         val bitmap = converter.convert(frame)
         if (bitmap != null && activeVideoGen == connectGeneration.get()) {
             listener.onVideoBitmap(bitmap)

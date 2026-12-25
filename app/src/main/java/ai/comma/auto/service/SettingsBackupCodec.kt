@@ -110,7 +110,7 @@ object SettingsBackupCodec {
                 lastKnownHost = sObj.optString("lastKnownHost", ""),
                 port = sObj.optInt("port", WebrtcdApiClient.DEFAULT_PORT).coerceIn(1, 65535),
                 autoDiscover = sObj.optBoolean("autoDiscover", true),
-                demoMode = sObj.optBoolean("demoMode", false),
+                demoMode = false,
                 isMetric = sObj.optBoolean("isMetric", false),
                 cameraMode = enumOrDefault(sObj.optString("cameraMode"), CameraMode.AUTO).withoutDriver(),
                 pathTheme = enumOrDefault(sObj.optString("pathTheme"), PathColorTheme.AUTOSPEED),
@@ -129,7 +129,8 @@ object SettingsBackupCodec {
                 hudSections = sections,
                 autoOpenLiveView = sObj.optBoolean("autoOpenLiveView", false),
                 autoRecordOnDrive = sObj.optBoolean("autoRecordOnDrive", false),
-                vehicleLocationEnabled = sObj.optBoolean("vehicleLocationEnabled", false),
+                // Turning this off deletes the parked spot and all routes, which a backup does not hold
+                vehicleLocationEnabled = current.vehicleLocationEnabled,
                 spokenNavGuidance = sObj.optBoolean("spokenNavGuidance", false),
                 recordingStorageLimitGb = sObj.optInt("recordingStorageLimitGb", 4).coerceIn(1, 64),
                 activePreset = enumOrDefault(sObj.optString("activePreset"), HudPreset.HIGHWAY),

@@ -387,6 +387,8 @@
     <string name="recordings_summary_fmt">%1$s · %2$.1f MB of %3$d GB</string>
     <string name="label_storage_limit">Storage limit</string>
     <string name="storage_limit_fmt">%1$d GB</string>
+    <string name="recordings_limit_note">At the limit, the oldest recordings are deleted first. ★ is your own star: never deleted. ☆ is set by the app: deleted last. Tap Star to keep one for good.</string>
+    <string name="recordings_stars_over_limit">Your own starred recordings (★) fill the storage limit. The app never deletes them, so each new recording is kept only until the next one is saved. Unstar or delete some, or raise the limit.</string>
     <string name="recordings_empty">No recordings yet. Tap Record on the Drive tab, in Live view or on the car screen.</string>
     <string name="recordings_empty_starred">No starred recordings yet. Tap Star to find one again quickly.</string>
     <string name="recordings_empty_events">No recordings with marks or events yet.</string>
@@ -396,6 +398,7 @@
     <string name="filter_events">With events</string>
     <string name="filter_snaps">Snapshots</string>
     <string name="clip_title_starred_fmt">★ %1$s</string>
+    <string name="clip_title_auto_starred_fmt">☆ %1$s</string>
     <string name="clip_title_events_fmt">%1$s · %2$s</string>
     <string name="clip_meta_fmt">%1$s · %2$d s · %3$.1f MB · %4$s (%5$dx%6$d)</string>
     <string name="snapshot_meta_fmt">%1$s · %2$d KB · %3$dx%4$d · %5$s</string>

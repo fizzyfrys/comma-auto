@@ -76,6 +76,30 @@ class DriveInsightsRepositoryTest {
     }
 
     @Test
+    fun aSavedTripThatContinuesStaysOneTripAndOneDrive() {
+        val app = RuntimeEnvironment.getApplication()
+        val repo = DriveInsightsRepository(app)
+        repo.clearAll()
+        val start = 1_735_689_600_000L
+        repo.recordLiveSample(vEgoMs = 20.0, engaged = true, dtSec = 4.0, nowMs = start)
+        val saved = repo.markSessionEnded(start + 1_000L, keepOpen = true)!!
+        assertEquals("kept if the app is killed now", listOf(saved), DriveInsightsRepository(app).listRecentTrips())
+
+        repo.recordLiveSample(vEgoMs = 20.0, engaged = true, dtSec = 4.0, nowMs = start + 60_000L)
+        repo.markSessionEnded(start + 180_000L)
+        val trip = repo.listRecentTrips().single()
+        assertEquals(saved.id, trip.id)
+        assertEquals(160.0, trip.distanceMeters, 1e-6)
+        assertEquals(start + 60_000L, trip.endedAtMs)
+        assertEquals(1, repo.summary(start).lifetimeDrives)
+
+        repo.recordLiveSample(vEgoMs = 20.0, engaged = true, dtSec = 4.0, nowMs = start + 200_000L)
+        repo.markSessionEnded(start + 210_000L)
+        assertEquals(2, repo.listRecentTrips().size)
+        assertEquals(2, repo.summary(start).lifetimeDrives)
+    }
+
+    @Test
     fun isoWeekKeyUsesWeekBasedYearAndCsvUsesUtcTimestamps() {
         val dec30_2024Utc = 1_735_516_800_000L // 2024-12-30T00:00:00Z (ISO week 2025-W01)
         val jan01_2025Utc = 1_735_689_600_000L // 2025-01-01T00:00:00Z (ISO week 2025-W01)

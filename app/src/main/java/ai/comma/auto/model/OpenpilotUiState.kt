@@ -1260,6 +1260,8 @@ class OpenpilotUiState {
         }
     }
 
+    fun hasFrameListeners(): Boolean = synchronized(lock) { frameListeners.isNotEmpty() }
+
     fun notifyVideoFrame() {
         val copy: List<() -> Unit>
         synchronized(lock) {

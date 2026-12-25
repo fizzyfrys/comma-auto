@@ -78,7 +78,27 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
-    fun restoringBackupWithLocationOffPurgesRoutes() {
+    fun videoIsOnlyConvertedWhileSomethingUsesIt() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        val screen = {}
+        assertFalse(orchestrator.isVideoWanted())
+        orchestrator.uiState.addFrameListener(screen)
+        assertTrue(orchestrator.isVideoWanted())
+        orchestrator.uiState.removeFrameListener(screen)
+        assertFalse(orchestrator.isVideoWanted())
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+        assertTrue(orchestrator.isVideoWanted())
+    }
+
+    @Test
+    fun aCommaThatStaysAwayIsSearchedForLessOften() {
+        assertTrue(CommaConnectionOrchestrator.isSweepDue(emptySearches = 4, sinceSweepMs = 10_000L))
+        assertFalse(CommaConnectionOrchestrator.isSweepDue(emptySearches = 5, sinceSweepMs = 10_000L))
+        assertTrue(CommaConnectionOrchestrator.isSweepDue(emptySearches = 500, sinceSweepMs = 60_000L))
+    }
+
+    @Test
+    fun restoringBackupWithLocationOffKeepsRoutes() {
         val orchestrator = demoOrchestrator()
         val backup = orchestrator.exportSettingsBackup() // location is off by default
         orchestrator.updateSettings { it.copy(vehicleLocationEnabled = true) }
@@ -88,6 +108,9 @@ class BackgroundWorkLifecycleTest {
         assertEquals(1, orchestrator.tripRouteStore.listRoutes().size)
 
         assertTrue(orchestrator.importSettingsBackup(backup))
+        assertEquals(1, orchestrator.tripRouteStore.listRoutes().size)
+        assertTrue(orchestrator.currentSettings().vehicleLocationEnabled)
+        orchestrator.updateSettings { it.copy(vehicleLocationEnabled = false) }
         assertTrue(orchestrator.tripRouteStore.listRoutes().isEmpty())
     }
 }
