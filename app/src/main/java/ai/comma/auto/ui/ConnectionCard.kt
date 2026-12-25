@@ -1,7 +1,6 @@
 package ai.comma.auto.ui
 
 import ai.comma.auto.R
-import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.CommaSettings
 import ai.comma.auto.service.SavedCommaHost
@@ -38,6 +37,7 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
     private val btnLinkSetup: View = activity.findViewById(R.id.btnLinkSetup)
     private val txtTopology: TextView = activity.findViewById(R.id.txtTopologySummary)
 
+    private val statsOnlyView: View = activity.findViewById(R.id.switchStatsOnly)
     private val statsOnly = SettingSwitch(activity.findViewById(R.id.switchStatsOnly)) {
         orchestrator.setStatsOnly(it)
         shell.refresh()
@@ -81,18 +81,20 @@ internal class ConnectionCard(private val shell: PhoneShell, private val onAddre
             editPort.setText(portText(settings.port))
             editAccessKey.setText(settings.accessKey)
         }
-        val direct = settings.connectivityMode != ConnectivityMode.AUTO_LAN
+        val direct = settings.connectivityMode.isDirectLink
         val way = ConnectWay.inUse(settings, GuideState.load(orchestrator.settingsRepo.connectGuide).way)
         btnConnectBy.showSetting(R.string.connect_by, activity.getString(way.label))
         txtConnectBy.setTextIfChanged(
             when {
                 direct -> orchestrator.linkStatus().describe(activity)
+                way == ConnectWay.BLUETOOTH -> activity.getString(R.string.connect_by_bt_help)
                 way == ConnectWay.USB_CABLE -> activity.getString(R.string.connect_by_usb_help)
                 else -> activity.getString(R.string.connect_by_wifi_help)
             },
         )
         btnLinkSetup.isVisible = direct
-        statsOnly.show(settings.telemetryOnly)
+        statsOnly.show(settings.statsOnly)
+        statsOnlyView.isEnabled = !settings.overBluetooth
         autoDiscover.show(settings.autoDiscover)
         fallback.show(settings.fallbackToSavedHosts)
         // Shown only while the comma allows it; the comma can withdraw it at any moment.

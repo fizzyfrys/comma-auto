@@ -19,10 +19,11 @@ class CommaCarStatusScreen(
 
     override fun onGetTemplate(): Template {
         val snap = orchestrator.uiState.snapshot()
-        val statsOnly = orchestrator.currentSettings().telemetryOnly
+        val settings = orchestrator.currentSettings()
+        val statsOnly = settings.statsOnly
         val unknown = carContext.getString(R.string.info_unknown)
         val device = snap.friendlyDeviceName.ifBlank { unknown }
-        val address = orchestrator.knownHost() ?: unknown
+        val address = if (settings.overBluetooth) carContext.getString(R.string.connect_by_bt) else orchestrator.knownHost() ?: unknown
         val software = if (snap.sunnypilotDetected) "sunnypilot · ${snap.activeDrivingModelLabel}" else snap.activeDrivingModelLabel
         val pane = Pane.Builder()
             .addRow(
@@ -55,20 +56,20 @@ class CommaCarStatusScreen(
                     }
                     .build(),
             )
-            .addAction(
-                Action.Builder()
-                    .setTitle(carContext.getString(if (statsOnly) R.string.car_show_video else R.string.stats_only))
-                    .setOnClickListener {
-                        orchestrator.setStatsOnly(!statsOnly)
-                        carContext.carToast(if (statsOnly) R.string.car_video_on else R.string.car_stats_on)
-                        screenManager.popToRoot()
-                    }
-                    .build(),
-            )
+            .apply { if (!settings.overBluetooth) addAction(videoAction(statsOnly)) }
             .build()
         return PaneTemplate.Builder(pane)
             .setHeaderAction(Action.BACK)
             .setTitle(carContext.getString(R.string.car_status))
             .build()
     }
+
+    private fun videoAction(statsOnly: Boolean): Action = Action.Builder()
+        .setTitle(carContext.getString(if (statsOnly) R.string.car_show_video else R.string.stats_only))
+        .setOnClickListener {
+            orchestrator.setStatsOnly(!statsOnly)
+            carContext.carToast(if (statsOnly) R.string.car_video_on else R.string.car_stats_on)
+            screenManager.popToRoot()
+        }
+        .build()
 }

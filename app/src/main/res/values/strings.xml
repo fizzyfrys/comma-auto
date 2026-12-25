@@ -59,6 +59,7 @@
     <string name="fgs_title_browser">Browser view is on</string>
     <string name="fgs_title_link">Direct link to your comma</string>
     <string name="fgs_text_link">Keeps the connection to your comma\'s private network</string>
+    <string name="fgs_text_bt">Keeps the Bluetooth connection to your comma</string>
     <string name="fgs_text_both">Watch at %1$s</string>
     <string name="fgs_text_rec">Saving the road view to this phone</string>
     <string name="fgs_action_stop_rec">Stop recording</string>
@@ -695,6 +696,8 @@
     <string name="connect_by_wifi_help">Both devices are on one Wi-Fi or on this phone\'s hotspot.</string>
     <string name="connect_by_usb">USB cable (experimental)</string>
     <string name="connect_by_usb_help">Plug this phone into the comma\'s spare USB port and turn on USB tethering in the phone\'s settings, each drive.</string>
+    <string name="connect_by_bt">Bluetooth, stats only (experimental)</string>
+    <string name="connect_by_bt_help">Stats arrive over Bluetooth. No video. The comma needs a version with Bluetooth.</string>
     <string name="link_setup">Set up the direct link</string>
     <string name="link_log_fmt">Direct link: %1$s</string>
     <string name="link_ready">On</string>
@@ -864,8 +867,8 @@
     <string name="guide_hotspot_no">I would rather not</string>
     <string name="guide_best_title">Best for you</string>
     <string name="guide_other_ways">Other ways</string>
-    <string name="guide_ways_text">Every way can show video or only stats. Experimental means built and tested in software, but not yet in a car.</string>
-    <string name="guide_bluetooth">Why no Bluetooth? openpilot and sunnypilot\'s release versions have it switched off, and no app can change that. Newer sunnypilot versions (master, staging and dev) include it. It could carry stats there, but never video, and this app does not support it yet.</string>
+    <string name="guide_ways_text">Every way can show video or only stats, except Bluetooth: that carries only stats. Experimental means built and tested in software, but not yet in a car.</string>
+    <string name="guide_bluetooth">Bluetooth carries stats, never video. Only some versions of sunnypilot have it: see the Bluetooth card.</string>
 
     <string name="way_choose">Set this up</string>
     <string name="way_continue">Continue setup</string>
@@ -891,6 +894,11 @@
     <string name="way_usb_good">wireless Android Auto, or the phone alone.</string>
     <string name="way_usb_needs">a USB data cable, the comma\'s spare USB port, and USB tethering turned on each drive. Some carriers block tethering.</string>
     <string name="way_usb_data">none while streaming is ready on the comma. Without it, the comma may use your mobile data over the cable.</string>
+    <string name="way_bt_what">The comma sends stats over Bluetooth. No Wi-Fi and no cable between them.</string>
+    <string name="way_bt_good">stats without a hotspot, with every kind of Android Auto or the phone alone.</string>
+    <string name="way_bt_needs">Android 12 or newer, and sunnypilot master, staging or dev, or mvl-boston sp-honda-dev-202608. Release versions of sunnypilot and all openpilot versions do not have it.</string>
+    <string name="way_bt_reason">This also fits you, but only if your comma runs one of the versions below.</string>
+    <string name="way_bt_android">Needs Android 12 or newer.</string>
 
     <string name="why_wifi">It is the simplest way, and works with every kind of Android Auto.</string>
     <string name="why_comma">It needs no hotspot, and nothing to switch on before a drive.</string>
@@ -929,10 +937,19 @@
     <string name="step_plug_text">Connect this phone to the comma\'s spare USB port. Leave the cable that goes to the car where it is.</string>
     <string name="step_tether">Turn on USB tethering</string>
     <string name="step_tether_text">It is in this phone\'s hotspot settings, and works only while the cable is plugged in. Android turns it off when you unplug, so repeat this each drive.</string>
+    <string name="step_bt">Turn on Bluetooth on the comma</string>
+    <string name="step_bt_text">With the car off, run the command from the installation guide on the comma. It says so if your version has no Bluetooth. If sunnypilot\'s own Bluetooth is on, turn it off first.\n\nDon\'t pair the comma in this phone\'s Bluetooth settings.</string>
+    <string name="step_bt_allow">Allow Bluetooth</string>
+    <string name="step_bt_allow_text">Turn on this phone\'s Bluetooth. Then tap the button and allow nearby devices. The app does not ask for your location.</string>
+    <string name="step_bt_allow_done">This phone\'s Bluetooth is on and allowed.</string>
+    <string name="action_bt_allow">Allow nearby devices</string>
+    <string name="bt_off">This phone\'s Bluetooth is off.</string>
+    <string name="bt_permission">Android did not allow Bluetooth. In the phone\'s settings, open the CommaAuto app and allow nearby devices.</string>
     <string name="step_check">Check the connection</string>
     <string name="check_looking">Looking for your comma…</string>
     <string name="check_works">It works! The picture and stats arrive from your comma.</string>
     <string name="check_works_stats">It works! Stats arrive from your comma. You chose to leave out the video.</string>
+    <string name="check_works_bt">It works! Stats arrive from your comma over Bluetooth.</string>
     <string name="check_no_picture">Stats arrive, but no picture yet. Wait a few seconds. If it stays away, turn the car off and on.</string>
     <string name="check_link_ready">This phone is set up. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.</string>
     <string name="check_link_ready_cable">This phone is set up for Android Auto over a cable. In the car, the link starts by itself once Android Auto is running and CommaAuto is open on the car screen.\n\nIt does not work with wireless Android Auto.</string>
@@ -946,5 +963,6 @@
     <string name="check_no_answer">Found the address, but nothing streams there. Is the car on, and was streaming started on the comma?</string>
     <string name="check_not_found_wifi">Can\'t find your comma. Is the car on, and is the comma connected to this phone\'s hotspot or the same Wi-Fi?</string>
     <string name="check_not_found_usb">Can\'t find your comma. Is the car on, is USB tethering on, and is the cable allowed on the comma? Unplug the cable and try once more.</string>
+    <string name="check_not_found_bt">Can\'t find your comma over Bluetooth. Is the car on, is streaming started, and did you turn on Bluetooth on the comma? Another phone may be connected to it.</string>
     <string name="check_demo">Demo mode is on. Look again to turn it off and search for your comma.</string>
 </resources>

@@ -119,7 +119,7 @@ class DirectLinkManager(
     /** Nothing left to do or to tidy up, so [tick] no longer has to be called. */
     val idle: Boolean
         get() = held == null && makers.values.all { it.idle } &&
-            (!wanted || host.config().mode == ConnectivityMode.AUTO_LAN) && clock() - stoppedAt >= LINGER_MS
+            (!wanted || !host.config().mode.isDirectLink) && clock() - stoppedAt >= LINGER_MS
 
     /** Call when starting to follow Android Auto and the network; what was known before may be out of date. */
     fun forgetCar() {
@@ -224,7 +224,7 @@ class DirectLinkManager(
         touchedAt = null
         val linked = held != null || clock() - releasedAt < BLAME_AFTER_MS
         val blame = dropped && linked && touched != null && clock() - touched < UNDO_MS && (wanted || clock() - stoppedAt < LINGER_MS)
-        if (blame && host.config().mode != ConnectivityMode.AUTO_LAN) {
+        if (blame && host.config().mode.isDirectLink) {
             test = WirelessTest.NONE
             release()
             host.wirelessTestPassed = false

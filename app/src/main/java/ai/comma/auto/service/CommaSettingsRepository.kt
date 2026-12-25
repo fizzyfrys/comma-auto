@@ -90,6 +90,11 @@ data class CommaSettings(
     val commaApPassphrase: String = "",
     val accessKey: String = "",
 ) {
+    val overBluetooth: Boolean get() = connectivityMode == ConnectivityMode.BLUETOOTH
+
+    /** What applies now. [telemetryOnly] is the user's own choice, which comes back after Bluetooth. */
+    val statsOnly: Boolean get() = telemetryOnly || overBluetooth
+
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
             activePreset = preset,

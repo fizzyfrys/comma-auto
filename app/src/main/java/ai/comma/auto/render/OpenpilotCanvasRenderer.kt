@@ -2165,8 +2165,8 @@ class OpenpilotCanvasRenderer {
     }
 
     private fun connectionTitle(snapshot: OpenpilotUiSnapshot): String = when (snapshot.phase) {
-        ConnectionPhase.DISCOVERING -> "Searching for comma on Wi-Fi…"
-        ConnectionPhase.CONNECTING -> "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
+        ConnectionPhase.DISCOVERING -> if (snapshot.overBluetooth) "Searching for comma over Bluetooth…" else "Searching for comma on Wi-Fi…"
+        ConnectionPhase.CONNECTING -> if (snapshot.overBluetooth) "Connecting to comma over Bluetooth…" else "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
         else -> "Waiting for openpilot stream…"
     }
 

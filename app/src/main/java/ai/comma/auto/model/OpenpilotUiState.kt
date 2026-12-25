@@ -48,12 +48,17 @@ enum class CameraMode(val displayName: String) {
 enum class ConnectivityMode(val displayName: String, val shortLabel: String) {
     AUTO_LAN("Auto LAN / Hotspot", "Auto LAN"),
     WIFI_DIRECT_AP("Wi-Fi Direct Virtual AP", "P2P AP"),
-    COMMA_AP_SCOPED("Comma's private network", "Comma network");
+    COMMA_AP_SCOPED("Comma's private network", "Comma network"),
+    BLUETOOTH("Bluetooth, stats only", "Bluetooth");
+
+    /** The app makes or joins a Wi-Fi network of its own for these. */
+    val isDirectLink: Boolean get() = this == WIFI_DIRECT_AP || this == COMMA_AP_SCOPED
 
     fun next(): ConnectivityMode = when (this) {
         AUTO_LAN -> WIFI_DIRECT_AP
         WIFI_DIRECT_AP -> COMMA_AP_SCOPED
         COMMA_AP_SCOPED -> AUTO_LAN
+        BLUETOOTH -> AUTO_LAN
     }
 }
 
@@ -481,6 +486,7 @@ data class OpenpilotUiSnapshot(
     val driverSide: DriverSide = DriverSide.LEFT,
     /** Only driving data is sent, so the HUD draws its own road instead of waiting for video. */
     val statsOnly: Boolean = false,
+    val overBluetooth: Boolean = false,
     val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
     val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
     val clockMode: ClockMode = ClockMode.HOUR_12,
@@ -1083,6 +1089,7 @@ class OpenpilotUiState {
     private var hudSize: HudSize = HudSize.NORMAL
     private var driverSide: DriverSide = DriverSide.LEFT
     private var statsOnly: Boolean = false
+    private var overBluetooth: Boolean = false
     private var speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO
     private var leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON
     private var clockMode: ClockMode = ClockMode.HOUR_12
@@ -1348,6 +1355,7 @@ class OpenpilotUiState {
         hudSize = hudSize,
         driverSide = driverSide,
         statsOnly = statsOnly,
+        overBluetooth = overBluetooth,
         speedLimitStyle = speedLimitStyle,
         leadIndicatorStyle = leadIndicatorStyle,
         clockMode = clockMode,
@@ -1521,6 +1529,7 @@ class OpenpilotUiState {
         hudSize: HudSize? = null,
         driverSide: DriverSide? = null,
         statsOnly: Boolean? = null,
+        overBluetooth: Boolean? = null,
     ) {
         synchronized(lock) {
             if (hudLayout != null) this.hudLayout = hudLayout
@@ -1531,6 +1540,7 @@ class OpenpilotUiState {
             if (hudSize != null) this.hudSize = hudSize
             if (driverSide != null) this.driverSide = driverSide
             if (statsOnly != null) this.statsOnly = statsOnly
+            if (overBluetooth != null) this.overBluetooth = overBluetooth
             if (speedLimitStyle != null) this.speedLimitStyle = speedLimitStyle
             if (leadIndicatorStyle != null) this.leadIndicatorStyle = leadIndicatorStyle
             if (clockMode != null) this.clockMode = clockMode

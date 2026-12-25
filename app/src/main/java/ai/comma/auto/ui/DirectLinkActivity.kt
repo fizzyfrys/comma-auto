@@ -202,7 +202,7 @@ class DirectLinkActivity : AppCompatActivity() {
     private fun refresh() {
         val settings = orchestrator.currentSettings()
         val status = orchestrator.linkStatus()
-        if (settings.connectivityMode == ConnectivityMode.AUTO_LAN) {
+        if (!settings.connectivityMode.isDirectLink) {
             finish() // turned off to protect Android Auto; the main screen explains it
             return
         }

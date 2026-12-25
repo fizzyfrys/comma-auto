@@ -5,6 +5,7 @@ import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.service.ConnectProblem
 import android.content.Context
+import android.os.Build
 import androidx.annotation.ColorRes
 import androidx.annotation.StringRes
 
@@ -46,11 +47,20 @@ internal fun driveStatus(snap: OpenpilotUiSnapshot, problem: ConnectProblem?): D
         DriveStatus(R.string.drive_needs_key, help = R.string.drive_needs_key_help, action = DriveAction.ENTER_KEY)
     problem == ConnectProblem.NO_ANSWER ->
         DriveStatus(R.string.drive_no_answer, help = R.string.drive_no_answer_help, action = DriveAction.CHECK_COMMA)
-    problem == ConnectProblem.NOT_FOUND ->
-        DriveStatus(R.string.drive_not_found, help = R.string.drive_not_found_help, action = DriveAction.TRY_AGAIN)
+    problem != null -> DriveStatus(
+        R.string.drive_not_found,
+        help = when (problem) {
+            ConnectProblem.BLUETOOTH_OFF -> R.string.bt_off
+            ConnectProblem.BLUETOOTH_PERMISSION ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) R.string.way_bt_android else R.string.bt_permission
+            else -> if (snap.overBluetooth) R.string.check_not_found_bt else R.string.drive_not_found_help
+        },
+        action = DriveAction.TRY_AGAIN,
+    )
     snap.phase == ConnectionPhase.CONNECTING && !snap.activeHost.isNullOrBlank() ->
         DriveStatus(R.string.drive_connecting_fmt, snap.activeHost)
     snap.phase == ConnectionPhase.DISCONNECTED ->
         DriveStatus(R.string.status_disconnected, action = DriveAction.TRY_AGAIN)
+    snap.overBluetooth -> DriveStatus(R.string.drive_searching)
     else -> DriveStatus(R.string.drive_searching, action = DriveAction.ENTER_ADDRESS)
 }

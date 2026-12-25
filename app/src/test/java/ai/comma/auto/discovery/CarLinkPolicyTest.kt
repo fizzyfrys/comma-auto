@@ -24,6 +24,7 @@ class CarLinkPolicyTest {
             // The default changes nothing, whatever the car does
             phone.copy(mode = ConnectivityMode.AUTO_LAN) to LinkReason.MODE_OFF,
             phone.copy(mode = ConnectivityMode.AUTO_LAN, setup = true) to LinkReason.MODE_OFF,
+            phone.copy(mode = ConnectivityMode.BLUETOOTH, setup = true) to LinkReason.MODE_OFF,
 
             // Wired
             phone to LinkKind.GROUP_5GHZ,
@@ -95,6 +96,7 @@ class CarLinkPolicyTest {
                 )
                 val kind = CarLinkPolicy.decide(inputs).kind
                 if (kind == LinkKind.NONE) continue
+                assertTrue("$inputs", mode.isDirectLink)
                 assertTrue("$inputs", projection == CarProjection.RUNNING && forMs > 0 || projection == CarProjection.NONE && setup)
                 if (kind == LinkKind.JOIN_COMMA) assertEquals("$inputs", WifiUse.FREE, wifi)
                 if (projection == CarProjection.RUNNING && wifi != WifiUse.FREE) {

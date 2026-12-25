@@ -37,6 +37,10 @@ internal enum class ConnectWay(
         ConnectivityMode.AUTO_LAN, R.string.connect_by_usb,
         R.string.way_usb_what, R.string.way_usb_good, R.string.way_usb_needs, R.string.way_usb_data,
     ),
+    BLUETOOTH(
+        ConnectivityMode.BLUETOOTH, R.string.connect_by_bt,
+        R.string.way_bt_what, R.string.way_bt_good, R.string.way_bt_needs, R.string.way_no_data,
+    ),
     ;
 
     /** Why this way can't work with that car or phone, or null. */
@@ -44,7 +48,8 @@ internal enum class ConnectWay(
     fun obstacle(car: AndroidAuto?, sdk: Int = Build.VERSION.SDK_INT): Int? = when {
         this == COMMA_NETWORK && sdk < Build.VERSION_CODES.TIRAMISU -> R.string.link_android_too_old
         this == COMMA_NETWORK && car == AndroidAuto.WIRELESS -> R.string.way_not_wireless
-        mode != ConnectivityMode.AUTO_LAN && car == AndroidAuto.NONE -> R.string.way_needs_android_auto
+        mode.isDirectLink && car == AndroidAuto.NONE -> R.string.way_needs_android_auto
+        this == BLUETOOTH && sdk < Build.VERSION_CODES.S -> R.string.way_bt_android
         this == USB_CABLE && car == AndroidAuto.CABLE -> R.string.way_port_taken
         else -> null
     }
@@ -77,6 +82,7 @@ internal enum class GuideAction(@StringRes val label: Int) {
     TETHER_SETTINGS(R.string.guide_open_hotspot),
     WIFI_SETTINGS(R.string.guide_open_wifi),
     DIRECT_LINK(R.string.link_setup),
+    ALLOW_BLUETOOTH(R.string.action_bt_allow),
 }
 
 /** One thing to do. */
@@ -95,6 +101,8 @@ internal enum class GuideStep(@StringRes val title: Int, @StringRes val text: In
     CABLE_ON(R.string.step_cable, R.string.step_cable_text, GuideAction.MANAGE_COMMA),
     PLUG_IN(R.string.step_plug, R.string.step_plug_text),
     TETHER(R.string.step_tether, R.string.step_tether_text, GuideAction.TETHER_SETTINGS),
+    BT_ON(R.string.step_bt, R.string.step_bt_text, GuideAction.INSTALL_GUIDE),
+    BT_ALLOW(R.string.step_bt_allow, R.string.step_bt_allow_text, GuideAction.ALLOW_BLUETOOTH),
     CAR_ON(R.string.step_car, R.string.step_car_text),
     CHECK(R.string.step_check, R.string.check_looking),
 }
@@ -116,6 +124,8 @@ internal fun ConnectWay.steps(car: AndroidAuto?): List<GuideStep> = when (this) 
         }
     ConnectWay.USB_CABLE ->
         listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.CABLE_ON, GuideStep.PLUG_IN, GuideStep.TETHER, GuideStep.CAR_ON, GuideStep.CHECK)
+    ConnectWay.BLUETOOTH ->
+        listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.BT_ON, GuideStep.CAR_ON, GuideStep.BT_ALLOW, GuideStep.CHECK)
 }
 
 internal enum class GuidePage { CAR, PICTURE, HOTSPOT, WAYS, STEPS }
@@ -131,6 +141,10 @@ internal data class GuideState(
 ) {
     val recommendation: Recommendation?
         get() = if (car != null && hotspot != null) recommend(car, hotspot) else null
+
+    /** Worth a look next to the best way. Never the best itself, because only some versions on the comma have it. */
+    val bluetoothFits: Boolean
+        get() = recommendation != null && video == false && hotspot == false && ConnectWay.BLUETOOTH.obstacle(car) == null
 
     fun save(): String = listOf(page.name, car?.name, video, hotspot, way?.name, step).joinToString(",") { it?.toString().orEmpty() }
 
@@ -175,7 +189,7 @@ internal fun checkConnection(
     if (snap.phase == ConnectionPhase.DEMO_SIMULATION) return GuideCheck(R.string.check_demo)
     if (mode != way.mode) return GuideCheck(R.string.check_other_way)
     way.obstacle(car, sdk)?.let { return GuideCheck(it) } // working right now says nothing about the drive
-    val direct = way.mode != ConnectivityMode.AUTO_LAN
+    val direct = way.mode.isDirectLink
     val arrives = snap.phase == ConnectionPhase.CONNECTED && !snap.telemetryStale
     val proven = arrives && over == way
     val worked = link.setupResult == R.string.link_setup_worked
@@ -187,14 +201,22 @@ internal fun checkConnection(
         // Not asked about the car: this way never starts next to wireless Android Auto
         way == ConnectWay.COMMA_NETWORK && car == null && !proven && worked -> GuideCheck(R.string.check_link_ready_cable, works = true)
         direct && !proven -> if (worked) GuideCheck(R.string.check_link_ready, works = true) else GuideCheck(R.string.check_link_not_yet)
-        arrives && !proven -> GuideCheck(if (way == ConnectWay.USB_CABLE) R.string.check_not_over_cable else R.string.check_not_over_wifi)
+        proven && way == ConnectWay.BLUETOOTH -> GuideCheck(R.string.check_works_bt, works = true)
+        arrives && !proven && way != ConnectWay.BLUETOOTH -> GuideCheck(if (way == ConnectWay.USB_CABLE) R.string.check_not_over_cable else R.string.check_not_over_wifi)
         proven && statsOnly -> GuideCheck(R.string.check_works_stats, works = true)
         proven && snap.videoFps > 0 -> GuideCheck(R.string.check_works, works = true)
         proven -> GuideCheck(R.string.check_no_picture)
         problem == ConnectProblem.ACCESS_KEY -> GuideCheck(R.string.check_key)
         problem == ConnectProblem.NO_ANSWER -> GuideCheck(R.string.check_no_answer)
-        problem == ConnectProblem.NOT_FOUND ->
-            GuideCheck(if (way == ConnectWay.USB_CABLE) R.string.check_not_found_usb else R.string.check_not_found_wifi)
+        problem == ConnectProblem.BLUETOOTH_OFF -> GuideCheck(R.string.bt_off)
+        problem == ConnectProblem.BLUETOOTH_PERMISSION -> GuideCheck(R.string.bt_permission)
+        problem == ConnectProblem.NOT_FOUND -> GuideCheck(
+            when (way) {
+                ConnectWay.USB_CABLE -> R.string.check_not_found_usb
+                ConnectWay.BLUETOOTH -> R.string.check_not_found_bt
+                else -> R.string.check_not_found_wifi
+            },
+        )
         else -> GuideCheck(R.string.check_looking)
     }
 }

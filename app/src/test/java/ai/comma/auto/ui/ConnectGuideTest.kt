@@ -43,6 +43,19 @@ class ConnectGuideTest {
     }
 
     @Test
+    fun bluetoothIsOfferedNextToTheBestWayButNeverAsTheBest() {
+        for ((car, hotspot) in answers) {
+            assertTrue(recommend(car, hotspot, sdk = 34).way != ConnectWay.BLUETOOTH)
+            assertNull("$car", ConnectWay.BLUETOOTH.obstacle(car, sdk = 31))
+            assertEquals(R.string.way_bt_android, ConnectWay.BLUETOOTH.obstacle(car, sdk = 30))
+        }
+        val steps = listOf(GuideStep.STREAM, GuideStep.PAIR, GuideStep.BT_ON, GuideStep.CAR_ON, GuideStep.BT_ALLOW, GuideStep.CHECK)
+        for (car in AndroidAuto.entries + null) assertEquals(steps, ConnectWay.BLUETOOTH.steps(car))
+        val state = GuideState(GuidePage.STEPS, AndroidAuto.CABLE, video = false, hotspot = false, way = ConnectWay.BLUETOOTH, step = 4)
+        assertEquals(state, GuideState.load(state.save()))
+    }
+
+    @Test
     fun everySetupStartsWithStreamingAndEndsWithACheck() {
         for (way in ConnectWay.entries) for (car in AndroidAuto.entries + null) {
             val steps = way.steps(car)
@@ -88,7 +101,7 @@ class ConnectGuideTest {
             problem: ConnectProblem? = null,
             link: LinkStatus = LinkStatus(),
             over: ConnectWay? = null,
-            car: AndroidAuto? = if (way.mode == ConnectivityMode.AUTO_LAN) AndroidAuto.NONE else AndroidAuto.CABLE,
+            car: AndroidAuto? = if (way.mode.isDirectLink) AndroidAuto.CABLE else AndroidAuto.NONE,
             tested: Boolean = false,
             mode: ConnectivityMode = way.mode,
         ) = checkConnection(way, car, mode, state.snapshot(), statsOnly, problem, link, over, tested, sdk = 34)
@@ -99,7 +112,17 @@ class ConnectGuideTest {
         assertEquals(R.string.check_not_found_wifi, check(problem = ConnectProblem.NOT_FOUND).text)
         assertEquals(R.string.check_not_found_usb, check(ConnectWay.USB_CABLE, problem = ConnectProblem.NOT_FOUND).text)
 
+        val bluetooth = ConnectWay.BLUETOOTH
+        assertEquals(R.string.check_not_found_bt, check(bluetooth, problem = ConnectProblem.NOT_FOUND).text)
+        assertEquals(R.string.check_key, check(bluetooth, problem = ConnectProblem.ACCESS_KEY).text)
+        assertEquals(R.string.bt_off, check(bluetooth, problem = ConnectProblem.BLUETOOTH_OFF).text)
+        assertEquals(R.string.bt_permission, check(bluetooth, problem = ConnectProblem.BLUETOOTH_PERMISSION).text)
+
         state.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        for (car in AndroidAuto.entries + null) {
+            assertEquals(GuideCheck(R.string.check_works_bt, works = true), check(bluetooth, statsOnly = true, over = bluetooth, car = car))
+        }
+        assertFalse(check(bluetooth, statsOnly = true, over = ConnectWay.SHARED_WIFI).works)
         val wifi = ConnectWay.SHARED_WIFI
         val cable = ConnectWay.USB_CABLE
         val phone = ConnectWay.PHONE_LINK

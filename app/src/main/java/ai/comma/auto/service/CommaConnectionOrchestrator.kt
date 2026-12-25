@@ -1,6 +1,7 @@
 package ai.comma.auto.service
 
 import ai.comma.auto.R
+import ai.comma.auto.bluetooth.BluetoothStatsClient
 import ai.comma.auto.discovery.CommaApConnector
 import ai.comma.auto.discovery.CommaDiscoveryManager
 import ai.comma.auto.discovery.CommaSockets
@@ -65,10 +66,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.PeerConnection
@@ -192,7 +197,9 @@ class CommaConnectionOrchestrator(
     /** True while recording or Browser View holds a client reference after every screen has closed. */
     private var backgroundHold = false
     private var holdMonitorJob: Job? = null
-    private var demoTelemetryShown = false
+
+    /** The demo or Bluetooth filled in the telemetry. The next session may not replace all of it, so it starts empty. */
+    private var otherTelemetryShown = false
     private var driveEndJob: Job? = null
     private val microphonePlayer = MicrophonePlayer()
 
@@ -214,6 +221,8 @@ class CommaConnectionOrchestrator(
     private val telemetryMsgCount = AtomicInteger(0)
     private val fpsWindowStartMs = AtomicLong(System.currentTimeMillis())
 
+    private val bluetooth = BluetoothStatsClient(appContext)
+
     private val webRtcClient = WebRtcStreamClient(
         context = appContext,
         apiClient = apiClient,
@@ -225,37 +234,12 @@ class CommaConnectionOrchestrator(
                 uiState.notifyVideoFrame()
             }
 
-            override fun onTelemetryMessage(message: String) {
-                telemetryMsgCount.incrementAndGet()
-                if (watchdog.onData()) {
-                    uiState.setTelemetryStale(false)
-                    logStatus("Telemetry stream resumed")
-                }
-                val updated = adapter.apply(uiState, message)
-                updateFpsWindow()
-                if (updated) {
-                    val snap = uiState.snapshot()
-                    evaluateAutoCameraSwitch(snap)
-                    trackDriveInsightsAndParkedLocation(snap)
-                }
-            }
+            override fun onTelemetryMessage(message: String) = applyTelemetry(message)
 
             override fun onPeerConnectionState(state: PeerConnection.PeerConnectionState) {
                 logStatus("PeerConnection: $state")
                 when (state) {
-                    PeerConnection.PeerConnectionState.CONNECTED -> {
-                        driveEndJob?.cancel()
-                        driveEndJob = null
-                        watchdog.connected()
-                        uiState.setTelemetryStale(false)
-                        val snap = uiState.snapshot()
-                        uiState.setConnectionState(
-                            phase = ConnectionPhase.CONNECTED,
-                            connected = true,
-                            host = snap.activeHost,
-                            port = snap.activePort,
-                        )
-                    }
+                    PeerConnection.PeerConnectionState.CONNECTED -> markConnected()
                     PeerConnection.PeerConnectionState.FAILED,
                     PeerConnection.PeerConnectionState.DISCONNECTED,
                     PeerConnection.PeerConnectionState.CLOSED -> {
@@ -279,6 +263,7 @@ class CommaConnectionOrchestrator(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            if (activeSettings.overBluetooth) return
             if (activeSettings.connectivityMode == ConnectivityMode.COMMA_AP_SCOPED && network.isOnlyForThisApp()) return
             refreshTopologySummary()
             val snap = uiState.snapshot()
@@ -308,8 +293,13 @@ class CommaConnectionOrchestrator(
     private var linkHost: String? = null
 
     @Volatile
-    var needsLinkService = false
-        private set
+    private var linkWantsService = false
+
+    val needsLinkService: Boolean get() = linkWantsService || usesBluetooth
+
+    /** Bluetooth is chosen and a screen, the car or a recording needs it. */
+    private val usesBluetooth: Boolean
+        get() = activeSettings.run { overBluetooth && !demoMode } && clientRefCount.get() > 0
 
     private val linkManager by lazy(LazyThreadSafetyMode.NONE) { createLinkManager() }
     private var linkJob: Job? = null
@@ -367,8 +357,8 @@ class CommaConnectionOrchestrator(
                 prev.manualHost != updated.manualHost ||
                 prev.port != updated.port ||
                 prev.autoDiscover != updated.autoDiscover ||
-                (prev.telemetryOnly != updated.telemetryOnly && !updated.demoMode)
-            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.telemetryOnly
+                ((prev.statsOnly != updated.statsOnly || prev.overBluetooth != updated.overBluetooth) && !updated.demoMode)
+            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.statsOnly
         }
         applySettingsSideEffects(prev, updated)
         // Whoever changes the framing has seen the choice.
@@ -873,9 +863,11 @@ class CommaConnectionOrchestrator(
     }
 
     private fun refreshTopologySummary() {
-        val summary = when (directLink?.mode) {
-            ConnectivityMode.WIFI_DIRECT_AP -> "Direct link made by this phone"
-            ConnectivityMode.COMMA_AP_SCOPED -> "Direct link over the comma's private network"
+        val link = directLink?.mode
+        val summary = when {
+            activeSettings.overBluetooth -> "Bluetooth, stats only"
+            link == ConnectivityMode.WIFI_DIRECT_AP -> "Direct link made by this phone"
+            link == ConnectivityMode.COMMA_AP_SCOPED -> "Direct link over the comma's private network"
             else -> discoveryManager.detectNetworkTopologySummary()
         }
         uiState.setTopologySummary(summary)
@@ -994,7 +986,38 @@ class CommaConnectionOrchestrator(
             overspeedTolerance = settings.overspeedTolerance,
             hudSize = settings.hudSize,
             driverSide = settings.driverSide,
-            statsOnly = settings.telemetryOnly,
+            statsOnly = settings.statsOnly,
+            overBluetooth = settings.overBluetooth && !settings.demoMode,
+        )
+    }
+
+    private fun applyTelemetry(message: String, overBluetooth: Boolean = false) {
+        telemetryMsgCount.incrementAndGet()
+        if (watchdog.onData()) {
+            uiState.setTelemetryStale(false)
+            logStatus("Telemetry stream resumed")
+        }
+        val updated = adapter.apply(uiState, message)
+        updateFpsWindow()
+        // Only the driving model's message counts as an update, and Bluetooth does not carry it
+        if (updated || overBluetooth) {
+            val snap = uiState.snapshot()
+            evaluateAutoCameraSwitch(snap)
+            trackDriveInsightsAndParkedLocation(snap)
+        }
+    }
+
+    private fun markConnected() {
+        driveEndJob?.cancel()
+        driveEndJob = null
+        watchdog.connected()
+        uiState.setTelemetryStale(false)
+        val snap = uiState.snapshot()
+        uiState.setConnectionState(
+            phase = ConnectionPhase.CONNECTED,
+            connected = true,
+            host = snap.activeHost,
+            port = snap.activePort,
         )
     }
 
@@ -1158,6 +1181,11 @@ class CommaConnectionOrchestrator(
         if (settings.dashcamLoopBuffer) {
             syncDashcamLoopJob()
         }
+        if (usesBluetooth) {
+            CommaForegroundService.startForLink(appContext) // if Android refuses, it works while the app is open
+        } else if (CommaForegroundService.holdsLink && !needsLinkService) {
+            CommaForegroundService.sync(appContext, videoRecorder.isRecording(), browserViewServer.currentUrl())
+        }
         if (settings.demoMode) {
             latestVideoBitmap.set(null)
             webRtcClient.close()
@@ -1171,17 +1199,15 @@ class CommaConnectionOrchestrator(
             driveEndJob = null
             endDrive()
             uiState.resetTelemetry()
-            demoTelemetryShown = true
+            otherTelemetryShown = true
             simulator.start(scope, settings.demoScenario)
             return
         }
 
         simulator.stop()
         connectProblem = null
-        if (demoTelemetryShown) {
-            demoTelemetryShown = false
-            uiState.resetTelemetry()
-        }
+        if (otherTelemetryShown) uiState.resetTelemetry()
+        otherTelemetryShown = settings.overBluetooth
         watchdog.reset()
         val epoch = sessionEpoch.incrementAndGet()
         connectionLoopJob?.cancel()
@@ -1202,6 +1228,11 @@ class CommaConnectionOrchestrator(
                 safetyAudio.reset()
                 latestVideoBitmap.set(null)
                 lastInsightSampleMs.set(0L)
+
+                if (cfg.overBluetooth) {
+                    if (runBluetoothSession(epoch)) retryAttempt = 0 else delay(minOf(++retryAttempt, 4) * 2_000L)
+                    continue
+                }
 
                 val target = resolveTargetHost(cfg)
                 if (target == null) {
@@ -1226,7 +1257,7 @@ class CommaConnectionOrchestrator(
                     latestPermissions?.let { applyPermissions(it) }
                 }
                 val streamType = uiState.snapshot().streamType
-                val includeVideo = !activeSettings.telemetryOnly
+                val includeVideo = !activeSettings.statsOnly
                 val connectSucceeded = try {
                     webRtcClient.connect(
                         host = targetHost,
@@ -1275,18 +1306,10 @@ class CommaConnectionOrchestrator(
                         if (++statsTick % 4 == 0) {
                             webRtcClient.pollStats { stats -> uiState.applyLinkStats(stats) }
                         }
-                        when (watchdog.check()) {
-                            WatchdogAction.STALE -> {
-                                uiState.setTelemetryStale(true)
-                                logStatus("Telemetry paused — waiting for cereal data...")
-                            }
-                            WatchdogAction.RESTART -> {
-                                logStatus("Telemetry stalled — restarting WebRTC session...")
-                                scheduleDriveEnd() // closing here silences the callback that would do it
-                                webRtcClient.close()
-                                break
-                            }
-                            WatchdogAction.NONE -> Unit
+                        if (hasStalled()) {
+                            scheduleDriveEnd() // closing here silences the callback that would do it
+                            webRtcClient.close()
+                            break
                         }
                     } else if (System.currentTimeMillis() - handshakeStartedMs >= CONNECT_HANDSHAKE_TIMEOUT_MS) {
                         logStatus("WebRTC ICE handshake timed out — reconnecting...")
@@ -1297,6 +1320,60 @@ class CommaConnectionOrchestrator(
                 }
             }
         }
+    }
+
+    /** Shows that data is late, and returns true once the session has to start again. */
+    private fun hasStalled(): Boolean {
+        when (watchdog.check()) {
+            WatchdogAction.STALE -> {
+                uiState.setTelemetryStale(true)
+                logStatus("Telemetry paused — waiting for cereal data...")
+            }
+            WatchdogAction.RESTART -> {
+                logStatus("Telemetry stalled — restarting the session...")
+                return true
+            }
+            WatchdogAction.NONE -> Unit
+        }
+        return false
+    }
+
+    /** One Bluetooth session, from the search to its end. Returns true when stats had arrived. */
+    private suspend fun runBluetoothSession(epoch: Int): Boolean = coroutineScope {
+        fun isCurrent() = isActive && epoch == sessionEpoch.get()
+        synchronized(lifecycleLock) {
+            if (!isCurrent()) return@coroutineScope false
+            applyPermissions(WebrtcdApiClient.DevicePermissions()) // no driver camera, no microphone
+        }
+        uiState.resetTelemetry()
+        uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, host = "")
+        logStatus("Looking for the comma over Bluetooth")
+        val session = async {
+            bluetooth.run(
+                activeSettings.accessKey,
+                onFound = { if (isCurrent()) uiState.setConnectionState(ConnectionPhase.CONNECTING, connected = false, host = "") },
+                onMessage = { message ->
+                    if (isCurrent()) {
+                        applyTelemetry(message, overBluetooth = true)
+                        if (uiState.snapshot().phase != ConnectionPhase.CONNECTED) {
+                            connectProblem = null
+                            markConnected()
+                        }
+                    }
+                },
+            )
+        }
+        while (withTimeoutOrNull(500L) { session.join() } == null) {
+            if (uiState.snapshot().phase == ConnectionPhase.CONNECTED && hasStalled()) session.cancelAndJoin()
+        }
+        val problem = if (session.isCancelled) null else session.await()
+        if (isCurrent()) {
+            connectProblem = problem
+            uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
+            logStatus(if (problem == null) "Bluetooth connection ended" else "No stats over Bluetooth ($problem)")
+            if (problem == null) scheduleDriveEnd()
+        }
+        problem == null
     }
 
     private suspend fun resolveTargetHost(settings: CommaSettings): Pair<String, Int>? {
@@ -1363,7 +1440,7 @@ class CommaConnectionOrchestrator(
     private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
         // Claiming a camera the video is not using would draw the lane lines for the wrong lens.
-        if (!activeSettings.demoMode && (activeSettings.telemetryOnly || !apiClient.canSwitchCamera)) return
+        if (!activeSettings.demoMode && (activeSettings.statsOnly || !apiClient.canSwitchCamera)) return
 
         val desired = when {
             snap.legacyExperimental -> CameraStreamType.WIDE_ROAD
@@ -1481,7 +1558,7 @@ class CommaConnectionOrchestrator(
         host = object : DirectLinkManager.Host {
             override fun config(): DirectLinkManager.Config {
                 val settings = activeSettings
-                val mode = settings.connectivityMode.takeUnless { settings.demoMode } ?: ConnectivityMode.AUTO_LAN
+                val mode = settings.connectivityMode.takeIf { it.isDirectLink && !settings.demoMode } ?: ConnectivityMode.AUTO_LAN
                 val fromComma = mode == ConnectivityMode.COMMA_AP_SCOPED
                 val network = PrivateNetwork.of(settings.commaApSsid, settings.commaApPassphrase)
                 return DirectLinkManager.Config(
@@ -1543,15 +1620,15 @@ class CommaConnectionOrchestrator(
             ConnectivityMode.COMMA_AP_SCOPED to CommaApConnector(appContext),
         ),
         service = object : LinkService {
-            override val running: Boolean get() = CommaForegroundService.holdsLink
+            override val running: Boolean get() = linkWantsService && CommaForegroundService.holdsLink
 
             override fun start(): Boolean {
-                needsLinkService = true
-                return CommaForegroundService.startForLink(appContext).also { if (!it) needsLinkService = false }
+                linkWantsService = true
+                return CommaForegroundService.startForLink(appContext).also { if (!it) linkWantsService = false }
             }
 
             override fun stop() {
-                needsLinkService = false
+                linkWantsService = false
                 CommaForegroundService.sync(appContext, videoRecorder.isRecording(), browserViewServer.currentUrl())
             }
         },
@@ -1560,7 +1637,7 @@ class CommaConnectionOrchestrator(
 
     /** Watches Android Auto and the phone's network for as long as a direct link is chosen, and tidies up after it. */
     private fun followLinks() {
-        if (activeSettings.connectivityMode == ConnectivityMode.AUTO_LAN && directLink == null) return
+        if (!activeSettings.connectivityMode.isDirectLink && directLink == null) return
         onMain {
             if (linkJob?.isActive == true) return@onMain
             linkJob = scope.launch(Dispatchers.Main) {

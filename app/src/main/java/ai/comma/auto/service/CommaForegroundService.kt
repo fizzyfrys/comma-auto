@@ -16,7 +16,8 @@ import androidx.core.app.NotificationCompat
 /**
  * Keeps Live Copy MP4 recording and Browser View LAN streaming alive when the phone screen
  * turns off or moves behind another app, obeying Android 14/15 `dataSync` FGS requirements.
- * As a `connectedDevice` service it also lets the app join the comma's private network during a drive.
+ * As a `connectedDevice` service it also lets the app join the comma's private network during a drive,
+ * and keeps the Bluetooth connection to the comma.
  */
 class CommaForegroundService : Service() {
 
@@ -122,7 +123,8 @@ class CommaForegroundService : Service() {
         val text = when {
             recording && !browserUrl.isNullOrBlank() -> getString(R.string.fgs_text_both, browserUrl?.substringBefore("/?"))
             recording -> getString(R.string.fgs_text_rec)
-            browserUrl.isNullOrBlank() -> getString(R.string.fgs_text_link)
+            browserUrl.isNullOrBlank() ->
+                getString(if (CommaAutoApp.orchestrator(this).currentSettings().overBluetooth) R.string.fgs_text_bt else R.string.fgs_text_link)
             else -> browserUrl.orEmpty().substringBefore("/?") // the key stays off the lock screen
         }
 
