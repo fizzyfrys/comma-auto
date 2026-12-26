@@ -583,7 +583,7 @@ class DriveInsightsRepository(context: Context) {
         private const val MIN_TRIP_SAVE_DISTANCE_M = 50.0
         private const val MIN_TRIP_SAVE_DURATION_SEC = 10L
         private const val PREFS_FLUSH_INTERVAL_MS = 5_000L
-        private const val MAX_TRIPS = 50
+        internal const val MAX_TRIPS = 50
 
         private const val KEY_WEEK_KEY = "week_key"
         private const val KEY_WEEK_DRIVES = "week_drives"

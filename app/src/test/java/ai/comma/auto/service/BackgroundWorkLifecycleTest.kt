@@ -98,6 +98,23 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
+    fun theDemoNeverCountsAsADrive() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (orchestrator.uiState.snapshot().vEgo < 1.0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            assertTrue(orchestrator.uiState.snapshot().vEgo >= 1.0)
+            Thread.sleep(1_000) // longer than two samples of a real drive
+            assertFalse(orchestrator.driveInsights.currentTripMetrics().active)
+        } finally {
+            orchestrator.releaseClient()
+        }
+        assertTrue(orchestrator.driveInsights.listRecentTrips().isEmpty())
+        assertTrue(orchestrator.eventRepo.listEvents().isEmpty())
+    }
+
+    @Test
     fun restoringBackupWithLocationOffKeepsRoutes() {
         val orchestrator = demoOrchestrator()
         val backup = orchestrator.exportSettingsBackup() // location is off by default

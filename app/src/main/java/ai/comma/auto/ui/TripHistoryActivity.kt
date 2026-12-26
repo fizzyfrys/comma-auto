@@ -12,10 +12,12 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +77,7 @@ class TripHistoryActivity : AppCompatActivity() {
                     orchestrator.eventRepo.clearAll()
                     toast(R.string.msg_events_cleared)
                     refreshData()
+                    lifecycleScope.launch { showWeek(orchestrator) }
                 }
                 .show()
         }
@@ -93,6 +96,7 @@ class TripHistoryActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshData()
+        lifecycleScope.launch { showWeek(orchestrator) }
     }
 
     private fun refreshData() {

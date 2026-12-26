@@ -58,6 +58,52 @@
                 android:layout_height="216dp"
                 android:layout_marginBottom="10dp" />
 
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.CommaAuto.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp">
+
+                <LinearLayout
+                    style="@style/Widget.CommaAuto.CardBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <TextView
+                        style="@style/Text.CommaAuto.Section"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/section_week" />
+
+                    <TextView
+                        android:id="@+id/txtWeek"
+                        style="@style/Text.CommaAuto.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <TextView
+                        android:id="@+id/txtWeekPlaces"
+                        style="@style/Text.CommaAuto.Section"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/section_week_places"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/weekPlaces"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:id="@+id/txtWeekPlacesNote"
+                        style="@style/Text.CommaAuto.Body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

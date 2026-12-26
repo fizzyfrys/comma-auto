@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_bg">@color/comma_surface</color>
+    <color name="widget_inner">@color/comma_border</color>
+    <color name="widget_text">@color/comma_text_primary</color>
+    <color name="widget_text_secondary">@color/comma_text_secondary</color>
+</resources>
