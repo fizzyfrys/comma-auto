@@ -58,7 +58,9 @@ The comma now streams whenever the car is on, until it reboots. After a reboot, 
 python3 /tmp/commaauto_stream.py autostart on
 ```
 
-You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
+You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it: run `python3 /data/commaauto_stream.py autostart on` afterwards. The app also says so under **Set up and manage**, if it saw autostart on before.
+
+**To update the script later,** with the car off: tap **Update the script on the comma** in the app (see below), or download it again to `/tmp` as in number 2, then run `stop`, `start` and, if you use autostart, `autostart on` with the new copy.
 
 After an update, some versions first compile for a while, for example the mvl-boston branches. Autostart then waits until openpilot runs, and starts once the car is off, never in the middle of that drive. `status` says what it is waiting for, or why it did not start.
 
@@ -72,6 +74,7 @@ The app can do this over SSH, without a computer. Turn on SSH on the comma as ab
 2. Under **Beta**, open **Set up and manage** and tap **Make a key**. Add that key to your [GitHub account](https://github.com/settings/keys), then enter your GitHub username again in the comma's SSH settings.
 3. Tap **Connect**. The app shows the comma's fingerprint. Only accept it on your own Wi-Fi or hotspot.
 4. Tap **Start streaming**. The app pairs itself, so there is no code to scan. After the parked test you can also **Turn on autostart**.
+5. After an app update, the main button may say **Update the script on the comma**. The comma then checks the new script, stops streaming, replaces the old file where it is, and starts streaming again if it was on. The key, permissions and autostart stay. If the check fails, the old script stays as it was. If the car is started in the middle, streaming can be left off. The app then says so: tap **Start streaming** once the car is off.
 
 The same screen shows the comma's software, storage and temperature, and can check for updates, reboot it, set up its [private network](#connect-without-the-phones-hotspot), or change between miles and kilometres. The comma refuses every change unless it reports that the car is off.
 

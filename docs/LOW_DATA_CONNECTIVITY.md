@@ -161,6 +161,8 @@ With **Connect straight to the comma**, the **USB cable** or **Bluetooth**, the 
 
 If you stay on the hotspot, join it from the comma, then open the comma's **network settings** (under **Advanced** on the comma 3 and 3X) and set **Wi-Fi Network Metered** to **metered**. This applies to the network the comma is on now. The comma then skips the preview videos, but still uploads the small logs.
 
+When Android Auto stops after a drive over the hotspot, the app reminds you that the hotspot is still on. A tap opens its settings, because an app can't turn it off. The reminder goes away by itself after 30 minutes or with the next drive, and can be turned off in Android's notification settings. On some phones it never appears: the app stays silent unless it is sure.
+
 ## Other setups
 
 - **A router or hotspot in the car** that both devices join works like any shared Wi-Fi.

@@ -75,6 +75,10 @@
     <string name="fgs_text_rec">Saving the road view to this phone</string>
     <string name="fgs_action_stop_rec">Stop recording</string>
     <string name="fgs_action_stop_browser">Stop Browser view</string>
+    <string name="hotspot_channel_name">Hotspot reminder</string>
+    <string name="hotspot_channel_desc">Reminds you after a drive that your hotspot is still on</string>
+    <string name="hotspot_reminder_title">Your hotspot is still on</string>
+    <string name="hotspot_reminder_text">Your comma may keep using mobile data. Tap to turn the hotspot off.</string>
 
     <!-- Bottom navigation tabs -->
     <string name="nav_drive">Drive</string>
@@ -518,6 +522,7 @@
     <string name="device_action_info">Refresh</string>
     <string name="device_action_status">Check streaming</string>
     <string name="device_action_start">Start streaming</string>
+    <string name="device_action_update_script">Update the script on the comma</string>
     <string name="device_action_stop">Stop streaming</string>
     <string name="device_action_autostart_on">Turn on autostart</string>
     <string name="device_action_autostart_off">Turn off autostart</string>
@@ -703,8 +708,14 @@
     <string name="setup_stream_unreadable">3. Streaming: could not be read</string>
     <string name="setup_stream_on">3. Streaming: ready</string>
     <string name="setup_stream_off">3. Streaming: off</string>
+    <string name="setup_stream_hot">3. Streaming: stopped, because the comma got hot. It comes back on the next drive.</string>
+    <string name="setup_stream_starting">3. Streaming: openpilot is still starting or compiling. Nothing to do.</string>
+    <string name="setup_stream_when_off">3. Streaming: starts once the car is off</string>
+    <string name="setup_stream_waits_fmt">3. Streaming: off. Autostart waits: %1$s</string>
+    <string name="setup_stream_problem_fmt">3. Streaming: off. Autostart did not start: %1$s</string>
     <string name="setup_autostart_unknown">4. Autostart: connect to see</string>
     <string name="setup_autostart_off">4. Autostart: off</string>
+    <string name="setup_autostart_gone">4. Autostart: off, but it was on before. Installing another openpilot version removes it.</string>
     <string name="setup_autostart_on">4. Autostart: on</string>
     <string name="setup_autostart_paused">4. Autostart: paused, because the comma restarted while streaming. Start streaming again to continue.</string>
     <string name="setup_autostart_help">Autostart is optional. First test streaming for 15 minutes, parked with the car on.</string>
@@ -713,6 +724,10 @@
     <string name="result_streaming">Streaming is ready. It works whenever the car is on.</string>
     <string name="result_new_key">New key made and saved on this phone. Streaming has stopped: start it again.</string>
     <string name="result_stopped">Done. Streaming is off.</string>
+    <string name="result_updated">The script is up to date.</string>
+    <string name="result_update_check_failed">The new script did not pass its check on the comma, so the old one stays as it was. The comma says:</string>
+    <string name="result_update_new_off">The new script is on the comma, but streaming is off. With the car off, tap \"Start streaming\". The comma says:</string>
+    <string name="result_update_old_off">The script was not replaced, and streaming is off. With the car off, tap \"Start streaming\". The comma says:</string>
     <string name="result_rebooting">The comma is rebooting. Give it a minute or two.</string>
     <string name="pair_replace_message">This phone has another access key saved. Replace it with the one from this comma?</string>
     <string name="info_title">About this comma</string>
@@ -731,12 +746,13 @@
     <string name="info_update_state_fmt">Update: %1$s</string>
     <string name="info_driver_camera_fmt">Driver camera for paired phones: %1$s</string>
     <string name="info_microphone_fmt">Microphone for paired phones: %1$s</string>
-    <string name="info_other_script">The comma has another version of the streaming script than this app. To replace it, turn off autostart, reboot, then start streaming.</string>
+    <string name="info_other_script">The comma has another version of the streaming script than this app.</string>
     <string name="controls_title">Controls</string>
     <string name="controls_need_parked">These work once the comma confirms the car is off. Connect first.</string>
     <string name="controls_parked">The car is off, so changes are possible.</string>
     <string name="controls_driving">The car is on, so nothing can be changed.</string>
     <string name="confirm_start">This puts the streaming script on the comma, if it is not there yet, and starts it. No openpilot files are changed.\n\nStreaming while driving is experimental and adds heat and work to the comma. Test it parked with the car on for 15 minutes first.</string>
+    <string name="confirm_update_script">This puts this app\'s version of the script on the comma. It is checked there before the old one is replaced. If streaming was on, it stops and starts again, which can take a few minutes.\n\nYour access key, permissions and autostart stay as they are. No openpilot files are changed.</string>
     <string name="confirm_stop">Phones can\'t connect until you start it again.</string>
     <string name="confirm_new_key">Streaming stops and every paired phone has to be paired again. Use this if you lost a phone.</string>
     <string name="confirm_reboot">The comma restarts. If autostart is off, you have to start streaming again.</string>

@@ -1,5 +1,6 @@
 package ai.comma.auto.ui
 
+import ai.comma.auto.device.Autostart
 import ai.comma.auto.device.CarState
 import ai.comma.auto.device.DeviceAction
 import ai.comma.auto.device.DeviceInfo
@@ -8,6 +9,8 @@ import ai.comma.auto.device.DeviceProblem
 import ai.comma.auto.device.HostKey
 import ai.comma.auto.device.DeviceTools
 import ai.comma.auto.device.NetworkInfo
+import ai.comma.auto.device.StreamerInfo
+import ai.comma.auto.device.UpdateResult
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.webrtc.RequestSigner
 import androidx.lifecycle.ViewModel
@@ -24,7 +27,7 @@ import java.security.GeneralSecurityException
 import java.security.ProviderException
 
 /** Where the guided setup is. The main button always offers the next step. */
-enum class SetupStep { ADD_ADDRESS, CREATE_KEY, CONNECT, START, DONE }
+enum class SetupStep { ADD_ADDRESS, CREATE_KEY, CONNECT, UPDATE, START, AUTOSTART, DONE }
 
 data class CommaControlState(
     val host: String? = null,
@@ -43,6 +46,10 @@ data class CommaControlState(
     val pairing: Pairing? = null,
     /** The last action also made this phone use the comma's private network. */
     val usesNetwork: Boolean = false,
+    /** Do not offer the update again on this visit, so that it cannot block starting the script that is there. */
+    val updateFailed: Boolean = false,
+    /** Autostart was on when last seen, and nobody turned it off from this phone. */
+    val autostartWanted: Boolean = false,
 ) {
     enum class Pairing { PAIRED, ALREADY_PAIRED, ASK }
 
@@ -51,9 +58,14 @@ data class CommaControlState(
             host == null -> SetupStep.ADD_ADDRESS
             publicKey == null -> SetupStep.CREATE_KEY
             info == null -> SetupStep.CONNECT
+            info.streamer?.installed == true && !info.streamer.matchesApp && !updateFailed -> SetupStep.UPDATE
             info.streamer?.running != true -> SetupStep.START
+            autostartGone -> SetupStep.AUTOSTART
             else -> SetupStep.DONE
         }
+
+    /** Another openpilot version replaces the comma's startup file, and autostart with it. */
+    val autostartGone: Boolean get() = autostartWanted && info?.streamer?.autostart == Autostart.OFF
 
     /** The comma checks this again itself; here it only decides which buttons can be pressed. */
     val canChange: Boolean get() = running == null && info?.car == CarState.PARKED
@@ -64,7 +76,9 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
     private var job: Job? = null
     private var keyJob: Job? = null
 
-    private val mutableState = MutableStateFlow(CommaControlState(host = orchestrator.knownHost()))
+    private val mutableState = MutableStateFlow(
+        CommaControlState(host = orchestrator.knownHost(), autostartWanted = orchestrator.settingsRepo.autostartWanted),
+    )
     val state: StateFlow<CommaControlState> = mutableState
 
     /** Reads the comma's state again on every visit, but only if the user connected to it before. */
@@ -107,7 +121,10 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
 
     fun deleteKey() = changeKeys { tools.keys.deleteKey() }
 
-    fun forgetComma() = changeKeys { tools.keys.forgetComma() }
+    fun forgetComma() = changeKeys {
+        tools.keys.forgetComma()
+        orchestrator.settingsRepo.autostartWanted = false
+    }
 
     /** Call only after the user confirmed the fingerprint. */
     fun trust(key: HostKey, thenRun: DeviceAction) {
@@ -128,12 +145,14 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
                 val outcome = tools.control.run(host, action)
                 val pairing = outcome.accessKey?.let { pair(action, it.value) }
                 val joins = outcome.networkLogin?.let(orchestrator::usePrivateNetwork) == true
+                rememberAutostart(action, outcome)
                 mutableState.update {
                     val info = infoAfter(it.info, outcome)
                     val network = when (outcome) {
                         is DeviceOutcome.Info -> outcome.info.network
                         is DeviceOutcome.Network -> outcome.info
                         is DeviceOutcome.Streamer -> outcome.network ?: it.network
+                        is DeviceOutcome.Updated -> outcome.now.network ?: it.network
                         else -> it.network
                     }
                     it.copy(
@@ -143,6 +162,8 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
                         finished = action to outcome,
                         pairing = pairing,
                         usesNetwork = joins,
+                        updateFailed = it.updateFailed || (action == DeviceAction.UpdateStreamer && isFailure(outcome)),
+                        autostartWanted = orchestrator.settingsRepo.autostartWanted,
                     )
                 }
             } catch (e: CancellationException) {
@@ -177,9 +198,26 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
         }
     }
 
+    private fun isFailure(outcome: DeviceOutcome): Boolean =
+        outcome is DeviceOutcome.Failed || (outcome is DeviceOutcome.Updated && outcome.result != UpdateResult.DONE)
+
+    private fun rememberAutostart(action: DeviceAction, outcome: DeviceOutcome) {
+        val seen: StreamerInfo = when (outcome) {
+            is DeviceOutcome.Info -> outcome.info.streamer
+            is DeviceOutcome.Streamer -> outcome.info
+            is DeviceOutcome.Updated -> outcome.now.info
+            else -> null
+        } ?: return
+        when {
+            seen.autostart != Autostart.OFF -> orchestrator.settingsRepo.autostartWanted = true
+            action == DeviceAction.SetAutostart(false) -> orchestrator.settingsRepo.autostartWanted = false
+        }
+    }
+
     private fun infoAfter(old: DeviceInfo?, outcome: DeviceOutcome): DeviceInfo? = when (outcome) {
         is DeviceOutcome.Info -> outcome.info
         is DeviceOutcome.Streamer -> old?.copy(streamer = outcome.info)
+        is DeviceOutcome.Updated -> old?.copy(streamer = outcome.now.info)
         is DeviceOutcome.SettingChanged -> old?.copy(settings = old.settings + (outcome.setting to outcome.on))
         is DeviceOutcome.Update -> old?.copy(update = outcome.info)
         is DeviceOutcome.Network -> old
@@ -194,7 +232,7 @@ class CommaControlViewModel(private val orchestrator: CommaConnectionOrchestrato
     private fun changeKeys(change: () -> Unit) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { change() }
-            mutableState.update { it.copy(info = null, network = null) }
+            mutableState.update { it.copy(info = null, network = null, autostartWanted = orchestrator.settingsRepo.autostartWanted) }
             loadKeys()
         }
     }

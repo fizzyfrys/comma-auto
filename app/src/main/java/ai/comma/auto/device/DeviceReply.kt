@@ -66,6 +66,7 @@ internal class DeviceReply(text: String) {
             "Not streaming." in lines -> false
             else -> return null
         }
+        fun reason(label: String) = lines.firstOrNull { it.startsWith(label) }?.removePrefix(label)?.removeSuffix(".")?.take(300)
         return StreamerInfo(
             installed = true,
             running = running,
@@ -77,6 +78,9 @@ internal class DeviceReply(text: String) {
             driverViewAllowed = lines.any { it.startsWith("Driver camera: ON") },
             soundAllowed = lines.any { it.startsWith("Microphone: ON") },
             matchesApp = this["sha256"] == appSha256,
+            hot = "It is off for the rest of this drive, because the comma got hot." in lines,
+            waitingFor = reason("Autostart is still waiting: "),
+            autostartProblem = reason("Autostart did not start: "),
         )
     }
 

@@ -12,6 +12,18 @@ class LocalCommaTransport(private val root: File) : SshTransport {
     private val params = File(root, "data/params/d").apply { mkdirs() }
     val script = File(root, "tmp/commaauto_stream.py").apply { parentFile!!.mkdirs() }
 
+    /** Just enough of openpilot for the real script's own check. Nothing of it runs while the car is off. */
+    fun installOpenpilot() {
+        fun put(path: String, text: String) = File(root, "data/openpilot/$path").apply { parentFile!!.mkdirs() }.also { it.writeText(text) }
+        put("openpilot/system/webrtc/webrtcd.py", "from openpilot.cereal import messaging\nclass StreamRequestBody: pass\ndef webrtcd_thread(host, port): pass\n")
+        put("openpilot/system/webrtc/device/video.py", "class LiveStreamVideoStreamTrack:\n  camera_to_sock_mapping = {'driver': 'd', 'wideRoad': 'w', 'road': 'r'}\n")
+        put("openpilot/cereal/messaging.py", "class SubMaster: pass\ndef sub_sock(name): pass\ndef pub_sock(name): pass\ndef log_from_bytes(data): pass\n")
+        put("msgq_repo/msgq/msgq.h", "#define NUM_READERS 15\n")
+        put("openpilot/system/loggerd/encoderd", "#!/bin/sh\nexec sleep 60\n").setExecutable(true)
+    }
+
+    fun shell(command: String): String = connect("", ByteArray(0), null).run(command, timeoutMs = 0).text
+
     fun setParam(name: String, value: String?) = File(params, name).let { if (value == null) it.delete() else it.writeText(value) }
     fun param(name: String): String? = File(params, name).takeIf { it.exists() }?.readText()
 
@@ -60,7 +72,9 @@ internal val WORKING_STREAMER = """
       print("Network password: QRSTUVWXYZ234567")
       print("Treat it like a password.")
     command = " ".join(sys.argv[1:])
-    if command == "start":
+    if command == "check":
+      print("This version is supported. Nothing was started or changed.")
+    elif command == "start":
       open(flag, "w").close()
       print("Ready. CommaAuto can connect whenever the car is on, until the comma reboots.")
       print("\033[30;107m \u2584\u2580\u2588\033[0m")
