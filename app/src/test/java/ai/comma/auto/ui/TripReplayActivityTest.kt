@@ -91,7 +91,7 @@ class TripReplayActivityTest {
         assertTrue(activity.text(R.id.txtReplayRecording).endsWith("This moment is at 0:30."))
 
         activity.findViewById<View>(R.id.btnReplayMaps).performClick()
-        assertEquals("geo:37.012000,-122.000000?q=37.012000,-122.000000", shadowOf(activity).nextStartedActivity.dataString)
+        assertEquals("geo:37.012000,-122.000000?q=37.012000,-122.000000(CommaAuto)", shadowOf(activity).nextStartedActivity.dataString)
         activity.findViewById<View>(R.id.btnReplayRecording).performClick()
         val video = requireNotNull(shadowOf(activity).nextStartedActivity) { ShadowToast.getTextOfLatestToast() ?: "no toast" }
         assertEquals(Intent.ACTION_VIEW, video.action)

@@ -292,7 +292,11 @@ def passive_sub_master(messaging, slots, services_allowed):
       self.interval = self.THINNED_INTERVAL if any(isinstance(s, Thinned) for s in services) else self.INTERVAL
 
     def __getitem__(self, service):
-      return self.data[service]
+      message = self.data[service]
+      if service in ("carParams", "carControlSP"):
+        # The raw bytes in these can't be sent as JSON: the whole update would be lost. The VIN is nobody's business.
+        return {k: v for k, v in message.to_dict().items() if k not in ("carFw", "carVin", "params")}
+      return message
 
     def update(self, _timeout=0):
       self.updated = dict.fromkeys(self.queues, False)

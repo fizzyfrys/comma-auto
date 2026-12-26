@@ -130,7 +130,7 @@ class SafetyCueDetector {
         if (!seenTelemetry) {
             seenTelemetry = true
             prevEngaged = snap.isEngaged
-            prevCritical = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
+            // prevCritical stays false: an alert that began while the connection was down must still be heard.
             prevOverspeed = snap.isOverspeed
             prevGreenLight = snap.greenLightAlert
             prevSpLeadDepart = snap.spLeadDepartAlert

@@ -744,6 +744,16 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(interval([], ["carState", c.MICROPHONE]), 0.045)
     self.assertEqual(json.dumps({"type": c.restrict(body([], ["carState"])).bridge_services_out[0]}), '{"type": "carState"}')
 
+  def test_car_details_can_be_sent_as_json(self):
+    c = self.script()
+    master = c.passive_sub_master(None, 15, c.SERVICES)([])
+    message = lambda **fields: type("Message", (), {"to_dict": lambda self: fields})()
+    master.data = {"carParams": message(brand="honda", carVin="secret", carFw=[{"fwVersion": b"\xff"}]),
+                   "carControlSP": message(mads={"enabled": True}, params=[{"value": b"\xff"}]), "carState": 1}
+    self.assertEqual(json.loads(json.dumps(master["carParams"])), {"brand": "honda"})
+    self.assertEqual(json.loads(json.dumps(master["carControlSP"])), {"mads": {"enabled": True}})
+    self.assertEqual(master["carState"], 1)
+
   def test_the_stream_goes_back_the_way_the_phone_came(self):
     c = self.script()
     (self.root / "openpilot/system/webrtc/webrtcd.py").write_text(WEBRTCD + "def _default_route_ip(): return 'the SIM'\n")

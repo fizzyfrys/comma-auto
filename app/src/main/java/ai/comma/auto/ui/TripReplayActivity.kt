@@ -10,7 +10,6 @@ import ai.comma.auto.service.TripSessionRecord
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
@@ -310,9 +309,7 @@ class TripReplayActivity : AppCompatActivity() {
 
     private fun openInMaps() {
         val spot = positionMs?.let { replay?.spotAt(it) } ?: return
-        val uri = String.format(Locale.US, "geo:%1\$.6f,%2\$.6f?q=%1\$.6f,%2\$.6f", spot.lat, spot.lon)
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }
-            .onFailure { toast(R.string.msg_no_maps_app) }
+        openMap(spot.lat, spot.lon, R.string.app_name)
     }
 
     companion object {

@@ -11,6 +11,15 @@ import org.junit.Test
 class SafetyAudioEngineTest {
 
     @Test
+    fun criticalAlertThatBeganDuringAReconnectIsHeardOnce() {
+        val state = OpenpilotUiState()
+        val detector = SafetyCueDetector()
+        state.applySelfdriveState(true, false, "TAKE CONTROL", "", OpenpilotUiState.ALERT_SIZE_FULL, OpenpilotUiState.ALERT_STATUS_CRITICAL, "softDisabling")
+        assertEquals(listOf(SafetyCue.CRITICAL_ALERT), detector.evaluate(state.snapshot(), 1_000L))
+        assertTrue(detector.evaluate(state.snapshot(), 9_000L).isEmpty())
+    }
+
+    @Test
     fun leadDepartureDetectorTriggersOnceWhenStoppedLeadPullsAhead() {
         val state = OpenpilotUiState()
         val detector = LeadDepartureDetector()
