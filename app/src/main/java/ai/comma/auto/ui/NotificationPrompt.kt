@@ -11,7 +11,8 @@ import androidx.core.content.ContextCompat
 
 /**
  * Asks once for the Android 13+ notification permission, when the first recording or Browser view
- * starts. Both work without it. Create this as a field: registering must happen before onStart.
+ * starts, or after a drive whose hotspot reminder was missed. All work without it.
+ * Create this as a field: registering must happen before onStart.
  */
 internal class NotificationPrompt(private val activity: AppCompatActivity) {
 

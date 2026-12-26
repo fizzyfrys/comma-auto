@@ -1885,6 +1885,8 @@ class CommaConnectionOrchestrator(
 
     fun isOnUsbCable(host: String): Boolean = discoveryManager.isOnUsbCable(host)
 
+    fun isOnHotspot(host: String): Boolean = discoveryManager.isOnHotspot(host)
+
     fun isOnSharedNetwork(host: String): Boolean = discoveryManager.isSameSubnet24(host)
 
     /** Only known while the comma is connected. */

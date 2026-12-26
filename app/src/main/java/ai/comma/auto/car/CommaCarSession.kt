@@ -1,6 +1,7 @@
 package ai.comma.auto.car
 
 import ai.comma.auto.CommaAutoApp
+import ai.comma.auto.service.HotspotReminder
 import android.content.Intent
 import androidx.car.app.AppManager
 import androidx.car.app.Screen
@@ -16,10 +17,12 @@ class CommaCarSession : Session() {
         val renderer = CarSurfaceRenderer(carContext, orchestrator)
         surfaceRenderer = renderer
 
+        val hotspotReminder = HotspotReminder(carContext.applicationContext, orchestrator)
         lifecycle.addObserver(renderer)
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onCreate(owner: LifecycleOwner) {
+                    hotspotReminder.onSessionStarted()
                     orchestrator.acquireClient()
                     carContext.getCarService(AppManager::class.java).setSurfaceCallback(renderer)
                 }
@@ -28,6 +31,7 @@ class CommaCarSession : Session() {
                     runCatching {
                         carContext.getCarService(AppManager::class.java).setSurfaceCallback(null)
                     }
+                    hotspotReminder.onSessionEnded()
                     orchestrator.releaseClient()
                 }
             },

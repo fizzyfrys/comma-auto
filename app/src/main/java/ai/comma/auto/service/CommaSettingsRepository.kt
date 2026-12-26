@@ -438,6 +438,16 @@ class CommaSettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_LINK_UNDO_PENDING, false)
         set(value) = prefs.edit().putBoolean(KEY_LINK_UNDO_PENDING, value).apply()
 
+    /** Autostart was on when this phone last looked at the comma, and was not turned off from here. */
+    var autostartWanted: Boolean
+        get() = prefs.getBoolean(KEY_AUTOSTART_WANTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOSTART_WANTED, value).apply()
+
+    /** The hotspot reminder could not be shown, because notifications are off. The phone screen then asks once. */
+    var hotspotReminderMissed: Boolean
+        get() = prefs.getBoolean(KEY_HOTSPOT_REMINDER_MISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_HOTSPOT_REMINDER_MISSED, value).apply()
+
     /** Answers and progress of the connection guide, in its own format. */
     var connectGuide: String
         get() = prefs.getString(KEY_CONNECT_GUIDE, "").orEmpty()
@@ -696,6 +706,8 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
         private const val KEY_CONNECT_GUIDE = "connect_guide"
         private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
+        private const val KEY_AUTOSTART_WANTED = "autostart_wanted"
+        private const val KEY_HOTSPOT_REMINDER_MISSED = "hotspot_reminder_missed"
         private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"
         private const val KEY_COMMA_AP_PASS = "comma_ap_passphrase"

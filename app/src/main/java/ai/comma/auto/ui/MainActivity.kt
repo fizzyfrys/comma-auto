@@ -119,6 +119,10 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         orchestrator.acquireClient()
         preview.hud.bind(orchestrator) { refresh() }
+        if (orchestrator.settingsRepo.hotspotReminderMissed) {
+            orchestrator.settingsRepo.hotspotReminderMissed = false
+            notificationPrompt.askOnce()
+        }
         loadSelectedTab()
         refresh()
     }
@@ -223,6 +227,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent) {
+        if (intent.action == ACTION_OPEN_HOTSPOT) {
+            intent.action = null
+            // Coming back later from the list of recent apps repeats the old tap
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) openHotspotSettings()
+            return
+        }
         if (intent.action != Intent.ACTION_VIEW) return
         intent.action = null
         pendingLink = null
@@ -261,16 +271,19 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private companion object {
-        const val SHORT_SCREEN_DP = 480
-        const val LARGE_TEXT_SCALE = 1.3f
-        const val TITLE_TAPS_TO_UNLOCK = 7
-        const val TITLE_TAP_WINDOW_MS = 1_500L
-        const val STATE_TAB = "tab"
-        const val STATE_LINK = "link"
-        const val STATE_LIVE_OPENED = "live_opened"
-        const val STATE_SECTION = "section"
-        val TABS = listOf(
+    internal companion object {
+        /** From the notification of [ai.comma.auto.service.HotspotReminder]. */
+        const val ACTION_OPEN_HOTSPOT = "ai.comma.auto.action.OPEN_HOTSPOT"
+
+        private const val SHORT_SCREEN_DP = 480
+        private const val LARGE_TEXT_SCALE = 1.3f
+        private const val TITLE_TAPS_TO_UNLOCK = 7
+        private const val TITLE_TAP_WINDOW_MS = 1_500L
+        private const val STATE_TAB = "tab"
+        private const val STATE_LINK = "link"
+        private const val STATE_LIVE_OPENED = "live_opened"
+        private const val STATE_SECTION = "section"
+        private val TABS = listOf(
             R.id.nav_drive to R.id.tabDrive,
             R.id.nav_library to R.id.tabLibrary,
             R.id.nav_device to R.id.tabDevice,

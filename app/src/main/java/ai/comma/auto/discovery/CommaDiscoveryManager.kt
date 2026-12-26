@@ -3,6 +3,7 @@ package ai.comma.auto.discovery
 import ai.comma.auto.webrtc.WebrtcdApiClient
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.CancellationException
@@ -137,6 +138,17 @@ class CommaDiscoveryManager(
     }
 
     fun isOnUsbCable(host: String): Boolean = isOnUsbCable(host, collectInterfaceIpv4Pairs())
+
+    fun isOnHotspot(host: String): Boolean = isOnHotspot(host, collectInterfaceIpv4Pairs(), joinedInterfaces())
+
+    /** Interfaces with which this phone is a guest, so not its own hotspot. Some phones join a second Wi-Fi with "wlan1". */
+    private fun joinedInterfaces(): Set<String> {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptySet()
+        @Suppress("DEPRECATION") // the replacement is a callback, and this is needed at once
+        return cm.allNetworks
+            .filter { cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }
+            .mapNotNullTo(HashSet()) { cm.getLinkProperties(it)?.interfaceName }
+    }
 
     private suspend fun discoverViaMdns(timeoutMs: Long): DiscoveredCommaDevice? {
         val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
@@ -435,6 +447,14 @@ class CommaDiscoveryManager(
             val prefix = subnetPrefix24(host) ?: return false
             val near = interfaces.filter { (_, ip) -> subnetPrefix24(ip) == prefix }
             return near.isNotEmpty() && near.all { (name, _) -> USB_INTERFACES.any { name.lowercase().startsWith(it) } }
+        }
+
+        /** Also false when nobody can tell, like [isOnUsbCable]. */
+        internal fun isOnHotspot(host: String, interfaces: List<Pair<String, String>>, joined: Set<String> = emptySet()): Boolean {
+            val prefix = subnetPrefix24(host) ?: return false
+            val near = interfaces.filter { (_, ip) -> subnetPrefix24(ip) == prefix }.map { it.first }
+            return near.isNotEmpty() &&
+                near.all { name -> name !in joined && interfacePriority(name) == 0 && USB_INTERFACES.none { name.lowercase().startsWith(it) } }
         }
 
         internal fun interfacePriority(name: String): Int {
