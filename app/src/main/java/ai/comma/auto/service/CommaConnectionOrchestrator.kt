@@ -1695,19 +1695,22 @@ class CommaConnectionOrchestrator(
     /** While Maps covers the app, silence would otherwise sound like all is well. */
     private fun watchForLostAlerts() {
         if (!alertsLost.onLost(moving = uiState.snapshot().vEgo > WALKING_MS, nowMs = SystemClock.elapsedRealtime())) return
+        alertsLostJob?.cancel()
         alertsLostJob = scope.launch {
-            delay(AlertsLostTimer.AFTER_MS + 100L) // a little longer, because the two clocks may differ
-            val wanted = clientRefCount.get() > 0 && activeSettings.run { !demoMode && audioCopilotMode != AudioCopilotMode.OFF }
-            if (alertsLost.isDue(SystemClock.elapsedRealtime(), wanted)) announceAlerts(lost = true)
+            do {
+                delay(AlertsLostTimer.AFTER_MS + 100L) // a little longer, because the two clocks may differ
+                val wanted = clientRefCount.get() > 0 && activeSettings.run { !demoMode && audioCopilotMode != AudioCopilotMode.OFF }
+                if (alertsLost.isDue(SystemClock.elapsedRealtime(), wanted)) announceAlerts(lost = true)
+            } while (alertsLost.isWaiting)
         }
     }
 
     private fun announceAlerts(lost: Boolean) {
         val mode = activeSettings.audioCopilotMode
+        if (mode == AudioCopilotMode.OFF) return
+        safetyAudio.playAlertsLost(lost)
         if (mode == AudioCopilotMode.VOICE_COPILOT && !alertAudio.inCall) {
             navSpeechEngine.speakAlert(appContext.getString(if (lost) R.string.say_alerts_paused else R.string.say_alerts_back), enabled = true)
-        } else if (mode != AudioCopilotMode.OFF) {
-            safetyAudio.playAlertsLost(lost)
         }
     }
 

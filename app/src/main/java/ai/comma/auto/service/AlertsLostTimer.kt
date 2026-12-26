@@ -11,6 +11,10 @@ class AlertsLostTimer {
     private var lostAtMs = 0L
     private var announcedAtMs: Long? = null
 
+    /** True while a loss may still have to be announced, so [isDue] must be asked again. */
+    @get:Synchronized
+    val isWaiting: Boolean get() = state == State.LOST_WHILE_MOVING
+
     /** True if the caller should ask [isDue] after [AFTER_MS]. Retries during the same loss don't start again. */
     @Synchronized
     fun onLost(moving: Boolean, nowMs: Long): Boolean {
@@ -24,11 +28,11 @@ class AlertsLostTimer {
     @Synchronized
     fun isDue(nowMs: Long, wanted: Boolean): Boolean {
         if (state != State.LOST_WHILE_MOVING || nowMs - lostAtMs < AFTER_MS) return false
-        val tooSoon = announcedAtMs?.let { nowMs - it < REPEAT_AFTER_MS } == true
-        if (!wanted || tooSoon) {
+        if (!wanted) {
             state = State.LOST
             return false
         }
+        if (announcedAtMs?.let { nowMs - it < REPEAT_AFTER_MS } == true) return false // later, if it lasts
         announcedAtMs = nowMs
         state = State.ANNOUNCED
         return true

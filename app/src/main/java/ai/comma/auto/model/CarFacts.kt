@@ -4,7 +4,7 @@ import org.json.JSONObject
 
 /**
  * What openpilot says about the car it is in, from its carParams message. Null means it did not say:
- * Bluetooth carries only the brand and flags. Stored under the same names, so one reader does both.
+ * Bluetooth carries only the brand, the flags and who controls the car. Stored under the same names, so one reader does both.
  */
 data class CarFacts(
     val brand: String,

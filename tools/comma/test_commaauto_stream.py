@@ -1085,7 +1085,7 @@ class BluetoothStatsTest(unittest.TestCase):
       "deviceState": {"deviceType": enum("tizi"), "maxTempC": number, "cpuTempC": [number, number + 5], "thermalStatus": enum("ok"),
                       "networkType": enum("wifi"), "memoryUsagePercent": 55, "freeSpacePercent": 0.0, "networkStrength": enum("good"),
                       "powerDrawW": number, "started": yes},
-      "carParams": {"brand": "honda", "flags": 12, "maxLateralAccel": number},
+      "carParams": {"brand": "honda", "flags": 12, "maxLateralAccel": number, "openpilotLongitudinalControl": yes, "passive": yes, "dashcamOnly": yes},
     }
 
   def test_only_the_agreed_fields(self):
@@ -1093,13 +1093,15 @@ class BluetoothStatsTest(unittest.TestCase):
                  carState={"vEgo": 12.3456, "aEgo": -0.001, "vCruiseCluster": float("nan"), "leftBlinker": False, "rightBlinker": True,
                            "gearShifter": {"enum": "drive"}, "cruiseState": {"enabled": False, "speed": 5}, "canValid": True},
                  radarState={"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {"present": False}},
-                 deviceState={"cpuTempC": [50.0, 61.26], "freeSpacePercent": 0.0, "started": False})
+                 deviceState={"cpuTempC": [50.0, 61.26], "freeSpacePercent": 0.0, "started": False},
+                 carParams={"brand": "nissan", "flags": 0, "openpilotLongitudinalControl": False, "carVin": "secret"})
     message, _ = self.message(10)
     self.assertEqual(message, {
       "selfdriveState": {"alertText1": "Größe", "experimentalMode": False, "personality": "relaxed"},
       "carState": {"vEgo": 12.35, "rightBlinker": True, "gearShifter": "drive", "cruiseState": {}},
       "radarState": {"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {}},
-      "deviceState": {"cpuTempC": 61.26, "freeSpacePercent": 0.0, "started": False}})
+      "deviceState": {"cpuTempC": 61.26, "freeSpacePercent": 0.0, "started": False},
+      "carParams": {"brand": "nissan", "flags": 0, "openpilotLongitudinalControl": False}})
     self.assertTrue(set(self.c.BLUETOOTH_FIELDS) <= self.c.SERVICES)
 
   def test_silence_instead_of_old_data(self):

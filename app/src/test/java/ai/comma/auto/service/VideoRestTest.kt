@@ -81,16 +81,24 @@ class VideoRestTest {
             state = State.NONE
             restarts = 0
             var seconds = 0
+            val blocked = seed % 8 == 0 // a recording lasts, so it doesn't come and go every few seconds
             while (seconds < 4 * 3_600) {
                 val step = random.nextInt(1, if (seed % 2 == 0) 20 else 700)
                 run(
                     step.toDouble(), random.nextInt(0, 5), wanted = random.nextBoolean(), moving = random.nextInt(4) > 0,
-                    blocked = random.nextInt(8) == 0, quiet = random.nextInt(4) > 0,
+                    blocked = blocked, quiet = random.nextInt(4) > 0,
                 )
                 seconds += step
             }
             // Within any ten minutes: at most one return from Maps, and one rest because of heat right after it
             assertTrue("seed $seed: $restarts restarts in 4 hours", restarts <= 4 * 6 * 3)
         }
+    }
+
+    @Test
+    fun aRecordingThatStartsDuringARestBringsTheVideoBack() {
+        assertEquals(State.HOT, run(10.5, THERMAL_STATUS_SEVERE))
+        assertEquals(State.NONE, run(60.0, THERMAL_STATUS_SEVERE, blocked = true))
+        assertEquals(2, restarts)
     }
 }

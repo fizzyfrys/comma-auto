@@ -468,7 +468,9 @@ class CommaSettingsRepository(context: Context) {
         val old = lastCar()
         if (old != null) {
             // Bluetooth knows less about the same car, so what Wi-Fi told before stays, with its date
-            if (old.isComplete && !car.isComplete && old.brand == car.brand && old.flags == car.flags) return
+            val same = old.brand == car.brand && old.flags == car.flags && old.passive == car.passive &&
+                old.openpilotLongitudinalControl == car.openpilotLongitudinalControl
+            if (old.isComplete && !car.isComplete && same) return
             if (old.copy(seenAtMs = car.seenAtMs) == car && car.seenAtMs - old.seenAtMs in 0 until CAR_RESAVE_MS) return
         }
         prefs.edit().putString(KEY_LAST_CAR, car.toJson().put("seenAtMs", car.seenAtMs).toString()).apply()

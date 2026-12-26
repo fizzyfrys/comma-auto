@@ -96,7 +96,9 @@ class YourCarTest {
     @Test
     fun bluetoothKeepsWhatWifiToldAboutTheSameCar() {
         val wifi = receive(civic)!!.copy(seenAtMs = 1_000)
-        val bluetooth = CarFacts("honda", flags = 4, seenAtMs = 2_000)
+        val bluetooth = CarFacts(
+            "honda", flags = 4, seenAtMs = 2_000, openpilotLongitudinalControl = wifi.openpilotLongitudinalControl, passive = wifi.passive,
+        )
         repo.rememberCar(bluetooth)
         assertEquals(bluetooth, repo.lastCar())
         repo.rememberCar(wifi)
@@ -104,6 +106,10 @@ class YourCarTest {
         assertEquals(wifi, repo.lastCar())
         repo.rememberCar(wifi.copy(seenAtMs = 90_000_000))
         assertEquals(90_000_000L, repo.lastCar()?.seenAtMs)
+        // Who brakes decides what the page says about emergency braking, so an older answer must not stay
+        val switched = bluetooth.copy(openpilotLongitudinalControl = wifi.openpilotLongitudinalControl != true)
+        repo.rememberCar(switched)
+        assertEquals(switched, repo.lastCar())
         repo.rememberCar(CarFacts("toyota", flags = 1))
         assertEquals("toyota", repo.lastCar()?.brand)
     }

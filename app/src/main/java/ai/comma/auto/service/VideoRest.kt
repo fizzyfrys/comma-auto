@@ -46,7 +46,7 @@ class VideoRest {
                 wanted && quiet && severeSinceMs == null -> State.NONE.also { unseenEndedMs = nowMs }
                 else -> State.UNSEEN
             }
-            State.HOT -> if (quiet && since(coolSinceMs, REST_MS)) State.NONE else State.HOT
+            State.HOT -> if (quiet && (blocked || since(coolSinceMs, REST_MS))) State.NONE else State.HOT
         }
         return state
     }

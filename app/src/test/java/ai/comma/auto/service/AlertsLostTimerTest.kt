@@ -69,4 +69,18 @@ class AlertsLostTimerTest {
         }
         assertEquals(listOf(0L, 300_000L, 600_000L, 900_000L), announced)
     }
+
+    @Test
+    fun aLossThatLastsIsAnnouncedAfterTheFiveMinutes() {
+        timer.onData()
+        lose(0)
+        assertTrue(timer.isDue(10_000, wanted = true))
+        assertTrue(timer.onData())
+        assertTrue(lose(90_000))
+        assertFalse(timer.isDue(100_000, wanted = true))
+        assertTrue(timer.isWaiting)
+        assertTrue(timer.isDue(310_000, wanted = true))
+        assertFalse(timer.isWaiting)
+        assertTrue(timer.onData())
+    }
 }

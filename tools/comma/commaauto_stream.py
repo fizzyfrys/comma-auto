@@ -1229,7 +1229,7 @@ BLUETOOTH_FIELDS = {
   "liveMapDataSP": (2, "speedLimitAheadValid speedLimitAhead speedLimitAheadDistance roadName"),
   "deviceState": (2, "deviceType maxTempC cpuTempC thermalStatus networkType memoryUsagePercent freeSpacePercent! networkStrength "
                      "powerDrawW! started!"),
-  "carParams": (0, "brand flags maxLateralAccel"),
+  "carParams": (0, "brand flags! maxLateralAccel openpilotLongitudinalControl! passive! dashcamOnly!"),
 }
 
 
