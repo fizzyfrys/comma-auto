@@ -135,6 +135,26 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
+    fun aMarkAlsoSavesTheLastSecondsUnlessTheyAreSavedAlready() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        fun fill() = repeat(3) { orchestrator.rollingClipBuffer.pushFrame(ByteArray(10), 320, 180) }
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        fill()
+        assertFalse("off", orchestrator.bookmarkMoment())
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+        orchestrator.rollingClipBuffer.clear()
+        assertFalse("nothing to save yet", orchestrator.bookmarkMoment())
+        fill()
+        assertTrue(orchestrator.bookmarkMoment())
+        assertFalse("just saved", orchestrator.bookmarkMoment())
+        assertEquals(4, orchestrator.eventRepo.listEvents().size)
+
+        val offline = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        repeat(3) { offline.rollingClipBuffer.pushFrame(ByteArray(10), 320, 180) }
+        assertFalse("the picture may be old", offline.bookmarkMoment())
+    }
+
+    @Test
     fun restoringBackupWithLocationOffKeepsRoutes() {
         val orchestrator = demoOrchestrator()
         val backup = orchestrator.exportSettingsBackup() // location is off by default

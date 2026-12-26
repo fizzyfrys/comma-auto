@@ -8,10 +8,12 @@ import ai.comma.auto.service.CommaConnectionOrchestrator
 import ai.comma.auto.service.DriveEventType
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -40,9 +42,11 @@ class TripHistoryActivity : AppCompatActivity() {
     private lateinit var chartView: DriveSummaryChartView
     private lateinit var modelShowdownContainer: LinearLayout
     private lateinit var eventsContainer: LinearLayout
+    private lateinit var btnMoreEvents: View
     private lateinit var tripsContainer: LinearLayout
 
     private var activeFilter = EventFilter.ALL
+    private var shownEvents = EVENTS_PAGE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +57,7 @@ class TripHistoryActivity : AppCompatActivity() {
         chartView = findViewById(R.id.driveSummaryChart)
         modelShowdownContainer = findViewById(R.id.modelShowdownContainer)
         eventsContainer = findViewById(R.id.eventsContainer)
+        btnMoreEvents = findViewById(R.id.btnMoreEvents)
         tripsContainer = findViewById(R.id.tripsContainer)
 
         findViewById<MaterialButton>(R.id.btnTripBack).setOnClickListener { finish() }
@@ -89,6 +94,11 @@ class TripHistoryActivity : AppCompatActivity() {
                 R.id.btnEventFilterSafety -> EventFilter.SAFETY
                 else -> EventFilter.ALL
             }
+            shownEvents = EVENTS_PAGE
+            refreshData()
+        }
+        btnMoreEvents.setOnClickListener {
+            shownEvents += EVENTS_PAGE
             refreshData()
         }
     }
@@ -182,11 +192,12 @@ class TripHistoryActivity : AppCompatActivity() {
             }
         }
 
+        btnMoreEvents.isVisible = filteredEvents.size > shownEvents
         eventsContainer.removeAllViews()
         if (filteredEvents.isEmpty()) {
             eventsContainer.addView(emptyMessageView(getString(R.string.events_empty)))
         } else {
-            for (ev in filteredEvents.take(40)) {
+            for (ev in filteredEvents.take(shownEvents)) {
                 val card = MaterialCardView(this).apply {
                     setCardBackgroundColor(getColor(R.color.comma_surface))
                     strokeColor = getColor(R.color.comma_border)
@@ -344,5 +355,9 @@ class TripHistoryActivity : AppCompatActivity() {
             putExtra(Intent.EXTRA_TEXT, combined)
         }
         startActivity(Intent.createChooser(intent, getString(R.string.action_export)))
+    }
+
+    private companion object {
+        const val EVENTS_PAGE = 40
     }
 }

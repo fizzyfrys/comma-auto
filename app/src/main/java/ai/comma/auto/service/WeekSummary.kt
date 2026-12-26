@@ -58,13 +58,12 @@ data class WeekSummary(
             fun tripsReachBackTo(ms: Long) = trips.size < DriveInsightsRepository.MAX_TRIPS || trips.last().startedAtMs < ms
             val week = stats(trips.filter { it.startedAtMs in weekStart..nowMs })
             val stops = events.filter { it.type == DriveEventType.DISENGAGEMENT && it.timestampMs in weekStart..nowMs }
-            val eventsReachBack = events.size < DriveEventRepository.MAX_EVENTS || events.last().timestampMs < weekStart
             return WeekSummary(
                 week = week,
                 before = if (tripsReachBackTo(beforeStart)) stats(trips.filter { it.startedAtMs in beforeStart until weekStart }) else null,
                 tripsComplete = tripsReachBackTo(weekStart),
                 // Trips keep their own count, so fewer events than that also means that some were cleared
-                eventsComplete = eventsReachBack && stops.size >= week.disengagements,
+                eventsComplete = stops.size in week.disengagements until DriveEventRepository.MAX_RECENT_DISENGAGEMENTS,
                 places = places(stops, locationOn),
                 unplaced = stops.count { it.roadName.isBlank() && !(locationOn && it.latitude != null && it.longitude != null) },
             )

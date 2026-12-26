@@ -74,8 +74,7 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 ### On the Android Auto Head Unit
 Adapts to any screen shape: standard, very wide, tall and square, and Coolwalk split-screen tiles. With **Automatic** framing the picture keeps its shape: at most 12% of one side is cut off, and speed, limits and navigation go around it or on its edges. When space runs out, details are hidden first, then the picture gets smaller. Alerts and warnings come before everything else.
 - **Top buttons**:
-  - **Mark** (star): saves the moment in your events, and in the clip if recording.
-  - **Save clip**: saves the last 20 seconds. Shown only when **Keep the last 20 s ready to save** is on.
+  - **Mark** (star): saves the moment in your events, and in the recording if there is one. Otherwise it also saves the last 20 seconds as a clip, if **Keep the last 20 s ready to save** is on.
   - **Camera**: switches between automatic, road and wide. Automatic uses `wideRoad` below 22 mph (10 m/s) and goes back to `road` above 34 mph (15 m/s).
   - **Setup**: at most six rows per screen, which is Android Auto's limit while driving.
     - **Status**: connection, address and software, with **Reconnect**.
