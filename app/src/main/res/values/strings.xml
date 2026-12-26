@@ -531,6 +531,57 @@
     <string name="device_beta_text">Not yet tested on a real comma. Use these only while parked.</string>
     <string name="device_drives">Drives on the comma</string>
     <string name="device_controls">Set up and manage</string>
+
+    <!-- Your car. Say only what openpilot's own files say, and never that emergency braking works. -->
+    <string name="your_car">Your car</string>
+    <string name="car_none">No car seen yet. With the car on, connect over Wi-Fi or the cable with the newest script on the comma. It can take a minute.</string>
+    <string name="car_needs_wifi">Bluetooth sends only the brand and a few details. For the rest, connect over Wi-Fi or the cable with the newest script on the comma. It can take a minute.</string>
+    <string name="car_seen_fmt">As openpilot reported it on %1$s. Changing settings or software on the comma can change this.</string>
+    <string name="car_not_told">openpilot has not told this app yet.</string>
+    <string name="car_model">Car</string>
+    <string name="car_model_brand_only">Only the brand is known.</string>
+    <string name="car_model_fmt">openpilot calls it %1$s. One name can cover several years and models.</string>
+    <string name="car_model_guess_fmt">openpilot\'s best guess from similar cars: %1$s</string>
+    <string name="car_sensors">Sees the car ahead with</string>
+    <string name="car_radar_and_camera">Radar and camera</string>
+    <string name="car_camera_only">Camera only</string>
+    <string name="car_radar_text">openpilot uses this car\'s radar together with its own camera.</string>
+    <string name="car_camera_only_text">openpilot does not use a radar in this car. The car\'s own systems may still have one.</string>
+    <string name="car_speed">Gas and brakes</string>
+    <string name="car_speed_openpilot">openpilot</string>
+    <string name="car_speed_car">The car\'s own cruise control</string>
+    <string name="car_speed_you">You and the car</string>
+    <string name="car_speed_openpilot_text">openpilot controls the speed and brakes while it is engaged.</string>
+    <string name="car_speed_car_text">openpilot steers, but does not control the gas or brakes.</string>
+    <string name="car_speed_alpha_text">An experimental switch on the comma lets it take over the gas and brakes too, but that may turn off the car\'s emergency braking.</string>
+    <string name="car_speed_you_text">openpilot is only watching. It does not steer or brake in this car.</string>
+    <string name="car_from_speed_fmt">From %1$d %2$s</string>
+    <string name="car_no_limit">No lowest speed set</string>
+    <string name="car_steer">Steering works</string>
+    <string name="car_steer_text">Below this speed you have to steer yourself.</string>
+    <string name="car_steer_any_text">Some cars still steer weakly or not at all at low speed.</string>
+    <string name="car_engage">Lowest speed to engage</string>
+    <string name="car_engage_text">You can turn openpilot on from this speed.</string>
+    <string name="car_engage_any_text">openpilot sets no limit for this car.</string>
+    <string name="car_engage_car_text">The car\'s own cruise control decides.</string>
+    <string name="car_aeb">The car\'s own emergency braking</string>
+    <string name="car_aeb_off">Expect it to be off</string>
+    <string name="car_aeb_maybe_off">May be off</string>
+    <string name="car_aeb_unsure">This app can\'t tell</string>
+    <string name="car_aeb_honda_radar">To control the brakes, openpilot switches off this car\'s radar.</string>
+    <string name="car_aeb_honda_camera">openpilot controls the brakes in place of the car\'s own camera.</string>
+    <string name="car_aeb_honda">Its car list says this turns off all of Honda\'s collision braking (CMBS), including emergency braking.</string>
+    <string name="car_aeb_alpha">openpilot controls the brakes. It warns that this is experimental on this car and may turn off automatic emergency braking.</string>
+    <string name="car_aeb_kept">openpilot controls the brakes. Its guide says it should leave the car\'s emergency braking on, but this app can\'t check that.</string>
+    <string name="car_aeb_untouched">openpilot does not control the brakes. Its guide says it should leave the car\'s emergency braking on, but this app can\'t check that.</string>
+    <string name="car_aeb_advice">Never rely on emergency braking because of this page. Look for a warning light in the car, read the car\'s manual, and ask the developers of the software on your comma.</string>
+    <string name="honda_title">Honda and MVL</string>
+    <string name="honda_nidec">openpilot lists your car as a Nidec model. It can read the radar in these cars.</string>
+    <string name="honda_bosch">openpilot lists your car as a Bosch model with a radar.</string>
+    <string name="honda_radarless">openpilot lists your car as a Bosch model without a radar.</string>
+    <string name="honda_mvl">In the versions checked in December 2026, MVL\'s main branches read the radar only in Nidec cars. In Bosch cars they use only the camera. A test branch, sp-radtest, also reads the radar in some Bosch cars. Its code says emergency braking is off there while openpilot controls the brakes.</string>
+
+    <!-- Connection card -->
     <string name="connection_more">More connection options</string>
     <string name="connection_less">Fewer connection options</string>
 
@@ -657,6 +708,7 @@
     <!-- Car screens -->
     <string name="car_setup">Setup</string>
     <string name="car_status">Status</string>
+    <string name="car_status_car_fmt">%1$s · Gas and brakes: %2$s</string>
     <string name="car_sound">Sound and recording</string>
     <string name="car_units_text">Off shows mph</string>
     <string name="car_demo">Demo mode</string>

@@ -2,6 +2,8 @@ package ai.comma.auto.car
 
 import ai.comma.auto.R
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.ui.sensorsRes
+import ai.comma.auto.ui.speedControlRes
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -34,7 +36,7 @@ class CommaCarStatusScreen(
         }
     }
 
-    /** Two lines for the connection, then two for the comma. */
+    /** Two lines each for the connection, the comma and the car. */
     private fun texts(): List<String> {
         val snap = orchestrator.uiState.snapshot()
         val settings = orchestrator.currentSettings()
@@ -42,6 +44,8 @@ class CommaCarStatusScreen(
         val device = snap.friendlyDeviceName.ifBlank { unknown }
         val address = if (settings.overBluetooth) carContext.getString(R.string.connect_by_bt) else orchestrator.knownHost() ?: unknown
         val software = if (snap.sunnypilotDetected) "sunnypilot · ${snap.activeDrivingModelLabel}" else snap.activeDrivingModelLabel
+        // the car that sends data now, not one that another comma was in
+        val car = orchestrator.settingsRepo.lastCar()?.takeIf { it.brand == snap.carBrand && it.flags == snap.carFlags }
         return listOf(
             carContext.connectionText(snap, orchestrator.connectProblem),
             if (settings.statsOnly) {
@@ -51,6 +55,10 @@ class CommaCarStatusScreen(
             },
             "$device · $address",
             software.ifBlank { unknown },
+            car?.model ?: unknown,
+            car?.let {
+                carContext.getString(R.string.car_status_car_fmt, carContext.getString(it.sensorsRes), carContext.getString(it.speedControlRes))
+            } ?: unknown,
         )
     }
 
@@ -71,6 +79,13 @@ class CommaCarStatusScreen(
                     .setTitle(carContext.getString(R.string.section_device))
                     .addText(texts[2])
                     .addText(texts[3])
+                    .build(),
+            )
+            .addRow( // always there, because Android Auto counts a changed number of rows as another screen
+                Row.Builder()
+                    .setTitle(carContext.getString(R.string.your_car))
+                    .addText(texts[4])
+                    .addText(texts[5])
                     .build(),
             )
             .addAction(

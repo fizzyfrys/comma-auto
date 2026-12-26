@@ -1,5 +1,6 @@
 package ai.comma.auto.protocol
 
+import ai.comma.auto.model.CarFacts
 import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
@@ -16,6 +17,7 @@ class CerealJsonAdapter(
     private val onDisconnectMessage: ((String) -> Unit)? = null,
     private val onNavInstructionUpdate: (() -> Unit)? = null,
     private val onMicrophone: (pcm16: ByteArray, sampleRate: Int) -> Unit = { _, _ -> },
+    private val onCarFacts: (CarFacts) -> Unit = {},
 ) {
     private val lock = Any()
     private val buffer = StringBuilder()
@@ -522,6 +524,7 @@ class CerealJsonAdapter(
                     null
                 }
                 state.applyCarParams(brand = brand, flags = flags, maxLateralAccel = maxLat)
+                CarFacts.from(data, System.currentTimeMillis())?.let(onCarFacts)
                 false
             }
 

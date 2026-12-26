@@ -197,6 +197,7 @@ class CommaConnectionOrchestrator(
             navSpeechEngine.maybeSpeak(uiState.snapshot(), activeSettings.spokenNavGuidance)
         },
         onMicrophone = { pcm16, sampleRate -> if (listening) microphonePlayer.play(pcm16, sampleRate) },
+        onCarFacts = { if (!activeSettings.demoMode) settingsRepo.rememberCar(it) },
     )
 
     private val clientRefCount = AtomicInteger(0)
