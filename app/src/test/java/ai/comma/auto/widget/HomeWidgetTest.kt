@@ -52,6 +52,8 @@ class HomeWidgetTest {
         orchestrator.uiState.notifyNow()
         val parked = app.getString(R.string.widget_parked_fmt, ai.comma.auto.ui.parkedTime(spot.timestampMs))
         waitFor(id, R.id.widgetParked, parked)
+        val deadline = System.currentTimeMillis() + 5_000 // the test draws line by line, and the tap comes last
+        while (!view(id, R.id.widgetParked).hasOnClickListeners() && System.currentTimeMillis() < deadline) Thread.sleep(10)
         view(id, R.id.widgetParked).performClick()
         assertTrue(shadowOf(app).nextStartedActivity.dataString!!.startsWith("geo:37.500000,-122.250000?q="))
 

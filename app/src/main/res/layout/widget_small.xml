@@ -20,6 +20,7 @@
 
     <TextView
         android:id="@+id/widgetDrive"
+        android:visibility="gone"
         style="@style/Text.CommaAuto.Widget"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -30,6 +31,7 @@
 
     <TextView
         android:id="@+id/widgetParked"
+        android:visibility="gone"
         style="@style/Text.CommaAuto.Widget.Parked"
         android:layout_width="match_parent"
         android:layout_height="0dp"
