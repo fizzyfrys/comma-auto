@@ -54,7 +54,7 @@ class DriveEventDetector {
                         id = nextId(nowMs),
                         timestampMs = nowMs,
                         type = DriveEventType.DISENGAGEMENT,
-                        title = if (stopReason != null) "openpilot Stopped Itself" else "openpilot Disengaged",
+                        title = if (stopReason != null) TITLE_STOPPED_ITSELF else "openpilot Disengaged",
                         detail = "$speedVal $unit" + (stopReason ?: if (snap.brakePressed) "Brake" else "").let { if (it.isEmpty()) it else " · $it" },
                         speedMs = snap.vEgo,
                         roadName = snap.roadName,
@@ -292,6 +292,9 @@ class DriveEventDetector {
     private fun nextId(nowMs: Long): String = "ev_${nowMs}_${seq.incrementAndGet()}"
 
     companion object {
+        /** Saved with every such event, so changing it would hide the older ones from [openpilotStoppedItself]. */
+        internal const val TITLE_STOPPED_ITSELF = "openpilot Stopped Itself"
+
         private const val BOOKMARK_REPEAT_MS = 2_000L
         private const val COOLDOWN_DISENGAGE_MS = 6_000L
         private const val COOLDOWN_CRITICAL_MS = 8_000L
@@ -304,3 +307,7 @@ class DriveEventDetector {
         private const val COOLDOWN_THERMAL_MS = 60_000L
     }
 }
+
+/** True when openpilot ended the engagement, false when the driver did. Only for disengagements. */
+internal val DriveEvent.openpilotStoppedItself: Boolean
+    get() = title == DriveEventDetector.TITLE_STOPPED_ITSELF

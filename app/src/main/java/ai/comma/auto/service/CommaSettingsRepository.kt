@@ -45,6 +45,8 @@ data class ParkedLocation(
     val latitude: Double,
     val longitude: Double,
     val timestampMs: Long,
+    /** The connection ended on the road, so this is only where the car was last seen. */
+    val moving: Boolean = false,
 )
 
 data class CommaSettings(
@@ -566,6 +568,7 @@ class CommaSettingsRepository(context: Context) {
                 latitude = obj.getDouble("lat"),
                 longitude = obj.getDouble("lon"),
                 timestampMs = obj.getLong("ts"),
+                moving = obj.optBoolean("moving"),
             )
         }.getOrNull()
     }
@@ -576,6 +579,7 @@ class CommaSettingsRepository(context: Context) {
             put("lat", location.latitude)
             put("lon", location.longitude)
             put("ts", location.timestampMs)
+            put("moving", location.moving)
         }.toString()
         prefs.edit().putString(KEY_PARKED_LOCATION, json).apply()
     }

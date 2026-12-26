@@ -46,6 +46,10 @@
         <item quantity="one">%1$d trip</item>
         <item quantity="other">%1$d trips</item>
     </plurals>
+    <plurals name="count_drives">
+        <item quantity="one">%1$d drive</item>
+        <item quantity="other">%1$d drives</item>
+    </plurals>
     <plurals name="count_disengagements">
         <item quantity="one">%1$d disengagement</item>
         <item quantity="other">%1$d disengagements</item>
@@ -411,6 +415,24 @@
     <string name="filter_bookmarks">Marks</string>
     <string name="filter_disengages">Disengaged</string>
     <string name="filter_safety">Safety</string>
+    <string name="section_week">Last 7 days</string>
+    <string name="week_empty">No drives in the last 7 days.</string>
+    <string name="week_totals_fmt">%1$s · %2$.1f %3$s · %4$d%% assisted</string>
+    <string name="week_rate_fmt">%1$.1f disengagements per 100 %2$s</string>
+    <string name="week_no_rate_fmt">%1$s. That is too little driving to work out how often.</string>
+    <string name="week_fewer_fmt">%1$.1f fewer than in the 7 days before. Assisted was %2$d%% then.</string>
+    <string name="week_more_fmt">%1$.1f more than in the 7 days before. Assisted was %2$d%% then.</string>
+    <string name="week_same_fmt">The same as in the 7 days before. Assisted was %1$d%% then.</string>
+    <string name="week_trips_missing">Not the whole week: the app keeps only your latest trips.</string>
+    <string name="section_week_places">Where openpilot stops most</string>
+    <string name="week_places_none">No place came up more than once.</string>
+    <string name="week_unplaced_fmt">%1$s without a road name or saved location.</string>
+    <string name="week_events_missing">Some events of this week are no longer kept, so places may be missing.</string>
+    <string name="week_place_fmt">%1$s, %2$d times\n%3$s</string>
+    <string name="week_spot">Near the same spot</string>
+    <string name="week_stopped_itself_fmt">openpilot stopped itself: %1$d</string>
+    <string name="week_took_over_fmt">you took over: %1$d</string>
+    <string name="week_map_label">openpilot stopped here</string>
     <string name="section_model_showdown">Model comparison</string>
     <string name="models_empty">Nothing to compare yet. Models appear here after a drive.</string>
     <string name="section_event_timeline">Events</string>
@@ -538,6 +560,15 @@
     <string name="action_browser_start">Start Browser view</string>
     <string name="action_browser_stop">Stop Browser view</string>
     <string name="browser_on_message">Anyone with this address on the same network can watch:\n\n%1$s</string>
+
+    <!-- Home screen widget. The preview values are only shown while choosing a widget. -->
+    <string name="widget_description">Shows if your comma is connected, your last drive and where you parked</string>
+    <string name="widget_drive_fmt">Last drive: %1$.1f %2$s · %3$d%% assisted</string>
+    <string name="widget_parked_fmt">Parked %1$s</string>
+    <string name="widget_last_seen_fmt">Car last seen %1$s</string>
+    <string name="widget_parked_desc_fmt">%1$s. Open in a maps app.</string>
+    <string name="widget_preview_drive" formatted="false">Last drive: 12.4 mi · 87% assisted</string>
+    <string name="widget_preview_parked">Parked Jun 3, 5:32 PM</string>
 
     <!-- Library tab -->
     <string name="library_clips">Clips</string>

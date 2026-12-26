@@ -6,6 +6,7 @@ import ai.comma.auto.recording.RecordedClip
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
@@ -13,6 +14,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Actions shared by several screens. */
 
@@ -22,6 +26,18 @@ internal fun Context.toast(@StringRes message: Int, vararg args: Any) {
 
 internal fun Context.countText(@PluralsRes name: Int, count: Int): String =
     resources.getQuantityString(name, count, count)
+
+/** Shows a place in any maps app. The place leaves this app only when the user opens it. */
+internal fun Context.mapIntent(latitude: Double, longitude: Double, @StringRes label: Int): Intent {
+    val spot = String.format(Locale.US, "%.6f,%.6f", latitude, longitude)
+    return Intent(Intent.ACTION_VIEW, Uri.parse("geo:$spot?q=$spot(${Uri.encode(getString(label))})"))
+}
+
+internal fun Context.openMap(latitude: Double, longitude: Double, @StringRes label: Int) {
+    runCatching { startActivity(mapIntent(latitude, longitude, label)) }.onFailure { toast(R.string.msg_no_maps_app) }
+}
+
+internal fun parkedTime(timestampMs: Long): String = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(timestampMs))
 
 internal fun Context.toggleRecording(orchestrator: CommaConnectionOrchestrator, notifications: NotificationPrompt) {
     val wasRecording = orchestrator.isRecording()

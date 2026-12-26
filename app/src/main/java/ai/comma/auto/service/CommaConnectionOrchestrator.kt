@@ -334,6 +334,9 @@ class CommaConnectionOrchestrator(
 
     fun currentSettings(): CommaSettings = activeSettings
 
+    /** The last screen has closed and the connection is about to end, unless one opens again. */
+    val isLingering: Boolean get() = lingerJob != null
+
     /** The comma's address as far as the app knows it, without looking for it. Null before the first connection. */
     fun knownHost(): String? {
         val snap = uiState.snapshot()
@@ -1001,6 +1004,7 @@ class CommaConnectionOrchestrator(
                             releaseClient(mayLinger = false)
                         }
                     }
+                    uiState.notifyNow() // the home screen widget stops saying "Live" now, in case Android ends the app
                     return
                 }
                 unregisterNetworkCallback()
@@ -1155,6 +1159,7 @@ class CommaConnectionOrchestrator(
                         latitude = snap.gpsLat,
                         longitude = snap.gpsLon,
                         timestampMs = now,
+                        moving = snap.vEgo >= 0.8,
                     ),
                 )
             }

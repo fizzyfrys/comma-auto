@@ -54,7 +54,12 @@ class DriveEventRepository(
     fun addEvent(event: DriveEvent): DriveEvent = synchronized(lock) {
         val current = getOrLoadLocked().toMutableList()
         current.add(0, event)
-        val trimmed = current.sortedByDescending { it.timestampMs }.take(MAX_EVENTS)
+        val sorted = current.sortedByDescending { it.timestampMs }
+        // The weekly summary needs these, and warnings such as a hot comma can fill the list within hours
+        val recentMs = sorted.first().timestampMs - 2 * WeekSummary.WEEK_MS
+        val trimmed = sorted.take(MAX_EVENTS) + sorted.drop(MAX_EVENTS)
+            .filter { it.type == DriveEventType.DISENGAGEMENT && it.timestampMs >= recentMs }
+            .take(MAX_EVENTS)
         cachedEvents = trimmed
         saveLocked(trimmed)
         event
@@ -210,6 +215,7 @@ class DriveEventRepository(
     }
 
     companion object {
+        /** Of all types together. Recent disengagements can come on top, up to the same number. */
         const val MAX_EVENTS = 200
         private val CSV_UTC_FMT: DateTimeFormatter = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
