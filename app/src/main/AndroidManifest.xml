@@ -123,6 +123,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.YourCarActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.ConnectGuideActivity"
             android:exported="false" />
 

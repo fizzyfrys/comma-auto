@@ -2,6 +2,7 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.CarFacts
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
@@ -205,6 +206,7 @@ class CommaSettingsRepository(context: Context) {
     private val homePlace = ParsedPref(::decodePlace)
     private val workPlace = ParsedPref(::decodePlace)
     private val parkedLocation = ParsedPref(::decodeParkedLocation)
+    private val lastCar = ParsedPref(::decodeCar)
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
 
@@ -444,6 +446,23 @@ class CommaSettingsRepository(context: Context) {
     var connectGuide: String
         get() = prefs.getString(KEY_CONNECT_GUIDE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_CONNECT_GUIDE, value).apply()
+
+    // --- The car the comma was last in (this phone only, so not part of settings backups) ---
+
+    fun lastCar(): CarFacts? = lastCar.get(prefs.getString(KEY_LAST_CAR, null))
+
+    private fun decodeCar(raw: String?): CarFacts? =
+        raw?.let { runCatching { JSONObject(it).run { CarFacts.from(this, getLong("seenAtMs")) } }.getOrNull() }
+
+    fun rememberCar(car: CarFacts) = synchronized(lock) {
+        val old = lastCar()
+        if (old != null) {
+            // Bluetooth knows less about the same car, so what Wi-Fi told before stays, with its date
+            if (old.isComplete && !car.isComplete && old.brand == car.brand && old.flags == car.flags) return
+            if (old.copy(seenAtMs = car.seenAtMs) == car && car.seenAtMs - old.seenAtMs in 0 until CAR_RESAVE_MS) return
+        }
+        prefs.edit().putString(KEY_LAST_CAR, car.toJson().put("seenAtMs", car.seenAtMs).toString()).apply()
+    }
 
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
@@ -699,6 +718,8 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_WIRELESS_LINK_PASSED = "wireless_link_test_passed"
         private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
         private const val KEY_CONNECT_GUIDE = "connect_guide"
+        private const val KEY_LAST_CAR = "last_car"
+        private const val CAR_RESAVE_MS = 60 * 60 * 1000L
         private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
         private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"

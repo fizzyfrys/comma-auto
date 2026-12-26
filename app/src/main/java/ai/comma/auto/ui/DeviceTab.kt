@@ -29,6 +29,9 @@ internal class DeviceTab(shell: PhoneShell) {
 
     init {
         btnCheck.setOnClickListener { check() }
+        activity.findViewById<View>(R.id.btnYourCar).setOnClickListener {
+            activity.startActivity(Intent(activity, YourCarActivity::class.java))
+        }
         activity.findViewById<View>(R.id.btnCommaDrives).setOnClickListener {
             activity.startActivity(Intent(activity, CommaDrivesActivity::class.java))
         }

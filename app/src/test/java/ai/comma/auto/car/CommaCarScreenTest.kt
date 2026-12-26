@@ -2,6 +2,7 @@ package ai.comma.auto.car
 
 import ai.comma.auto.CommaAutoApp
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.CarFacts
 import ai.comma.auto.model.ConnectionPhase
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.HudPreset
@@ -63,6 +64,8 @@ class CommaCarScreenTest {
         }
         val status = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
         assertEquals(listOf("Reconnect", "Stats only"), status.pane.actions.map { it.title.toString() })
+        assertTrue(status.pane.rows.size <= 4) // the car library's own limit for a pane
+        assertEquals(listOf("Unknown", "Unknown"), status.pane.rows.last().texts.map { it.toString() })
         assertFalse(orchestrator.currentSettings().telemetryOnly)
         orchestrator.setStatsOnly(true)
         val withoutVideo = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
@@ -70,6 +73,11 @@ class CommaCarScreenTest {
         orchestrator.updateSettings { it.copy(telemetryOnly = false, connectivityMode = ConnectivityMode.BLUETOOTH) }
         val bluetooth = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
         assertEquals("there is no video to show", listOf("Reconnect"), bluetooth.pane.actions.map { it.title.toString() })
+        orchestrator.settingsRepo.rememberCar(CarFacts("honda", "HONDA_CIVIC", 16, radarUnavailable = false, openpilotLongitudinalControl = true))
+        orchestrator.uiState.applyCarParams("honda", 16, null)
+        val withCar = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
+        assertEquals(listOf("Honda Civic", "Radar and camera · Gas and brakes: openpilot"), withCar.pane.rows.last().texts.map { it.toString() })
+        assertEquals("the same screen to Android Auto", withCar.pane.rows.map { it.title.toString() }, status.pane.rows.map { it.title.toString() })
         assertEquals("the same screen to Android Auto", status.pane.rows.map { it.title.toString() }, withoutVideo.pane.rows.map { it.title.toString() })
     }
 
