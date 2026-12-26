@@ -2,6 +2,7 @@ package ai.comma.auto.ui
 
 import ai.comma.auto.R
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.recording.RecordedClip
 import ai.comma.auto.service.CommaConnectionOrchestrator
 import android.content.Context
 import android.content.Intent
@@ -9,7 +10,9 @@ import android.widget.Toast
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.File
 
 /** Actions shared by several screens. */
 
@@ -99,6 +102,20 @@ internal fun Context.shareText(text: String, @StringRes subject: Int) {
         putExtra(Intent.EXTRA_TEXT, text)
     }
     startActivity(Intent.createChooser(intent, getString(subject)))
+}
+
+/** Opens [clip] in the phone's own video player. */
+internal fun Context.playVideo(clip: RecordedClip) {
+    runCatching {
+        val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/mp4")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(intent)
+    }.onFailure {
+        toast(R.string.msg_no_video_app)
+    }
 }
 
 private val STORAGE_LIMITS_GB = listOf(2, 4, 8, 16)

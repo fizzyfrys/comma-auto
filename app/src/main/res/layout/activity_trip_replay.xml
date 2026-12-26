@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tripReplayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/comma_bg"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnReplayBack"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/action_back"
+            android:textColor="@color/comma_cyan" />
+
+        <TextView
+            android:id="@+id/txtReplayTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="@string/trip_untitled"
+            android:textColor="@color/comma_text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/replayScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/txtReplaySummary"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/txtReplayNoRoute"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <ai.comma.auto.ui.TripRouteView
+                android:id="@+id/replayRoute"
+                android:layout_width="match_parent"
+                android:layout_height="300dp"
+                android:background="@color/comma_surface"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/txtReplayMoment"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:minLines="2"
+                android:paddingTop="8dp"
+                android:textColor="@color/comma_text_primary"
+                android:textSize="16sp" />
+
+            <com.google.android.material.slider.Slider
+                android:id="@+id/replaySlider"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/desc_replay_slider"
+                android:enabled="false"
+                android:saveEnabled="false"
+                android:valueFrom="0"
+                android:valueTo="1" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReplayPlay"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:enabled="false"
+                android:minHeight="48dp"
+                android:text="@string/replay_play" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReplayMaps"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/replay_open_maps"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReplayRecording"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/replay_play_recording"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/txtReplayRecording"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/txtReplayLegend"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/replay_legend"
+                android:visibility="gone" />
+
+            <TextView
+                style="@style/Text.CommaAuto.Section"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/section_event_timeline" />
+
+            <TextView
+                android:id="@+id/txtReplayNoEvents"
+                style="@style/Text.CommaAuto.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/replay_no_events"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/replayEvents"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

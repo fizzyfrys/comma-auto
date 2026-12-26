@@ -212,7 +212,7 @@ class PhoneScreensTest {
     @Test
     fun controlsAreLargeEnoughAndTextIsReadable() {
         val activities = listOf(
-            MainActivity::class.java, LiveViewActivity::class.java, RecordingsActivity::class.java, TripHistoryActivity::class.java,
+            MainActivity::class.java, LiveViewActivity::class.java, RecordingsActivity::class.java, TripHistoryActivity::class.java, TripReplayActivity::class.java,
             CommaControlActivity::class.java, CommaDrivesActivity::class.java, ConnectGuideActivity::class.java,
         )
         for (type in activities) {

@@ -120,9 +120,8 @@ class TripRouteStore(
         }
     }
 
-    fun listRoutes(): List<StoredTripRoute> = synchronized(lock) {
-        loadLocked()
-    }
+    /** Only reads the file under the lock: parsing takes long enough to hold up [recordPoint] during a drive. */
+    fun listRoutes(): List<StoredTripRoute> = parseRoutes(synchronized(lock) { readLocked() })
 
     fun clearAll() {
         synchronized(lock) {
@@ -210,11 +209,13 @@ class TripRouteStore(
         }.toString()
     }
 
-    private fun loadLocked(): List<StoredTripRoute> {
-        if (!storeFile.exists()) return emptyList()
+    private fun loadLocked(): List<StoredTripRoute> = parseRoutes(readLocked())
+
+    private fun readLocked(): String = runCatching { storeFile.readText() }.getOrDefault("")
+
+    private fun parseRoutes(raw: String): List<StoredTripRoute> {
+        if (raw.isBlank()) return emptyList()
         return runCatching {
-            val raw = storeFile.readText()
-            if (raw.isBlank()) return emptyList()
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -283,7 +284,7 @@ class TripRouteStore(
         private const val MIN_INTERVAL_MS = 3_000L
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
         private const val MIN_DISTANCE_M = 25.0
-        private const val MAX_POINTS_PER_TRIP = 600
+        internal const val MAX_POINTS_PER_TRIP = 600
         private const val MAX_STORED_ROUTES = 15
 
         internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

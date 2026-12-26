@@ -52,6 +52,8 @@
     </plurals>
     <string name="unit_km">km</string>
     <string name="unit_mi">mi</string>
+    <string name="unit_m">m</string>
+    <string name="unit_ft">ft</string>
     <string name="unit_kmh">km/h</string>
     <string name="unit_mph">mph</string>
 
@@ -428,6 +430,32 @@
     <string name="trip_title_fmt">%1$s · %2$.1f %3$s · %4$d%% engaged%5$s</string>
     <string name="trip_mads_fmt">" · %1$d%% MADS"</string>
     <string name="trip_meta_fmt">%1$s · %2$d min · top speed %3$d %4$s · peak %5$.2f g · comfort %6$d%7$s · %8$d marks · %9$d disengagements</string>
+    <string name="replay_open">Tap to replay</string>
+    <string name="replay_summary_fmt">%1$s · %2$.1f %3$s · %4$d min</string>
+    <string name="replay_trip_gone">This trip is no longer saved</string>
+    <string name="replay_start">Start</string>
+    <string name="replay_end">End</string>
+    <string name="replay_north">N</string>
+    <string name="replay_legend">Thick green: openpilot. Dashed blue: steering only (MADS). Thin white: you. A break in the line means no position was saved there.</string>
+    <string name="replay_no_route">No route is saved for this trip. Only the newest 15 routes are kept, and only when the comma had GPS.</string>
+    <string name="replay_no_route_location_off">There is no route because location is off. To save routes from now on, turn on parked spot and routes in Settings under Privacy.</string>
+    <string name="replay_speed_fmt">%1$d %2$s</string>
+    <string name="replay_moment_fmt">%1$s · %2$s · %3$s</string>
+    <string name="replay_moment_gap_fmt">%1$s · no position saved here (stopped or no GPS)</string>
+    <string name="replay_who_openpilot">openpilot was driving</string>
+    <string name="replay_who_steering">steering only (MADS)</string>
+    <string name="replay_who_driver">you were driving</string>
+    <string name="replay_who_stopped">openpilot had just stopped</string>
+    <string name="replay_play">Play at 20× speed</string>
+    <string name="replay_pause">Pause</string>
+    <string name="replay_open_maps">Open this spot in Maps</string>
+    <string name="replay_play_recording">Play recording</string>
+    <string name="replay_recording_at_fmt">The video opens at its beginning. This moment is at %1$s.</string>
+    <string name="replay_no_recording_now">No recording of this moment.</string>
+    <string name="replay_no_recordings">No recordings of this trip on this phone.</string>
+    <string name="replay_no_events">No events are saved for this trip.</string>
+    <string name="desc_replay_slider">Time in the trip</string>
+    <string name="desc_replay_route_fmt">Route of this trip, north up, with %1$s marked. The time, speed and driver are below it.</string>
     <string name="chart_engaged">Engaged</string>
     <string name="chart_week">This week</string>
     <string name="chart_marks">Marks</string>

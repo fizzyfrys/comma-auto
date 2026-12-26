@@ -234,7 +234,7 @@ class RecordingsActivity : AppCompatActivity() {
                 setPadding(0, (10 * density).toInt(), 0, 0)
             }
 
-            actionsRow.addView(actionBtn(getString(R.string.clip_action_play)) { playClip(clip) })
+            actionsRow.addView(actionBtn(getString(R.string.clip_action_play)) { playVideo(clip) })
             actionsRow.addView(
                 actionBtn(getString(if (clip.starred) R.string.clip_action_unstar else R.string.clip_action_star)) {
                     clipStore.setStarred(clip.id, !clip.starred)
@@ -470,19 +470,6 @@ class RecordingsActivity : AppCompatActivity() {
                 snapshotCapturer.exportToPublicPictures(this@RecordingsActivity, snap)
             }
             toast(if (uri != null) R.string.msg_exported_pictures else R.string.msg_export_failed)
-        }
-    }
-
-    private fun playClip(clip: RecordedClip) {
-        runCatching {
-            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", File(clip.filePath))
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "video/mp4")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(intent)
-        }.onFailure {
-            toast(R.string.msg_no_video_app)
         }
     }
 

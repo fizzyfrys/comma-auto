@@ -276,7 +276,16 @@ class TripHistoryActivity : AppCompatActivity() {
                 }
                 col.addView(title)
                 col.addView(meta)
+                col.addView(
+                    TextView(this).apply {
+                        setText(R.string.replay_open)
+                        setTextColor(getColor(R.color.comma_cyan))
+                        textSize = 12f
+                        setPadding(0, (4 * density).toInt(), 0, 0)
+                    },
+                )
                 card.addView(col)
+                card.setOnClickListener { startActivity(TripReplayActivity.createIntent(this, trip.id)) }
                 tripsContainer.addView(card)
             }
         }
