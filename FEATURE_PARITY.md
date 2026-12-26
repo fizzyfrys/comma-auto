@@ -87,7 +87,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), link quality grade & thermal badge | Both | Yes | Yes | `EXCELLENT`/`GOOD`/`FAIR`/`POOR` grading from `PeerConnection.getStats()` surfaced across HUD, Details, Drive tab & Browser |
 | [x] | Automatic Safety Event Detector & Manual Moment Bookmarking | CommaAuto | Yes (`★`) | Yes | Logs disengagements, critical alerts, blind-spot conflicts, hard braking, steer saturation, thermal warnings & manual bookmarks |
 | [x] | Trip Analytics & Filterable Event Timeline (`TripHistoryActivity`) + CSV export | CommaAuto | N/A | Yes | `DriveSummaryChartView` 4 KPI cards + 7-trip chart, event filter pills, trip history & location-redacted CSV export |
-| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible in Settings → Help and disconnected AA surface (with AA network topology hint) |
+| [x] | Rolling connection log | Both | No | Yes | In Settings → Help; the car shows one line with the reason |
 | [x] | Support Diagnostics Bundle export | CommaView | N/A | Yes | `DiagnosticsBundleBuilder` creates redacted JSON support bundle via `ACTION_SEND` |
 
 ---
@@ -131,7 +131,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | sunnypilot Blendful 3D cyan lane centerline ribbon & `EDGE BLOCK` guard | sunnypilot | Yes | Yes | Variance-weighted centerline from `modelDataV2SP` + `modelV2.laneLineStds` (amber when going around) |
 | [x] | sunnypilot `GREEN LIGHT ▲` alert & active model / runner / NNLC status | sunnypilot | Yes | Yes | Parses `e2eAlerts`, `modelManagerSP`, `carParamsSP.neuralNetworkLateralControl` |
 | [x] | 20s Rolling Dashcam Loop Buffer (`Save 20s` + event auto-save) | CommaAuto | Yes | Yes | RAM-bounded `RollingClipBuffer` (~80 JPEG frames / 6 MB) flushes to starred H.264 MP4 |
-| [x] | Audio Co-Pilot Mode (`Off / Chimes / Voice Co-Pilot` TTS) | CommaAuto | Yes | Yes | Speaks safety cues (`Green light`, `Closing fast`, `Road edge blocking lane change`, `Steering paused`) |
+| [x] | Alert sounds (`Off / Warnings only / Chimes / Spoken`) | CommaAuto | Yes | Yes | Speaks safety cues (`Green light`, `Closing fast`, `Road edge blocking lane change`, `Steering paused`) |
 | [x] | Live Ride Comfort Score (`0..100` `SMOOTH`–`ROUGH`) & Closing-Rate TTC | CommaAuto | Yes | Yes | `RideComfortScorer` jerk/braking/steer-rate metric + lead TTC pill & standstill wait timer (`STOPPED m:ss`) |
 | [x] | Driving Model Showdown leaderboard & Pre-Drive Readiness Check | CommaAuto | Status | Yes | Ranks models by assisted %, MADS %, comfort, and disengagements/100 mi; `ReadinessEvaluator` checks fork/link/thermal/disk/cal/GPS/mapd |
 | [x] | Weekly, lifetime & per-session drive stats (`TripSessionRecord`) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with MADS %, Comfort, Model, ISO week rollover & CSV export |

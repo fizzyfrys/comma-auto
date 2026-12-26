@@ -10,6 +10,16 @@ All notable changes to **CommaAuto** are documented in this file.
 - Browser View needs a key. Only the real Android Auto can connect to the app. App data is no longer included in Android cloud backup.
 
 ### Added
+- **Trip replay.** Tap a trip to see its route drawn on your phone, coloured by who was driving. Press play or drag the slider to follow it, tap an event to jump to it, play the recording of that moment, or open the spot in your maps app. No map is downloaded and nothing is sent anywhere.
+- **Last 7 days**, on the Trips screen: drives, distance, how much was assisted, how often openpilot disengaged, and **where openpilot stops most**. It says when the numbers are not complete.
+- **Your car**, on the Device tab: whether openpilot uses the car's radar or only the camera, who controls the gas and brakes, from what speed it works, and what that means for the car's own emergency braking. With extra detail for Honda. It remembers the last car, never the VIN. It needs the newest script on the comma.
+- **A home screen widget** with the comma's status, your last drive and, if you allow it in Privacy, where you parked. It never wakes the phone.
+- **Warnings only**, a new choice for Alert sounds: blind spot, road edge, closing fast, take over and steering paused. Every choice explains what you will hear.
+- **One low sound when the app's alerts stop** while you drive, and one when they are back.
+- **The video rests when the phone gets very hot**, and the stats go on. The HUD says so, and **Show video** brings it back. Not yet tried on a real drive.
+- **Update the script on the comma with one tap**, in Set up and manage. The comma checks the new script first and keeps the old one if the check fails. It works only while the comma reports that the car is off. Not yet tested on a real comma.
+- After a drive over the phone's hotspot, a silent reminder says that the hotspot is still on.
+- **A full backup file**: settings, trips, marks, routes and your own style. Older backups still restore. It never holds the access key or passwords.
 - **The HUD says why openpilot can't be engaged**, such as "DOOR OPEN", "SEATBELT" or "CRUISE OFF", instead of only "STANDBY". This needs Wi-Fi or the cable.
 - When sunnypilot waits for you to confirm a new speed limit, the HUD says which button to press, such as "PRESS + FOR 45".
 - The app sees by itself whether the comma has an Experimental Mode switch. The openpilot version setting is used only if the comma doesn't tell.
@@ -40,6 +50,10 @@ All notable changes to **CommaAuto** are documented in this file.
   - Set up and manage sets up streaming over SSH step by step, pairs the phone, and shows software, storage and temperature. It can also reboot the comma, check for updates and change metric units. The comma refuses every change unless it reports that the car is off.
 
 ### Changed
+- **Mark also saves the last 20 seconds** when "Keep the last 20 s ready" is on. The separate Save clip button in the car is gone. The app keeps up to 1000 marks, and warnings no longer push them out.
+- **A calm waiting screen in the car** says in one line what is going on, such as "Reconnecting…", "No hotspot or Wi-Fi" or "Your comma got hot". The technical log is only on the phone.
+- During a phone call only warnings chime and nothing is spoken. "Device temperature high" is said once per drive.
+- Set up and manage says why nothing is streaming, and when another openpilot version removed autostart.
 - **Chimes and spoken alerts play as navigation guidance.** They lower music while they play, and a phone on silent or vibrate no longer mutes them. Not yet tested in a car.
 - Long recordings are saved in parts of 5 minutes, so a crash or an empty battery costs at most the last part. Recording stops cleanly when the phone is almost full, and the HUD says so.
 - The storage limit now works while you drive. Recordings the app starred itself (☆) are deleted after unstarred ones, and your own stars (★) are never deleted. Recordings tells you when your own stars fill the limit.
@@ -57,6 +71,9 @@ All notable changes to **CommaAuto** are documented in this file.
 - The notification permission is asked for once, when you first record or open Browser view.
 
 ### Fixed
+- The car's details never reached the phone over Wi-Fi or the cable. The script now sends them, without the VIN.
+- A critical alert that began while the app was reconnecting was shown but made no sound.
+- A crash or a full phone while saving marks or routes no longer destroys the old file.
 - Pressing the gas while driving by hand is no longer shown, announced or counted as engaged.
 - No more false "BRAKE!" while openpilot is off, or "Sleep Detected" from a single camera frame.
 - Newer openpilot versions no longer always show "AUTO SLOW" and a grey path. Normal mode no longer says "AUTO 1.0", and the AUTO speed shows only when openpilot plans to slow down.

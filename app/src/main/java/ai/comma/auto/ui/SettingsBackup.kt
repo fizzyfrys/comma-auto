@@ -55,11 +55,11 @@ internal class SettingsBackup(private val shell: PhoneShell) {
 
     private fun read(uri: Uri) {
         activity.lifecycleScope.launch {
-            confirm(
-                withContext(Dispatchers.IO) {
-                    runCatching { activity.contentResolver.openInputStream(uri)?.use(::readBackup) }.getOrNull().orEmpty()
-                },
-            )
+            val file = withContext(Dispatchers.IO) {
+                runCatching { activity.contentResolver.openInputStream(uri)!!.use(::readBackup) }
+            }
+            if (file.isFailure) return@launch activity.toast(R.string.msg_backup_unreadable)
+            confirm(file.getOrNull().orEmpty())
         }
     }
 

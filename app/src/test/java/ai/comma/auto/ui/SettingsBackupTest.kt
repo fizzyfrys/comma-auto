@@ -116,7 +116,7 @@ class SettingsBackupTest {
         restoreFrom(text.byteInputStream())
         waitFor("asks") { message() != null }
         assertEquals(
-            "It replaces your settings.\n\nIt adds its 0 trips and 1 event to the ones here. Marks count as events.\n\n" +
+            "It replaces your settings.\n\nIt adds its 0 trips and 1 event to the ones here. Marks count as events. Only the newest 50 trips and 15 routes are kept, so older ones can drop out.\n\n" +
                 "It also turns on remembering where you parked and your routes.",
             message(),
         )

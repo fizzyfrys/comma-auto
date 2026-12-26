@@ -839,14 +839,14 @@ class CommaConnectionOrchestrator(
         return saveClipOfMark(snap, now)
     }
 
-    /** A recording already holds the moment, and so does the clip of a mark made just before. */
+    /** A recording already holds the moment. A second tap right after the first is the same mark. */
     private fun saveClipOfMark(snap: OpenpilotUiSnapshot, nowMs: Long): Boolean {
         if (!activeSettings.dashcamLoopBuffer || videoRecorder.isRecording()) return false
         if (!snap.isConnected && snap.phase != ConnectionPhase.DEMO_SIMULATION) return false // the buffer may be old
         if (rollingClipBuffer.bufferedSeconds() == 0) return false
         val previous = lastMarkClipMs.get()
-        if (nowMs - previous in 0 until 10_000L || !lastMarkClipMs.compareAndSet(previous, nowMs)) return false
-        saveDashcamLoopClipAsync("Mark")
+        if (nowMs - previous in 0 until 2_000L || !lastMarkClipMs.compareAndSet(previous, nowMs)) return false
+        saveDashcamLoopClipAsync("Mark") { if (it == null) uiState.showHudToast("CLIP NOT SAVED") }
         return true
     }
 

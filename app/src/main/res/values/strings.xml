@@ -140,7 +140,7 @@
     <string name="msg_recording_stopped">Saving the recording</string>
     <string name="msg_recording_failed">Recording could not start</string>
     <string name="msg_marked">Marked</string>
-    <string name="msg_marked_clip">Marked. The last 20 s are saved too.</string>
+    <string name="msg_marked_clip">Marked. Saving the last seconds too.</string>
     <string name="msg_snapshot_saved">Snapshot saved</string>
     <string name="msg_snapshot_failed">Snapshot could not be saved</string>
     <string name="msg_browser_on_fmt">Browser view: %1$s</string>
@@ -292,7 +292,7 @@
     <string name="backup_restore_confirm">Restore</string>
     <string name="backup_confirm_title">Restore this backup?</string>
     <string name="backup_replaces">It replaces your settings.</string>
-    <string name="backup_adds_fmt">It adds its %1$s and %2$s to the ones here. Marks count as events.</string>
+    <string name="backup_adds_fmt">It adds its %1$s and %2$s to the ones here. Marks count as events. Only the newest 50 trips and 15 routes are kept, so older ones can drop out.</string>
     <string name="backup_turns_on_location">It also turns on remembering where you parked and your routes.</string>
     <string name="backup_step_pair">Still to do: pair this phone with your comma again.</string>
     <string name="backup_step_ssh">If you use Set up and manage: create a new SSH key there.</string>
@@ -301,6 +301,7 @@
     <string name="msg_backup_restored">Backup restored</string>
     <string name="msg_backup_restore_failed">Couldn\'t restore the backup. Is the phone\'s storage full?</string>
     <string name="msg_no_file_app">No app found to choose a file</string>
+    <string name="msg_backup_unreadable">Couldn\'t read that file. If it is in the cloud, check your connection.</string>
     <string name="msg_backup_invalid">That is not a CommaAuto backup</string>
 
     <!-- Library tab and diagnostics -->
