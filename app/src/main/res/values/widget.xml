@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen widget follows the phone's light or dark theme, unlike the app itself, which is always dark. -->
+<resources>
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_inner">#FFE6EAF1</color>
+    <color name="widget_text">#FF141923</color>
+    <color name="widget_text_secondary">#FF4A5568</color>
+
+    <dimen name="widget_radius">16dp</dimen>
+    <dimen name="widget_inner_radius">8dp</dimen>
+
+    <!-- The text shrinks to fit, so it also works in one row of cells with large text -->
+    <style name="Text.CommaAuto.Widget" parent="">
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">10dp</item>
+        <item name="android:autoSizeMaxTextSize">14sp</item>
+        <item name="android:autoSizeStepGranularity">1dp</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:textColor">@color/widget_text_secondary</item>
+    </style>
+
+    <style name="Text.CommaAuto.Widget.Status">
+        <item name="android:autoSizeMaxTextSize">16sp</item>
+        <item name="android:textColor">@color/widget_text</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Text.CommaAuto.Widget.Parked">
+        <item name="android:background">@drawable/widget_inner</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textColor">@color/widget_text</item>
+    </style>
+</resources>

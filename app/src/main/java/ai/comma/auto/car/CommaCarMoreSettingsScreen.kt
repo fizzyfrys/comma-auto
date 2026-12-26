@@ -35,7 +35,7 @@ class CommaCarMoreSettingsScreen(
                 },
             )
             .addItem(row(R.string.label_night, settings.nightMode.labelRes) { orchestrator.cycleNightMode() })
-            .addItem(row(R.string.label_generation, settings.generation.labelRes) { orchestrator.cycleGeneration() })
+            .addItem(row(R.string.label_generation, settings.generation.labelRes, R.string.generation_help) { orchestrator.cycleGeneration() })
             .addItem(row(R.string.label_lead, settings.leadIndicatorStyle.labelRes) { orchestrator.cycleLeadIndicatorStyle() })
             .build()
 

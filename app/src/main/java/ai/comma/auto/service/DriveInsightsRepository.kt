@@ -130,6 +130,10 @@ class DriveInsightsRepository(context: Context) {
 
     private var tripActive = false
     private var tripStartedAtMs = 0L
+    private var tripLastSampleMs = 0L
+
+    /** Set once the open trip has been saved, so that saving it again replaces it. */
+    private var tripSavedId: String? = null
     private var tripDistanceMeters = 0.0
     private var tripDurationSec = 0.0
     private var tripEngagedSec = 0.0
@@ -197,6 +201,7 @@ class DriveInsightsRepository(context: Context) {
                 tripActive = true
                 tripStartedAtMs = nowMs
             }
+            tripLastSampleMs = nowMs
             tripDistanceMeters += distanceDelta
             tripDurationSec += dtSec
             if (engaged) {
@@ -257,11 +262,11 @@ class DriveInsightsRepository(context: Context) {
         }
     }
 
-    fun markSessionEnded(nowMs: Long = System.currentTimeMillis()): TripSessionRecord? {
+    /** Saves the trip. With [keepOpen] it is only saved in case the app is killed: new samples still belong to it. */
+    fun markSessionEnded(nowMs: Long = System.currentTimeMillis(), keepOpen: Boolean = false): TripSessionRecord? {
         synchronized(lock) {
             ensureLoadedLocked()
             flushCountersLocked(nowMs, force = true)
-            sessionCountedAsDrive = false
             val durLong = tripDurationSec.roundToInt().toLong()
             val record = if (tripActive && (tripDistanceMeters >= MIN_TRIP_SAVE_DISTANCE_M || durLong >= MIN_TRIP_SAVE_DURATION_SEC)) {
                 val primaryRoad = tripRoadCounts.maxByOrNull { it.value }?.key.orEmpty()
@@ -275,9 +280,9 @@ class DriveInsightsRepository(context: Context) {
                 val engagedClamped = tripEngagedSec.roundToInt().toLong().coerceIn(0L, safeDur)
                 val madsClamped = tripMadsLatSec.roundToInt().toLong().coerceIn(0L, (safeDur - engagedClamped).coerceAtLeast(0L))
                 val created = TripSessionRecord(
-                    id = "trip_${tripStartedAtMs}_$nowMs",
+                    id = tripSavedId ?: "trip_${tripStartedAtMs}_$nowMs",
                     startedAtMs = tripStartedAtMs,
-                    endedAtMs = nowMs.coerceAtLeast(tripStartedAtMs),
+                    endedAtMs = tripLastSampleMs.coerceAtLeast(tripStartedAtMs),
                     distanceMeters = tripDistanceMeters,
                     durationSec = safeDur,
                     engagedSec = engagedClamped,
@@ -296,15 +301,37 @@ class DriveInsightsRepository(context: Context) {
                     forkName = tripForkName,
                 )
                 val existing = cachedTrips ?: loadTripsLocked()
-                val updated = (listOf(created) + existing).take(MAX_TRIPS)
+                val updated = (listOf(created) + existing.filter { it.id != created.id }).take(MAX_TRIPS)
                 cachedTrips = updated
                 saveTripsLocked(updated)
+                tripSavedId = created.id
                 created
             } else {
                 null
             }
-            resetTripLocked()
+            if (!keepOpen) {
+                sessionCountedAsDrive = false
+                resetTripLocked()
+            }
             return record
+        }
+    }
+
+    /**
+     * Adds trips from a backup that are not here yet. The lifetime totals become the larger of both, so restoring
+     * twice changes nothing. An open trip goes on as before.
+     */
+    fun merge(trips: List<TripSessionRecord>, lifetimeDrives: Int, lifetimeDistanceMeters: Double) {
+        synchronized(lock) {
+            ensureLoadedLocked()
+            val existing = cachedTrips ?: loadTripsLocked()
+            val merged = (existing + trips).distinctBy { it.id }.sortedByDescending { it.startedAtMs }.take(MAX_TRIPS)
+            cachedTrips = merged
+            saveTripsLocked(merged)
+            storedLifetimeDrives = max(storedLifetimeDrives, lifetimeDrives)
+            storedLifeDist = max(storedLifeDist, lifetimeDistanceMeters)
+            dirtyPrefs = true
+            flushCountersLocked(System.currentTimeMillis(), force = true)
         }
     }
 
@@ -449,6 +476,8 @@ class DriveInsightsRepository(context: Context) {
     private fun resetTripLocked() {
         tripActive = false
         tripStartedAtMs = 0L
+        tripLastSampleMs = 0L
+        tripSavedId = null
         tripDistanceMeters = 0.0
         tripDurationSec = 0.0
         tripEngagedSec = 0.0
@@ -474,29 +503,7 @@ class DriveInsightsRepository(context: Context) {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val id = obj.optString("id", "").trim()
-                if (id.isEmpty()) return@mapNotNull null
-                TripSessionRecord(
-                    id = id,
-                    startedAtMs = obj.optLong("startedAtMs", 0L),
-                    endedAtMs = obj.optLong("endedAtMs", 0L),
-                    distanceMeters = obj.optDouble("distanceMeters", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    durationSec = obj.optLong("durationSec", 0L),
-                    engagedSec = obj.optLong("engagedSec", 0L),
-                    maxSpeedMs = obj.optDouble("maxSpeedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    peakLatG = obj.optDouble("peakLatG", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    peakLongG = obj.optDouble("peakLongG", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    disengagements = obj.optInt("disengagements", 0),
-                    bookmarks = obj.optInt("bookmarks", 0),
-                    maxTempC = obj.optDouble("maxTempC", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    roadName = obj.optString("roadName", ""),
-                    deviceName = obj.optString("deviceName", ""),
-                    carBrand = obj.optString("carBrand", ""),
-                    madsLatSec = obj.optLong("madsLatSec", 0L),
-                    comfortScore = obj.optInt("comfortScore", 100).coerceIn(0, 100),
-                    drivingModel = obj.optString("drivingModel", ""),
-                    forkName = obj.optString("forkName", ""),
-                )
+                decodeTrip(obj)
             }
         }.getOrDefault(emptyList())
     }
@@ -504,29 +511,7 @@ class DriveInsightsRepository(context: Context) {
     private fun saveTripsLocked(trips: List<TripSessionRecord>) {
         val arr = JSONArray()
         for (t in trips) {
-            arr.put(
-                JSONObject().apply {
-                    put("id", t.id)
-                    put("startedAtMs", t.startedAtMs)
-                    put("endedAtMs", t.endedAtMs)
-                    put("distanceMeters", t.distanceMeters)
-                    put("durationSec", t.durationSec)
-                    put("engagedSec", t.engagedSec)
-                    put("maxSpeedMs", t.maxSpeedMs)
-                    put("peakLatG", t.peakLatG)
-                    put("peakLongG", t.peakLongG)
-                    put("disengagements", t.disengagements)
-                    put("bookmarks", t.bookmarks)
-                    put("maxTempC", t.maxTempC)
-                    put("roadName", t.roadName)
-                    put("deviceName", t.deviceName)
-                    put("carBrand", t.carBrand)
-                    put("madsLatSec", t.madsLatSec)
-                    put("comfortScore", t.comfortScore)
-                    put("drivingModel", t.drivingModel)
-                    put("forkName", t.forkName)
-                },
-            )
+            arr.put(encodeTrip(t))
         }
         prefs.edit().putString(KEY_RECENT_TRIPS, arr.toString()).apply()
     }
@@ -572,7 +557,7 @@ class DriveInsightsRepository(context: Context) {
         private const val MIN_TRIP_SAVE_DISTANCE_M = 50.0
         private const val MIN_TRIP_SAVE_DURATION_SEC = 10L
         private const val PREFS_FLUSH_INTERVAL_MS = 5_000L
-        private const val MAX_TRIPS = 50
+        internal const val MAX_TRIPS = 50
 
         private const val KEY_WEEK_KEY = "week_key"
         private const val KEY_WEEK_DRIVES = "week_drives"
@@ -590,6 +575,54 @@ class DriveInsightsRepository(context: Context) {
         internal fun isoWeekKey(timeMs: Long): Int {
             val zdt = Instant.ofEpochMilli(timeMs).atZone(ZoneId.systemDefault())
             return zdt.get(WeekFields.ISO.weekBasedYear()) * 100 + zdt.get(WeekFields.ISO.weekOfWeekBasedYear())
+        }
+
+        internal fun encodeTrip(t: TripSessionRecord): JSONObject = JSONObject().apply {
+            put("id", t.id)
+            put("startedAtMs", t.startedAtMs)
+            put("endedAtMs", t.endedAtMs)
+            put("distanceMeters", t.distanceMeters)
+            put("durationSec", t.durationSec)
+            put("engagedSec", t.engagedSec)
+            put("maxSpeedMs", t.maxSpeedMs)
+            put("peakLatG", t.peakLatG)
+            put("peakLongG", t.peakLongG)
+            put("disengagements", t.disengagements)
+            put("bookmarks", t.bookmarks)
+            put("maxTempC", t.maxTempC)
+            put("roadName", t.roadName)
+            put("deviceName", t.deviceName)
+            put("carBrand", t.carBrand)
+            put("madsLatSec", t.madsLatSec)
+            put("comfortScore", t.comfortScore)
+            put("drivingModel", t.drivingModel)
+            put("forkName", t.forkName)
+        }
+
+        internal fun decodeTrip(obj: JSONObject): TripSessionRecord? {
+            val id = obj.shortText("id", "").trim()
+            if (id.isEmpty()) return null
+            return TripSessionRecord(
+                id = id,
+                startedAtMs = obj.optLong("startedAtMs", 0L),
+                endedAtMs = obj.optLong("endedAtMs", 0L),
+                distanceMeters = obj.optDouble("distanceMeters", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                durationSec = obj.optLong("durationSec", 0L),
+                engagedSec = obj.optLong("engagedSec", 0L),
+                maxSpeedMs = obj.optDouble("maxSpeedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                peakLatG = obj.optDouble("peakLatG", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                peakLongG = obj.optDouble("peakLongG", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                disengagements = obj.optInt("disengagements", 0),
+                bookmarks = obj.optInt("bookmarks", 0),
+                maxTempC = obj.optDouble("maxTempC", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                roadName = obj.shortText("roadName", ""),
+                deviceName = obj.shortText("deviceName", ""),
+                carBrand = obj.shortText("carBrand", ""),
+                madsLatSec = obj.optLong("madsLatSec", 0L),
+                comfortScore = obj.optInt("comfortScore", 100).coerceIn(0, 100),
+                drivingModel = obj.shortText("drivingModel", ""),
+                forkName = obj.shortText("forkName", ""),
+            )
         }
     }
 }

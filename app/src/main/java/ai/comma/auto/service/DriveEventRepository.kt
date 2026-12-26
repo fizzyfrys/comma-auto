@@ -3,6 +3,7 @@ package ai.comma.auto.service
 import ai.comma.auto.model.MS_TO_KPH
 import ai.comma.auto.model.MS_TO_MPH
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -10,6 +11,8 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 enum class DriveEventType(val label: String, val badgeColor: Int) {
@@ -45,19 +48,50 @@ data class DriveEvent(
  */
 class DriveEventRepository(
     private val storeFile: File,
+    private val writer: Executor = Executor { it.run() },
 ) {
-    constructor(context: Context) : this(File(context.filesDir, "drive_events.json"))
+    /** Events come from the main thread and from the stream, and neither may wait for the disk. */
+    constructor(context: Context) : this(File(context.filesDir, "drive_events.json"), Executors.newSingleThreadExecutor())
 
+    /** Taken before [lock] and only to write, so that nobody who reads waits for the disk. */
+    private val fileLock = Any()
     private val lock = Any()
     private var cachedEvents: List<DriveEvent>? = null
 
-    fun addEvent(event: DriveEvent): DriveEvent = synchronized(lock) {
-        val current = getOrLoadLocked().toMutableList()
-        current.add(0, event)
-        val trimmed = current.sortedByDescending { it.timestampMs }.take(MAX_EVENTS)
-        cachedEvents = trimmed
-        saveLocked(trimmed)
-        event
+    fun addEvent(event: DriveEvent): DriveEvent {
+        synchronized(lock) { cachedEvents = kept(listOf(event) + getOrLoadLocked()) }
+        saveLater()
+        return event
+    }
+
+    /** Writes what is newest by then, so an older list can never replace a newer one. */
+    private fun saveLater() = writer.execute {
+        synchronized(fileLock) {
+            val newest = synchronized(lock) { cachedEvents } ?: return@execute
+            runCatching { save(newest) }.onFailure { Log.w("DriveEvents", "Could not save the events", it) }
+        }
+    }
+
+    /** Adds what is not here yet. What is already here stays as it is. */
+    fun merge(events: List<DriveEvent>) = synchronized(fileLock) {
+        synchronized(lock) {
+            val merged = kept((getOrLoadLocked() + events).distinctBy { it.id })
+            save(merged)
+            cachedEvents = merged
+        }
+    }
+
+    /** The newest of each kind, newest first, so that warnings cannot push out marks or what the weekly summary needs. */
+    private fun kept(events: List<DriveEvent>): List<DriveEvent> {
+        val sorted = events.sortedByDescending { it.timestampMs }
+        val recentMs = (sorted.firstOrNull() ?: return emptyList()).timestampMs - 2 * WeekSummary.WEEK_MS
+        return sorted.groupBy {
+            when {
+                it.type == DriveEventType.MANUAL_BOOKMARK -> MAX_MARKS
+                it.type == DriveEventType.DISENGAGEMENT && it.timestampMs >= recentMs -> MAX_RECENT_DISENGAGEMENTS
+                else -> MAX_OTHER_EVENTS
+            }
+        }.flatMap { (limit, group) -> group.take(limit) }.sortedByDescending { it.timestampMs }
     }
 
     fun listEvents(typeFilter: Set<DriveEventType>? = null): List<DriveEvent> = synchronized(lock) {
@@ -70,21 +104,20 @@ class DriveEventRepository(
         getOrLoadLocked().filter { it.clipId == clipId }.sortedBy { it.clipOffsetSec }
     }
 
-    fun deleteEvent(id: String): Boolean = synchronized(lock) {
-        val current = getOrLoadLocked()
-        val filtered = current.filterNot { it.id == id }
-        if (filtered.size == current.size) return false
-        cachedEvents = filtered
-        saveLocked(filtered)
-        true
+    fun deleteEvent(id: String): Boolean {
+        synchronized(lock) {
+            val current = getOrLoadLocked()
+            val filtered = current.filterNot { it.id == id }
+            if (filtered.size == current.size) return false
+            cachedEvents = filtered
+        }
+        saveLater()
+        return true
     }
 
-    fun clearAll() = synchronized(lock) {
-        cachedEvents = emptyList()
-        runCatching {
-            if (storeFile.exists()) storeFile.delete()
-        }
-        Unit
+    fun clearAll() {
+        synchronized(lock) { cachedEvents = emptyList() }
+        saveLater()
     }
 
     fun exportCsv(isMetric: Boolean, includeLocation: Boolean = false): String {
@@ -140,68 +173,12 @@ class DriveEventRepository(
         }.getOrDefault(emptyList())
     }
 
-    private fun saveLocked(events: List<DriveEvent>) {
-        val parent = storeFile.absoluteFile.parentFile
-        parent?.mkdirs()
+    private fun save(events: List<DriveEvent>) {
         val arr = JSONArray()
         for (ev in events) {
             arr.put(encodeEvent(ev, includeLocation = true))
         }
-        val payload = arr.toString(2)
-        val tmpFile = File(parent, "${storeFile.name}.tmp")
-        try {
-            tmpFile.writeText(payload)
-            if (!tmpFile.renameTo(storeFile)) {
-                storeFile.writeText(payload)
-                tmpFile.delete()
-            }
-        } catch (_: Exception) {
-            runCatching { tmpFile.delete() }
-            storeFile.writeText(payload)
-        }
-    }
-
-    private fun encodeEvent(ev: DriveEvent, includeLocation: Boolean): JSONObject {
-        return JSONObject().apply {
-            put("id", ev.id)
-            put("timestampMs", ev.timestampMs)
-            put("type", ev.type.name)
-            put("title", ev.title)
-            put("detail", ev.detail)
-            put("speedMs", ev.speedMs)
-            put("roadName", ev.roadName)
-            if (includeLocation && ev.latitude != null && ev.longitude != null) {
-                put("latitude", ev.latitude)
-                put("longitude", ev.longitude)
-            }
-            if (!ev.clipId.isNullOrEmpty()) {
-                put("clipId", ev.clipId)
-                put("clipOffsetSec", ev.clipOffsetSec)
-            }
-        }
-    }
-
-    private fun decodeEvent(obj: JSONObject): DriveEvent? {
-        val id = obj.optString("id", "").trim()
-        val typeStr = obj.optString("type", "")
-        val type = runCatching { DriveEventType.valueOf(typeStr) }.getOrNull() ?: return null
-        if (id.isEmpty()) return null
-        val hasLat = obj.has("latitude") && !obj.isNull("latitude")
-        val hasLon = obj.has("longitude") && !obj.isNull("longitude")
-        val clipId = obj.optString("clipId", "").takeIf { it.isNotEmpty() }
-        return DriveEvent(
-            id = id,
-            timestampMs = obj.optLong("timestampMs", 0L),
-            type = type,
-            title = obj.optString("title", type.label),
-            detail = obj.optString("detail", ""),
-            speedMs = obj.optDouble("speedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
-            roadName = obj.optString("roadName", ""),
-            latitude = if (hasLat) obj.optDouble("latitude").takeIf { it.isFinite() } else null,
-            longitude = if (hasLon) obj.optDouble("longitude").takeIf { it.isFinite() } else null,
-            clipId = clipId,
-            clipOffsetSec = obj.optInt("clipOffsetSec", 0),
-        )
+        storeFile.writeSafely(arr.toString())
     }
 
     private fun csvEscape(value: String): String {
@@ -210,9 +187,54 @@ class DriveEventRepository(
     }
 
     companion object {
-        const val MAX_EVENTS = 200
+        const val MAX_MARKS = 1000
+        const val MAX_RECENT_DISENGAGEMENTS = 400
+        const val MAX_OTHER_EVENTS = 200
         private val CSV_UTC_FMT: DateTimeFormatter = DateTimeFormatter
             .ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
             .withZone(ZoneOffset.UTC)
+
+        internal fun encodeEvent(ev: DriveEvent, includeLocation: Boolean): JSONObject {
+            return JSONObject().apply {
+                put("id", ev.id)
+                put("timestampMs", ev.timestampMs)
+                put("type", ev.type.name)
+                put("title", ev.title)
+                put("detail", ev.detail)
+                put("speedMs", ev.speedMs)
+                put("roadName", ev.roadName)
+                if (includeLocation && ev.latitude != null && ev.longitude != null) {
+                    put("latitude", ev.latitude)
+                    put("longitude", ev.longitude)
+                }
+                if (!ev.clipId.isNullOrEmpty()) {
+                    put("clipId", ev.clipId)
+                    put("clipOffsetSec", ev.clipOffsetSec)
+                }
+            }
+        }
+
+        internal fun decodeEvent(obj: JSONObject): DriveEvent? {
+            val id = obj.shortText("id", "").trim()
+            val typeStr = obj.optString("type", "")
+            val type = runCatching { DriveEventType.valueOf(typeStr) }.getOrNull() ?: return null
+            if (id.isEmpty()) return null
+            val hasLat = obj.has("latitude") && !obj.isNull("latitude")
+            val hasLon = obj.has("longitude") && !obj.isNull("longitude")
+            val clipId = obj.shortText("clipId", "").takeIf { it.isNotEmpty() }
+            return DriveEvent(
+                id = id,
+                timestampMs = obj.optLong("timestampMs", 0L),
+                type = type,
+                title = obj.shortText("title", type.label),
+                detail = obj.shortText("detail", ""),
+                speedMs = obj.optDouble("speedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                roadName = obj.shortText("roadName", ""),
+                latitude = if (hasLat) obj.optDouble("latitude").takeIf { it.isFinite() } else null,
+                longitude = if (hasLon) obj.optDouble("longitude").takeIf { it.isFinite() } else null,
+                clipId = clipId,
+                clipOffsetSec = obj.optInt("clipOffsetSec", 0),
+            )
+        }
     }
 }

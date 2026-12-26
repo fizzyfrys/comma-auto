@@ -404,6 +404,7 @@ class DetailsDashboardView @JvmOverloads constructor(
             snap.scc.mapActive -> "SCC-M" to COLOR_CYAN
             snap.isMadsLatOnly -> "MADS" to COLOR_CYAN
             snap.isStockAccLong -> text(R.string.dash_stock) to COLOR_CYAN
+            snap.legacyExperimental && snap.isEngaged -> text(R.string.dash_experimental) to COLOR_ORANGE
             snap.autospeedActive && snap.isEngaged -> text(R.string.dash_autospeed) to COLOR_GREEN
             snap.isEngaged -> text(R.string.dash_engaged) to COLOR_GREEN
             else -> text(R.string.dash_standby) to COLOR_DIM
@@ -479,7 +480,7 @@ class DetailsDashboardView @JvmOverloads constructor(
         val col2 = innerL + colW + 12f * u
         val none = text(R.string.dash_none)
 
-        val distStr = lead?.let { "${it.dRel.roundToInt()} m" } ?: none
+        val distStr = lead?.let { snap.leadDistanceText(it.dRel) } ?: none
         val gapSec = lead?.let { if (snap.vEgo > 0.5) it.dRel / snap.vEgo else null }
         val gapStr = gapSec?.let { String.format(Locale.US, "%.1f s", it) } ?: none
         val gapColor = when {
@@ -508,7 +509,7 @@ class DetailsDashboardView @JvmOverloads constructor(
             "${if (rel > 0) "+" else ""}$rel $unitStr"
         } ?: none
         val speedStr = lead?.let { "${max(0.0, (snap.vEgo + it.vRel) * snap.speedConv).roundToInt()} $unitStr" } ?: none
-        val secondStr = snap.leadTwo?.takeIf { it.status }?.let { "${it.dRel.roundToInt()} m" } ?: none
+        val secondStr = snap.leadTwo?.takeIf { it.status }?.let { snap.leadDistanceText(it.dRel) } ?: none
         val ttc = snap.leadTtcSec
         val ttcStr = ttc?.let { String.format(Locale.US, "%.1f s", it) } ?: none
         val ttcColor = when {

@@ -166,8 +166,18 @@ internal val ClockMode.labelRes: Int
 internal val AudioCopilotMode.labelRes: Int
     get() = when (this) {
         AudioCopilotMode.OFF -> R.string.sounds_off
+        AudioCopilotMode.WARNINGS -> R.string.sounds_warnings
         AudioCopilotMode.CHIMES -> R.string.sounds_chimes
         AudioCopilotMode.VOICE_COPILOT -> R.string.sounds_voice
+    }
+
+@get:StringRes
+internal val AudioCopilotMode.helpRes: Int
+    get() = when (this) {
+        AudioCopilotMode.OFF -> R.string.sounds_off_help
+        AudioCopilotMode.WARNINGS -> R.string.sounds_warnings_help
+        AudioCopilotMode.CHIMES -> R.string.sounds_chimes_help
+        AudioCopilotMode.VOICE_COPILOT -> R.string.sounds_voice_help
     }
 
 @get:StringRes
@@ -187,9 +197,6 @@ internal val HudPreset.labelRes: Int
         HudPreset.NIGHT_STEALTH -> R.string.style_night
         HudPreset.CITY_WIDE -> R.string.style_city
     }
-
-/** The chosen style, or null once any setting it controls was changed by hand. */
-internal fun CommaSettings.matchingPreset(): HudPreset? = activePreset.takeIf { applyPreset(it) == this }
 
 @StringRes
 internal fun displayProfileLabel(profile: String): Int = when (profile) {

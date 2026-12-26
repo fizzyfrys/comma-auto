@@ -74,6 +74,17 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|connectedDevice" />
 
+        <receiver
+            android:name=".widget.CommaWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/comma_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -100,11 +111,19 @@
             android:exported="false" />
 
         <activity
+            android:name=".ui.TripReplayActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.CommaControlActivity"
             android:exported="false" />
 
         <activity
             android:name=".ui.CommaDrivesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.YourCarActivity"
             android:exported="false" />
 
         <activity
@@ -125,17 +144,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="geo" />
             </intent-filter>
             <!-- QR code printed by tools/comma/commaauto_stream.py -->
             <intent-filter>

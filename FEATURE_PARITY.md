@@ -57,7 +57,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Stopped Lead Departure Alert (`LEAD MOVING ▲` + chime) | CommaAuto | Yes | Yes | `LeadDepartureDetector` alerts when a stopped lead vehicle pulls ahead at a green light |
 | [x] | Driver monitoring rotating awareness cone + Model Confidence Ball | Both | Yes | Yes | 100° head-pose cone (`visionPolicyState`) & smoothed confidence dot from `disengagePredictions` |
 | [x] | Turn-signal blinkers, blind-spot glow & blinker+blindspot red escalation | RiView | Yes | Yes | Escalates to urgent red edge pulse + `◄ BLIND SPOT ►` pill + chime when turn signal conflicts with occupied blind spot |
-| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) + safety audio chimes | Both | Yes | Yes | Respects Android Auto `visibleArea`/`stableArea`; optional `SafetyAudioEngine` tones & critical TTS |
+| [x] | Severity-colored alerts (Small, Mid, Full, FCW, Sleep Warning) + safety audio chimes | Both | Yes | Yes | Respects Android Auto `visibleArea`/`stableArea`; optional `SafetyAudioEngine` tones & critical TTS, played as navigation guidance with audio focus |
 | [x] | `Detailed` HUD layout (Steering & Lead bottom pills + Bottom Status Bar) | RiView | Yes | Yes | `STEER`/`TARGET`/`ACTUAL`, `GAP`/`REL`/`LEAD`, and clock/CPU/MEM/DISK/PWR/Wi-Fi/Calib/Gear bar |
 | [x] | Per-section HUD visibility toggles (9 independent flags) | RiView | N/A | Yes | Toggle road name, speed limit, torque arc, confidence ball, nav guidance, status bar, G-force, compass & trip strip |
 | [x] | Night dimming (`Off`, `Auto`, `Always`) synced to head unit dark mode | CommaView | Yes | Yes | Follows `carContext.isDarkMode` or sunset/sunrise schedule |
@@ -73,12 +73,10 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Receive `navInstruction` & `navRoute` telemetry from comma `navd` | RiView | Yes | Yes | Next maneuver, distance, remaining distance/ETA, and lane guidance |
 | [x] | 3D AR turn chevrons projected on planned road path | Both | Yes | Yes | Animated approach chevrons along planned path before turns/exits |
 | [x] | Turn-by-turn banner card with lane guidance arrows | Both | Yes | Yes | Glanceable card on HUD showing maneuver arrow, primary/secondary street, and active lanes |
-| [x] | Share place from Google Maps (`ACTION_SEND` / `geo:`) & short-link resolution | Both | N/A | Yes | `SharedPlaceParser` parses coordinates/URLs and resolves `maps.app.goo.gl` redirects on `Dispatchers.IO` |
-| [x] | Send / clear `navDestination` over WebRTC DataChannel | Both | N/A | Yes | Transmit or clear destination directly on comma `navd` |
-| [x] | Saved Places (`Home`, `Work`, favorites, recents) | Both | N/A | Yes | Quick-send saved destinations in companion `Navigate` dialog |
+| [–] | Send destinations or shared places to the comma | Both | N/A | No | The streaming script drops every incoming message on purpose, so the app cannot change what the comma does |
 | [x] | Spoken turn-by-turn voice prompts & critical safety TTS alerts | CommaView | Yes (via Phone) | Yes | `NavSpeechEngine` speaks once per approach (`<=250m`), imminent (`<=60m`), arrival (`<=35m`) & critical alerts |
 | [~] | Google Maps / Waze background routing & Heads-Up Notification coexistence | CommaAuto | Adapted | Yes | Omits `NavigationManager.navigationStarted()` so Google Maps or Waze keeps routing focus, voice prompts, and turn HUN banners atop CommaAuto |
-| [~] | Embedded mini-map & Mapbox/Stadia token routing | Both | Limited | Limited | Android Auto `NavigationTemplate` forbids third-party embedded map canvases inside the video surface; `navd` telemetry & destination sending work without external SDK keys |
+| [~] | Embedded mini-map & Mapbox/Stadia token routing | Both | Limited | Limited | Android Auto `NavigationTemplate` forbids third-party embedded map canvases inside the video surface; `navd` telemetry works without external SDK keys |
 
 ---
 
@@ -89,7 +87,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | Live FPS, telemetry Hz, WebRTC RTT (`ms`), link quality grade & thermal badge | Both | Yes | Yes | `EXCELLENT`/`GOOD`/`FAIR`/`POOR` grading from `PeerConnection.getStats()` surfaced across HUD, Details, Drive tab & Browser |
 | [x] | Automatic Safety Event Detector & Manual Moment Bookmarking | CommaAuto | Yes (`★`) | Yes | Logs disengagements, critical alerts, blind-spot conflicts, hard braking, steer saturation, thermal warnings & manual bookmarks |
 | [x] | Trip Analytics & Filterable Event Timeline (`TripHistoryActivity`) + CSV export | CommaAuto | N/A | Yes | `DriveSummaryChartView` 4 KPI cards + 7-trip chart, event filter pills, trip history & location-redacted CSV export |
-| [x] | Rolling connection log | Both | Yes (Disconnected) | Yes | Visible in Settings → Help and disconnected AA surface (with AA network topology hint) |
+| [x] | Rolling connection log | Both | No | Yes | In Settings → Help; the car shows one line with the reason |
 | [x] | Support Diagnostics Bundle export | CommaView | N/A | Yes | `DiagnosticsBundleBuilder` creates redacted JSON support bundle via `ACTION_SEND` |
 
 ---
@@ -133,7 +131,7 @@ Tracking feature parity of **CommaAuto** (native Android Auto head unit projecti
 | [x] | sunnypilot Blendful 3D cyan lane centerline ribbon & `EDGE BLOCK` guard | sunnypilot | Yes | Yes | Variance-weighted centerline from `modelDataV2SP` + `modelV2.laneLineStds` (amber when going around) |
 | [x] | sunnypilot `GREEN LIGHT ▲` alert & active model / runner / NNLC status | sunnypilot | Yes | Yes | Parses `e2eAlerts`, `modelManagerSP`, `carParamsSP.neuralNetworkLateralControl` |
 | [x] | 20s Rolling Dashcam Loop Buffer (`Save 20s` + event auto-save) | CommaAuto | Yes | Yes | RAM-bounded `RollingClipBuffer` (~80 JPEG frames / 6 MB) flushes to starred H.264 MP4 |
-| [x] | Audio Co-Pilot Mode (`Off / Chimes / Voice Co-Pilot` TTS) | CommaAuto | Yes | Yes | Speaks safety cues (`Green light`, `Closing fast`, `Road edge blocking lane change`, `Steering paused`) |
+| [x] | Alert sounds (`Off / Warnings only / Chimes / Spoken`) | CommaAuto | Yes | Yes | Speaks safety cues (`Green light`, `Closing fast`, `Road edge blocking lane change`, `Steering paused`) |
 | [x] | Live Ride Comfort Score (`0..100` `SMOOTH`–`ROUGH`) & Closing-Rate TTC | CommaAuto | Yes | Yes | `RideComfortScorer` jerk/braking/steer-rate metric + lead TTC pill & standstill wait timer (`STOPPED m:ss`) |
 | [x] | Driving Model Showdown leaderboard & Pre-Drive Readiness Check | CommaAuto | Status | Yes | Ranks models by assisted %, MADS %, comfort, and disengagements/100 mi; `ReadinessEvaluator` checks fork/link/thermal/disk/cal/GPS/mapd |
 | [x] | Weekly, lifetime & per-session drive stats (`TripSessionRecord`) | CommaView | N/A | Yes | Tracked locally in `DriveInsightsRepository` with MADS %, Comfort, Model, ISO week rollover & CSV export |

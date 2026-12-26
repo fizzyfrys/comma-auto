@@ -5,7 +5,6 @@ import ai.comma.auto.R
 import ai.comma.auto.bluetooth.BluetoothStatsClient
 import ai.comma.auto.discovery.PrivateNetwork
 import ai.comma.auto.service.CommaSettings
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -321,7 +320,7 @@ class ConnectGuideActivity : AppCompatActivity() {
                     car = state.car,
                     mode = settings.connectivityMode,
                     snap = orchestrator.uiState.snapshot(),
-                    statsOnly = settings.statsOnly,
+                    statsOnly = orchestrator.uiState.snapshot().statsOnly,
                     problem = orchestrator.connectProblem,
                     link = orchestrator.linkStatus(),
                     over = arrivesOver(settings),
@@ -377,9 +376,7 @@ class ConnectGuideActivity : AppCompatActivity() {
         GuideAction.INSTALL_GUIDE ->
             openFirst(R.string.msg_no_browser, Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.install_guide_url))))
         GuideAction.MANAGE_COMMA -> startActivity(Intent(this, CommaControlActivity::class.java))
-        // Android has no public name for this screen, so some phones only get the one above it
-        GuideAction.TETHER_SETTINGS ->
-            openFirst(R.string.guide_no_settings, Intent("android.settings.TETHER_SETTINGS"), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        GuideAction.TETHER_SETTINGS -> openHotspotSettings()
         GuideAction.WIFI_SETTINGS -> openFirst(R.string.guide_no_settings, Intent(Settings.ACTION_WIFI_SETTINGS))
         GuideAction.DIRECT_LINK -> {
             // Turned off to protect Android Auto, or changed on the Device tab
@@ -387,20 +384,6 @@ class ConnectGuideActivity : AppCompatActivity() {
             startActivity(Intent(this, DirectLinkActivity::class.java))
         }
         GuideAction.ALLOW_BLUETOOTH -> bluetoothPermission.launch(BluetoothStatsClient.PERMISSIONS)
-    }
-
-    private fun openFirst(@StringRes none: Int, vararg screens: Intent) {
-        for (screen in screens) {
-            try {
-                startActivity(screen)
-                return
-            } catch (_: ActivityNotFoundException) {
-                continue
-            } catch (_: SecurityException) {
-                continue
-            }
-        }
-        toast(none)
     }
 
     companion object {

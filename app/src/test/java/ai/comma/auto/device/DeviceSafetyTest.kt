@@ -15,11 +15,11 @@ class DeviceSafetyTest {
         "authorized_keys", "rm -r", "git ",
     )
 
-    private val upload = DeviceCommands.upload("0".repeat(64))
+    private val upload = DeviceCommands.upload(NO_HASH)
 
     @Test
     fun noActionOrSettingTouchesAnythingForbidden() {
-        val everything = DeviceAction.all.map { it.toString() to DeviceCommands.forAction(it) } + ("upload" to upload) +
+        val everything = DeviceAction.all.map { it.toString() to DeviceCommands.forAction(it, NO_HASH) } + ("upload" to upload) +
             DeviceSetting.entries.map { it.name to it.param }
         for ((name, text) in everything) {
             for (word in forbidden) assertFalse("$name contains $word", text.contains(word, ignoreCase = true))
@@ -37,11 +37,11 @@ class DeviceSafetyTest {
     @Test
     fun everyChangeStartsWithTheParkedCheckAndReadsNeverWrite() {
         val prelude = "say car \"\$(car)\"\n"
-        for (command in DeviceAction.all.filter { it.changesDevice }.map(DeviceCommands::forAction) + upload) {
+        for (command in DeviceAction.all.filter { it.changesDevice }.map { DeviceCommands.forAction(it, NO_HASH) } + upload) {
             assertTrue(command, command.substringAfter(prelude).startsWith("need_parked\n"))
         }
         for (action in DeviceAction.all.filterNot { it.changesDevice }) {
-            val body = DeviceCommands.forAction(action).substringAfter(prelude)
+            val body = DeviceCommands.forAction(action, NO_HASH).substringAfter(prelude)
             assertFalse("$action", listOf("put ", "mv ", "> \"", "pkill", "mktemp").any { it in body })
         }
     }
@@ -59,5 +59,24 @@ class DeviceSafetyTest {
             assertEquals(line, null, key(line))
         }
         assertEquals(null, DeviceReply("Access key: ABCD-EFGH-JKMN-2345").accessKey)
+    }
+
+    @Test
+    fun readsWhyNothingStreams() {
+        fun info(vararg lines: String) =
+            DeviceReply("${DeviceCommands.MARK}status=begin\n${lines.joinToString("\n")}\n${DeviceCommands.MARK}status=end").streamer("")!!
+        val hot = info("Streaming is ready.", "It is off for the rest of this drive, because the comma got hot.")
+        assertTrue(hot.hot && hot.running)
+        val waiting = info("Not streaming.", "Autostart is on.", "Autostart is still waiting: it starts once the car is off.")
+        assertEquals("it starts once the car is off", waiting.waitingFor)
+        assertEquals(null, waiting.autostartProblem)
+        val gaveUp = info("Not streaming.", "Autostart is on.", "Autostart did not start: the video encoder was not found.")
+        assertEquals("the video encoder was not found", gaveUp.autostartProblem)
+        assertEquals(null, gaveUp.waitingFor)
+        assertEquals(StreamerInfo(installed = true), info("Not streaming.", "Network: off"))
+    }
+
+    private companion object {
+        val NO_HASH = "0".repeat(64)
     }
 }

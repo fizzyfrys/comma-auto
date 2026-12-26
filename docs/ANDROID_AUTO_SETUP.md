@@ -64,7 +64,7 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
   2. Switch to **CommaAuto** from the Android Auto launcher dock.
   3. **No Navigation Hijack**: CommaAuto intentionally does **not** call `NavigationManager.navigationStarted()`, so Maps or Waze keeps active turn-by-turn routing focus, continues speaking voice turns through car speakers, and displays Android Auto **Heads-Up Turn Notifications (HUN)** at the top of the screen over CommaAuto!
   4. **Instant App Switching**: `CommaCarSession` keeps your WebRTC stream running in the background (`onCreate`/`onDestroy`, not tore down on `onStop` tab switches), so flipping back and forth between Google Maps / Waze and CommaAuto is instantaneous.
-- **Alternative 1 (comma `navd` on HUD)**: Share any pin from **Google Maps -> Share -> CommaAuto** (supports `maps.app.goo.gl` short links and `geo:` URIs) or tap **Destinations** in the companion app to push destinations directly to comma `navd` — CommaAuto renders 3D AR turn chevrons, next-turn banners, lane guidance, and optional spoken phone TTS prompts directly on the HUD.
+- **Alternative 1 (the comma's own route)**: If your fork has navigation with an active route, CommaAuto draws its turns, lane guidance and optional spoken directions on the HUD. Set the destination on the comma: the app cannot send one, because the streaming script accepts no commands that change the comma.
 - **Alternative 2 (Phone/Tablet Dual Screen)**: Leave Google Maps or Waze fullscreen on the car's Android Auto head unit and run CommaAuto on your mounted phone in **Live View** (`Details` 4-card dashboard or floating **Picture-in-Picture** over Maps on the phone).
 
 ---
@@ -74,22 +74,21 @@ Android Auto **Coolwalk** divides the screen into modular tiles by category (`Na
 ### On the Android Auto Head Unit
 Adapts to any screen shape: standard, very wide, tall and square, and Coolwalk split-screen tiles. With **Automatic** framing the picture keeps its shape: at most 12% of one side is cut off, and speed, limits and navigation go around it or on its edges. When space runs out, details are hidden first, then the picture gets smaller. Alerts and warnings come before everything else.
 - **Top buttons**:
-  - **Mark** (star): saves the moment in your events, and in the clip if recording.
-  - **Save clip**: saves the last 20 seconds. Shown only when **Keep the last 20 s ready to save** is on.
+  - **Mark** (star): saves the moment in your events, and in the recording if there is one. Otherwise it also saves the last 20 seconds as a clip, if **Keep the last 20 s ready to save** is on.
   - **Camera**: switches between automatic, road and wide. Automatic uses `wideRoad` below 22 mph (10 m/s) and goes back to `road` above 34 mph (15 m/s).
   - **Setup**: at most six rows per screen, which is Android Auto's limit while driving.
     - **Status**: connection, address and software, with **Reconnect**.
     - **Display**: style, layout, path colour and speed limit sign. **Extra HUD items** holds the sunnypilot parts, time to the car ahead and connection details. **More** holds framing (**Automatic**, **Fill the screen** or **Whole picture**), HUD size (small, normal or large), driver side (left or right, where speed and limits go), night dimming, openpilot version and lead marker. These can only be changed while parked.
-    - **Sound and recording**: alert sounds, keeping the last 20 seconds, and Browser view (parked only).
+    - **Sound and recording**: alert sounds, a test sound (parked only), keeping the last 20 seconds, and Browser view (parked only).
     - **Use km/h**.
-    - **Demo mode** and **Demo drive**, only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked.
+    - **Demo mode** and **Demo drive**, only when the [hidden demo mode](INSTALL.md#try-it-without-a-comma) is unlocked. The demo can be stopped at any time, but only started or changed while parked.
 - **Side buttons**: **Layout**, **Record**, and **Reconnect** while there is no connection.
 - Looking after the comma itself is only possible on the phone.
 
 ### On the Companion Phone / Tablet App
 > **Beta: not yet tested on a real comma.** This covers the four-tab layout and everything that manages the comma.
 
-- **Drive**: the preview (tap it for Live view), one status line, and `Record`, `Mark` and `Save last 20 s`. Tap the status line for the connection checks. `Live view`, `Details`, `Snapshot`, Browser view and `Destinations` are under **⋮**. In Live view, a double tap marks a moment and a swipe changes the layout.
+- **Drive**: the preview (tap it for Live view), one status line, and `Record`, `Mark` and `Save last 20 s`. Tap the status line for the connection checks. `Live view`, `Details`, `Snapshot` and Browser view are under **⋮**. In Live view, a double tap marks a moment and a swipe changes the layout.
 - **Library**: clips, snapshots, trips and events, and where you parked.
 - **Device**: whether the comma is streaming, the connection, the access key and saved addresses. Its beta area has the drives on the comma and **Set up and manage**.
 - **Settings**: display, sounds, recording, units, privacy, backup and help.

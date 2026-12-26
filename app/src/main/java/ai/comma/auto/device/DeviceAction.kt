@@ -21,6 +21,9 @@ sealed class DeviceAction(
     data object ReadInfo : DeviceAction(R.string.device_action_info, false)
     data object StreamerStatus : DeviceAction(R.string.device_action_status, false)
     data object StartStreamer : DeviceAction(R.string.device_action_start, true)
+
+    /** Swaps the script on the comma for the one in this app, where it is, and starts it again if it was running. */
+    data object UpdateStreamer : DeviceAction(R.string.device_action_update_script, true)
     data object StopStreamer : DeviceAction(R.string.device_action_stop, true)
     data class SetAutostart(val on: Boolean) :
         DeviceAction(if (on) R.string.device_action_autostart_on else R.string.device_action_autostart_off, true)
@@ -56,7 +59,7 @@ sealed class DeviceAction(
 
     companion object {
         val all: List<DeviceAction> by lazy {
-            listOf(ReadInfo, StreamerStatus, StartStreamer, StopStreamer, SetAutostart(true), SetAutostart(false), NewKey, Reboot, CheckForUpdate) +
+            listOf(ReadInfo, StreamerStatus, StartStreamer, UpdateStreamer, StopStreamer, SetAutostart(true), SetAutostart(false), NewKey, Reboot, CheckForUpdate) +
                 listOf(NetworkStatus, NetworkOff, NetworkLogin, SetAutoNetwork(true), SetAutoNetwork(false), SetCable(true), SetCable(false)) +
                 DeviceSetting.entries.flatMap { listOf(ChangeSetting(it, true), ChangeSetting(it, false)) }
         }

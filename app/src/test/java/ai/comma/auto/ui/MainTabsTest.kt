@@ -202,10 +202,15 @@ class MainTabsTest {
         assertEquals(DriveAction.ENTER_KEY, driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.ACCESS_KEY).action)
         assertEquals(DriveAction.CHECK_COMMA, driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.NO_ANSWER).action)
         assertEquals(DriveAction.EXIT_DEMO, driveStatus(snap(ConnectionPhase.DEMO_SIMULATION), ConnectProblem.NOT_FOUND).action)
+        assertEquals(DriveAction.OPEN_HOTSPOT, driveStatus(snap(ConnectionPhase.DISCOVERING), ConnectProblem.NO_NETWORK).action)
+        assertNull(driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.HOT).action)
         // An old problem says nothing about a live picture
         assertNull(driveStatus(snap(ConnectionPhase.CONNECTED, connected = true), ConnectProblem.NO_ANSWER).help)
         orchestrator.uiState.setTelemetryStale(true)
         assertEquals(R.string.drive_paused, driveStatus(orchestrator.uiState.snapshot(), null).text)
+        orchestrator.uiState.setTelemetryStale(false)
+        orchestrator.uiState.setPreferences(phoneHot = true)
+        assertEquals(DriveAction.SHOW_VIDEO, driveStatus(orchestrator.uiState.snapshot(), null).action)
     }
 
     @Test
@@ -340,5 +345,30 @@ class MainTabsTest {
         question.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
         ShadowLooper.idleMainLooper()
         assertEquals("ABCDEFGHJKMNPQRS", orchestrator.currentSettings().accessKey)
+    }
+
+    @Test
+    fun lastDriveIsShownAfterParkingAndOpensTheTrips() {
+        controller.create()
+        assertEquals("No drive in progress", text(R.id.txtDriveTripSummary))
+        val trips = orchestrator.driveInsights
+        repeat(2) { trips.recordLiveSample(vEgoMs = 26.8224, engaged = true, dtSec = 4.0, nowMs = 1_735_689_600_000L + it) }
+        trips.recordSessionDisengagement()
+        trips.markSessionEnded(1_735_689_700_000L)
+        activity.refresh()
+        assertEquals("Last drive: 0.1 mi · 100% assisted · 1 disengagement", text(R.id.txtDriveTripSummary))
+        click(R.id.txtDriveTripSummary)
+        assertEquals(TripHistoryActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
+    }
+
+    @Test
+    fun exitDemoAlsoHidesItsControls() {
+        controller.create()
+        orchestrator.setDemoUnlocked(true)
+        orchestrator.uiState.setConnectionState(ConnectionPhase.DEMO_SIMULATION, connected = true)
+        activity.refresh()
+        click(R.id.btnDriveAction)
+        assertFalse(orchestrator.currentSettings().demoMode)
+        assertFalse(orchestrator.demoControlsVisible())
     }
 }

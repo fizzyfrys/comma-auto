@@ -15,10 +15,11 @@ internal object DeviceCommands {
 
     fun quote(text: String): String = "'" + text.replace("'", "'\\''") + "'"
 
-    fun forAction(action: DeviceAction): String = when (action) {
+    fun forAction(action: DeviceAction, sha256: String): String = when (action) {
         DeviceAction.ReadInfo -> script(INFO + "\n" + DeviceSetting.entries.joinToString("\n") { sayParam(it.param) } + "\nstreamer_report")
         DeviceAction.StreamerStatus -> script("streamer_report")
         DeviceAction.StartStreamer -> streamer("start")
+        DeviceAction.UpdateStreamer -> update(sha256)
         DeviceAction.StopStreamer -> streamer("stop")
         is DeviceAction.SetAutostart -> streamer(if (action.on) "autostart on" else "autostart off")
         DeviceAction.NewKey -> streamer("newkey")
@@ -42,6 +43,51 @@ internal object DeviceCommands {
         [ "${'$'}(sha256sum < "${'$'}t" | cut -d ' ' -f 1)" = ${quote(sha256)} ] || exit $EXIT_WRITE_FAILED
         need_parked
         mv -f "${'$'}t" /tmp/commaauto_stream.py || exit $EXIT_WRITE_FAILED
+        """.trimIndent(),
+    )
+
+    /**
+     * Expects the script on standard input. Until the swap, the old file is not touched: a running supervisor starts
+     * its next process from that path. Stopping first and starting afterwards leaves no old process with a new file.
+     * The new script does the checking and stopping, so this also repairs a damaged one.
+     */
+    private fun update(sha256: String) = script(
+        """
+        need_parked
+        find_streamer
+        [ -n "${'$'}f" ] || exit $EXIT_NO_STREAMER
+        t=${'$'}(mktemp "${'$'}{f%.py}.XXXXXX") || exit $EXIT_WRITE_FAILED
+        trap 'rm -f "${'$'}t"' EXIT
+        cat > "${'$'}t" || exit $EXIT_WRITE_FAILED
+        [ "${'$'}(sha256sum < "${'$'}t" | cut -d ' ' -f 1)" = ${quote(sha256)} ] || exit $EXIT_WRITE_FAILED
+        chmod --reference="${'$'}f" "${'$'}t" && chown --reference="${'$'}f" "${'$'}t" && sync "${'$'}t" || exit $EXIT_WRITE_FAILED
+        say output begin
+        python3 "${'$'}t" check
+        r=${'$'}?
+        say output end
+        say check "${'$'}r"
+        [ "${'$'}r" = 0 ] || { streamer_report; exit 0; }
+        # From here on, finish even if the phone is gone
+        trap '' HUP PIPE
+        case "${'$'}(python3 "${'$'}t" status)" in
+          *"Streaming is ready."*|*"Autostart is still waiting"*) active=yes;;
+          *) active=no;;
+        esac
+        say active "${'$'}active"
+        need_parked
+        o=
+        [ "${'$'}active" = no ] || o=${'$'}(python3 "${'$'}t" stop)
+        r=${'$'}?
+        say output begin
+        printf '%s\n' "${'$'}o"
+        if [ "${'$'}r" = 0 ]; then
+          [ "${'$'}(car)" = parked ] && mv -f "${'$'}t" "${'$'}f" && sync "${'$'}(dirname "${'$'}f")"
+          [ "${'$'}active" = no ] || python3 "${'$'}f" start
+        fi
+        say output end
+        say stop "${'$'}r"
+        say car "${'$'}(car)"
+        streamer_report
         """.trimIndent(),
     )
 

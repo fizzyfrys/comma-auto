@@ -65,12 +65,13 @@ class DeviceControl(
         val script = bundledStreamer()
         val sha256 = MessageDigest.getInstance("SHA-256").digest(script)
             .joinToString("") { "%02x".format(Locale.US, it) }
-        val command = DeviceCommands.forAction(action)
-        var output = session.run(command, timeoutMs = timeoutOf(action))
+        val command = DeviceCommands.forAction(action, sha256)
+        val input = if (action == DeviceAction.UpdateStreamer) script else ByteArray(0)
+        var output = session.run(command, input, timeoutMs = timeoutOf(action))
         if (output.exitCode == DeviceCommands.EXIT_NO_STREAMER) {
             val upload = session.run(DeviceCommands.upload(sha256), script, UPLOAD_TIMEOUT_MS)
             refusal(upload)?.let { return it }
-            output = session.run(command, timeoutMs = timeoutOf(action))
+            output = session.run(command, input, timeoutMs = timeoutOf(action))
         }
         refusal(output)?.let { return it }
         return read(action, DeviceReply(output.text), sha256)
@@ -90,6 +91,7 @@ class DeviceControl(
             DeviceAction.ReadInfo -> DeviceOutcome.Info(reply.info(sha256))
             DeviceAction.StreamerStatus -> reply.streamer(sha256)?.let { DeviceOutcome.Streamer(it, network = reply.network()) } ?: unconfirmed
             DeviceAction.StartStreamer -> streamer(reply, sha256) { it.running }
+            DeviceAction.UpdateStreamer -> updated(reply, sha256)
             DeviceAction.StopStreamer -> streamer(reply, sha256) { !it.running }
             is DeviceAction.SetAutostart -> streamer(reply, sha256) { (it.autostart == Autostart.ON) == action.on }
             DeviceAction.NewKey -> streamer(reply, sha256) { !it.running && reply.accessKey != null }
@@ -118,6 +120,24 @@ class DeviceControl(
         if (reply.streamerResult != 0) return DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, reply.streamerMessage)
         val info = reply.streamer(sha256)?.takeIf(asExpected) ?: return DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
         return DeviceOutcome.Streamer(info, reply.accessKey, reply.network())
+    }
+
+    /** Goes by what is on the comma now, because the car may have been started at any point. */
+    private fun updated(reply: DeviceReply, sha256: String): DeviceOutcome {
+        val info = reply.streamer(sha256)
+        val check = reply["check"]
+        if (info == null || check == null) return DeviceOutcome.Failed(DeviceProblem.NOT_CONFIRMED)
+        val wasActive = reply["active"] == "yes"
+        val result = when {
+            check != "0" -> UpdateResult.CHECK_FAILED
+            reply["stop"] != "0" -> return DeviceOutcome.Failed(DeviceProblem.STREAMER_REFUSED, reply.streamerMessage)
+            info.matchesApp -> if (wasActive && !info.running) UpdateResult.NEW_BUT_OFF else UpdateResult.DONE
+            wasActive && !info.running -> UpdateResult.OLD_BUT_OFF
+            reply.car != CarState.PARKED -> return DeviceOutcome.NotParked(reply.car)
+            else -> return DeviceOutcome.Failed(DeviceProblem.WRITE_FAILED)
+        }
+        val detail = reply.streamerMessage.takeIf { result != UpdateResult.DONE }
+        return DeviceOutcome.Updated(result, DeviceOutcome.Streamer(info, reply.accessKey, reply.network()), detail)
     }
 
     /** The switch comes a few seconds later, so "off" right away means that nothing had to change. */
@@ -149,6 +169,7 @@ class DeviceControl(
     private fun timeoutOf(action: DeviceAction): Int = when (action) {
         // The script tries out openpilot's streaming service first, and allows that two minutes
         DeviceAction.StartStreamer, is DeviceAction.SetAutostart -> 180_000
+        DeviceAction.UpdateStreamer -> 300_000 // that same check twice
         else -> 45_000
     }
 

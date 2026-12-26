@@ -98,10 +98,10 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
         choice(R.id.btnNightMode, R.string.label_night, NightMode.entries, { it.nightMode }, { it.labelRes }) { s, v ->
             s.copy(nightMode = v)
         },
-        choice(R.id.btnGeneration, R.string.label_generation, OpenpilotGeneration.entries, { it.generation }, { it.labelRes }) { s, v ->
+        choice(R.id.btnGeneration, R.string.label_generation, OpenpilotGeneration.entries, { it.generation }, { it.labelRes }, { R.string.generation_help }) { s, v ->
             s.copy(generation = v)
         },
-        choice(R.id.btnAudioCopilotMode, R.string.label_sounds, AudioCopilotMode.entries, { it.audioCopilotMode }, { it.labelRes }) { s, v ->
+        choice(R.id.btnAudioCopilotMode, R.string.label_sounds, AudioCopilotMode.entries, { it.audioCopilotMode }, { it.labelRes }, { it.helpRes }) { s, v ->
             s.copy(audioCopilotMode = v)
         },
         choice(R.id.btnClockMode, R.string.label_clock, ClockMode.entries, { it.clockMode }, { it.labelRes }) { s, v ->
@@ -123,10 +123,15 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
 
         btnStyle.setOnClickListener {
             val current = orchestrator.currentSettings().matchingPreset()
-            activity.showChoices(R.string.label_style, HudPreset.entries, current, { activity.getString(it.labelRes) }) {
-                orchestrator.applyPreset(it)
+            val hasCustom = current == null || orchestrator.settingsRepo.customStyle() != null
+            val styles = if (hasCustom) HudPreset.entries + null else HudPreset.entries
+            activity.showChoices(R.string.label_style, styles, current, { activity.getString(it?.labelRes ?: R.string.style_custom) }) {
+                if (it == null) orchestrator.applyCustomStyle() else orchestrator.applyPreset(it)
                 shell.refresh()
             }
+        }
+        activity.findViewById<View>(R.id.btnTestSound).setOnClickListener {
+            activity.toast(if (orchestrator.playTestSound()) R.string.msg_test_sound else R.string.msg_test_sound_off)
         }
         btnCamera.setOnClickListener { activity.showCameraChoices(orchestrator) { shell.refresh() } }
         activity.findViewById<View>(R.id.btnHudSections).setOnClickListener { showHudSectionsDialog() }
@@ -140,9 +145,9 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
             ) { picked -> change { it.copy(overspeedTolerance = picked) } }
         }
         btnStorageLimit.setOnClickListener { activity.showStorageLimitChoices(orchestrator) { shell.refresh() } }
-        activity.findViewById<View>(R.id.btnBackupShare).setOnClickListener { backup.share() }
-        activity.findViewById<View>(R.id.btnBackupCopy).setOnClickListener { backup.copy() }
-        activity.findViewById<View>(R.id.btnBackupRestore).setOnClickListener { backup.restore() }
+        activity.findViewById<View>(R.id.btnBackupSave).setOnClickListener { backup.save() }
+        activity.findViewById<View>(R.id.btnBackupOpen).setOnClickListener { backup.open() }
+        activity.findViewById<View>(R.id.btnBackupRestore).setOnClickListener { backup.paste() }
         activity.findViewById<View>(R.id.btnInstallGuide).setOnClickListener {
             val guide = Intent(Intent.ACTION_VIEW, Uri.parse(activity.getString(R.string.install_guide_url)))
             runCatching { activity.startActivity(guide) }.onFailure { activity.toast(R.string.msg_no_browser) }

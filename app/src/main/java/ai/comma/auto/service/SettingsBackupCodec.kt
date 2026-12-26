@@ -26,14 +26,36 @@ data class RestoredBackup(
     val home: SavedPlace?,
     val work: SavedPlace?,
     val savedPlaces: List<SavedPlace>,
+    val customStyle: CommaSettings? = null,
+    val drives: DriveData = DriveData(),
+)
+
+/** What the app has kept about past drives. */
+data class DriveData(
+    val trips: List<TripSessionRecord> = emptyList(),
+    val events: List<DriveEvent> = emptyList(),
+    val routes: List<StoredTripRoute> = emptyList(),
+    val lifetimeDrives: Int = 0,
+    val lifetimeDistanceMeters: Double = 0.0,
 )
 
 /**
- * Pure JSON export/import codec for CommaAuto settings, saved hosts, and navigation places.
+ * Pure JSON export/import codec for CommaAuto settings, saved hosts, navigation places, and past drives.
  */
 object SettingsBackupCodec {
 
     private const val SCHEMA_VERSION = 1
+
+    // Far more than anyone reaches. A backup comes from outside, so it may hold anything.
+    private const val MAX_HOSTS = 10
+    private const val MAX_PLACES = 200
+    private const val DAY_MS = 24L * 60 * 60 * 1000
+    private const val MAX_TRIP_SEC = 7L * 24 * 60 * 60
+    private const val MAX_TRIP_M = 20_000_000.0
+    private const val MAX_SPEED_MS = 150.0
+    private const val MAX_COUNT = 100_000
+    private const val MAX_LIFETIME_DRIVES = 1_000_000
+    private const val MAX_LIFETIME_M = 1e10
 
     fun exportJson(
         settings: CommaSettings,
@@ -41,6 +63,8 @@ object SettingsBackupCodec {
         home: SavedPlace?,
         work: SavedPlace?,
         savedPlaces: List<SavedPlace>,
+        customStyle: CommaSettings? = null,
+        drives: DriveData? = null,
     ): String {
         val root = JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
@@ -69,12 +93,25 @@ object SettingsBackupCodec {
                     }
                 },
             )
+            if (customStyle != null) put("customStyle", JSONObject(exportJson(customStyle, emptyList(), null, null, emptyList())))
+            if (drives != null) {
+                val withLocation = settings.vehicleLocationEnabled
+                put("trips", JSONArray(drives.trips.map(DriveInsightsRepository::encodeTrip)))
+                put("events", JSONArray(drives.events.map { DriveEventRepository.encodeEvent(it, withLocation) }))
+                if (withLocation) put("routes", JSONArray(drives.routes.map(TripRouteStore::encodeRoute)))
+                put("lifetimeDrives", drives.lifetimeDrives)
+                put("lifetimeDistanceMeters", drives.lifetimeDistanceMeters)
+            }
         }
         return root.toString(2)
     }
 
     /** [current] supplies values the backup does not carry (older backups, Wi-Fi passphrases). */
-    fun importJson(rawJson: String, current: CommaSettings = CommaSettings()): RestoredBackup? {
+    fun importJson(
+        rawJson: String,
+        current: CommaSettings = CommaSettings(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): RestoredBackup? {
         if (rawJson.isBlank()) return null
         return runCatching {
             val root = JSONObject(rawJson)
@@ -99,52 +136,53 @@ object SettingsBackupCodec {
 
             val legacyChimes = sObj.optBoolean("audioSafetyChimes", false)
             val copilotMode = if (sObj.has("audioCopilotMode")) {
-                enumOrDefault(sObj.optString("audioCopilotMode"), AudioCopilotMode.OFF)
+                enumOrDefault(sObj.shortText("audioCopilotMode"), AudioCopilotMode.OFF)
             } else {
                 if (legacyChimes) AudioCopilotMode.CHIMES else AudioCopilotMode.OFF
             }
             val effectiveChimes = legacyChimes || copilotMode != AudioCopilotMode.OFF
 
             val settings = CommaSettings(
-                manualHost = sObj.optString("manualHost", ""),
-                lastKnownHost = sObj.optString("lastKnownHost", ""),
+                manualHost = sObj.shortText("manualHost", ""),
+                lastKnownHost = sObj.shortText("lastKnownHost", ""),
                 port = sObj.optInt("port", WebrtcdApiClient.DEFAULT_PORT).coerceIn(1, 65535),
                 autoDiscover = sObj.optBoolean("autoDiscover", true),
-                demoMode = sObj.optBoolean("demoMode", false),
+                demoMode = false,
                 isMetric = sObj.optBoolean("isMetric", false),
-                cameraMode = enumOrDefault(sObj.optString("cameraMode"), CameraMode.AUTO).withoutDriver(),
-                pathTheme = enumOrDefault(sObj.optString("pathTheme"), PathColorTheme.AUTOSPEED),
+                cameraMode = enumOrDefault(sObj.shortText("cameraMode"), CameraMode.AUTO).withoutDriver(),
+                pathTheme = enumOrDefault(sObj.shortText("pathTheme"), PathColorTheme.AUTOSPEED),
                 showTelemetryBadges = sObj.optBoolean("showTelemetryBadges", true),
-                displayProfile = sObj.optString("displayProfile", CommaSettings.DISPLAY_STANDARD_800X480)
+                displayProfile = sObj.shortText("displayProfile", CommaSettings.DISPLAY_STANDARD_800X480)
                     .ifBlank { CommaSettings.DISPLAY_STANDARD_800X480 },
-                hudLayout = enumOrDefault(sObj.optString("hudLayout"), HudLayout.FULL),
-                nightMode = enumOrDefault(sObj.optString("nightMode"), NightMode.AUTO),
-                generation = enumOrDefault(sObj.optString("generation"), OpenpilotGeneration.V1_AUTOSPEED),
-                videoScaleMode = enumOrDefault(sObj.optString("videoScaleMode"), VideoScaleMode.FILL_SCREEN),
-                hudSize = enumOrDefault(sObj.optString("hudSize"), current.hudSize),
-                driverSide = enumOrDefault(sObj.optString("driverSide"), current.driverSide),
-                speedLimitStyle = enumOrDefault(sObj.optString("speedLimitStyle"), SpeedLimitStyle.AUTO),
-                leadIndicatorStyle = enumOrDefault(sObj.optString("leadIndicatorStyle"), LeadIndicatorStyle.CHEVRON),
-                clockMode = enumOrDefault(sObj.optString("clockMode"), ClockMode.HOUR_12),
+                hudLayout = enumOrDefault(sObj.shortText("hudLayout"), HudLayout.FULL),
+                nightMode = enumOrDefault(sObj.shortText("nightMode"), NightMode.AUTO),
+                generation = enumOrDefault(sObj.shortText("generation"), OpenpilotGeneration.V1_AUTOSPEED),
+                videoScaleMode = enumOrDefault(sObj.shortText("videoScaleMode"), VideoScaleMode.FILL_SCREEN),
+                hudSize = enumOrDefault(sObj.shortText("hudSize"), current.hudSize),
+                driverSide = enumOrDefault(sObj.shortText("driverSide"), current.driverSide),
+                speedLimitStyle = enumOrDefault(sObj.shortText("speedLimitStyle"), SpeedLimitStyle.AUTO),
+                leadIndicatorStyle = enumOrDefault(sObj.shortText("leadIndicatorStyle"), LeadIndicatorStyle.CHEVRON),
+                clockMode = enumOrDefault(sObj.shortText("clockMode"), ClockMode.HOUR_12),
                 hudSections = sections,
                 autoOpenLiveView = sObj.optBoolean("autoOpenLiveView", false),
                 autoRecordOnDrive = sObj.optBoolean("autoRecordOnDrive", false),
-                vehicleLocationEnabled = sObj.optBoolean("vehicleLocationEnabled", false),
+                // Never turned off: that deletes the parked spot and all routes. On a new phone the routes need it on.
+                vehicleLocationEnabled = current.vehicleLocationEnabled || sObj.optBoolean("vehicleLocationEnabled", false),
                 spokenNavGuidance = sObj.optBoolean("spokenNavGuidance", false),
                 recordingStorageLimitGb = sObj.optInt("recordingStorageLimitGb", 4).coerceIn(1, 64),
-                activePreset = enumOrDefault(sObj.optString("activePreset"), HudPreset.HIGHWAY),
+                activePreset = enumOrDefault(sObj.shortText("activePreset"), HudPreset.HIGHWAY),
                 audioSafetyChimes = effectiveChimes,
                 audioCopilotMode = copilotMode,
                 overspeedTolerance = sObj.optInt("overspeedTolerance", 0).coerceIn(0, 30),
                 autoStarOnEvent = sObj.optBoolean("autoStarOnEvent", true),
                 fallbackToSavedHosts = sObj.optBoolean("fallbackToSavedHosts", true),
                 dashcamLoopBuffer = sObj.optBoolean("dashcamLoopBuffer", false),
-                demoScenario = enumOrDefault(sObj.optString("demoScenario"), DemoScenario.HIGHWAY_AUTO),
-                connectivityMode = enumOrDefault(sObj.optString("connectivityMode"), current.connectivityMode),
+                demoScenario = enumOrDefault(sObj.shortText("demoScenario"), DemoScenario.HIGHWAY_AUTO),
+                connectivityMode = enumOrDefault(sObj.shortText("connectivityMode"), current.connectivityMode),
                 telemetryOnly = sObj.optBoolean("telemetryOnly", current.telemetryOnly),
-                wifiDirectSsid = sObj.optString("wifiDirectSsid", current.wifiDirectSsid),
+                wifiDirectSsid = sObj.shortText("wifiDirectSsid", current.wifiDirectSsid),
                 wifiDirectPassphrase = current.wifiDirectPassphrase,
-                commaApSsid = sObj.optString("commaApSsid", current.commaApSsid),
+                commaApSsid = sObj.shortText("commaApSsid", current.commaApSsid),
                 commaApPassphrase = current.commaApPassphrase,
                 accessKey = current.accessKey,
             )
@@ -153,14 +191,14 @@ object SettingsBackupCodec {
             val hosts = if (hostsArr != null) {
                 (0 until hostsArr.length()).mapNotNull { i ->
                     val o = hostsArr.optJSONObject(i) ?: return@mapNotNull null
-                    val h = o.optString("host", "").trim()
+                    val h = o.shortText("host", "").trim()
                     if (h.isEmpty()) return@mapNotNull null
                     SavedCommaHost(
-                        name = o.optString("name", h).ifBlank { h },
+                        name = o.shortText("name", h).ifBlank { h },
                         host = h,
                         port = o.optInt("port", WebrtcdApiClient.DEFAULT_PORT).coerceIn(1, 65535),
                     )
-                }
+                }.take(MAX_HOSTS)
             } else {
                 emptyList()
             }
@@ -171,7 +209,7 @@ object SettingsBackupCodec {
             val savedPlaces = if (placesArr != null) {
                 (0 until placesArr.length()).mapNotNull { i ->
                     placesArr.optJSONObject(i)?.let { decodePlace(it) }
-                }
+                }.take(MAX_PLACES)
             } else {
                 emptyList()
             }
@@ -182,9 +220,41 @@ object SettingsBackupCodec {
                 home = home,
                 work = work,
                 savedPlaces = savedPlaces,
+                customStyle = root.optJSONObject("customStyle")?.let { importJson(it.toString())?.settings },
+                drives = decodeDrives(root, settings.vehicleLocationEnabled, nowMs),
             )
         }.getOrNull()
     }
+
+    /** Skips single entries that are damaged or impossible. One dated in the future would push out real ones. */
+    private fun decodeDrives(root: JSONObject, withLocation: Boolean, nowMs: Long): DriveData {
+        val times = 1L..nowMs + DAY_MS
+        return DriveData(
+            trips = root.entries("trips", DriveInsightsRepository::decodeTrip).filter {
+                it.startedAtMs in times && it.endedAtMs in it.startedAtMs..it.startedAtMs + WeekSummary.WEEK_MS &&
+                    it.durationSec in 0..MAX_TRIP_SEC && it.engagedSec in 0..MAX_TRIP_SEC && it.madsLatSec in 0..MAX_TRIP_SEC &&
+                    it.distanceMeters in 0.0..MAX_TRIP_M && it.maxSpeedMs in 0.0..MAX_SPEED_MS &&
+                    it.disengagements in 0..MAX_COUNT && it.bookmarks in 0..MAX_COUNT
+            },
+            events = root.entries("events", DriveEventRepository::decodeEvent)
+                .filter { it.timestampMs in times && it.speedMs in -MAX_SPEED_MS..MAX_SPEED_MS }
+                .map { if (withLocation && isPlace(it.latitude, it.longitude)) it else it.copy(latitude = null, longitude = null) },
+            routes = if (!withLocation) emptyList() else root.entries("routes", TripRouteStore::decodeRoute).filter { route ->
+                route.startedAtMs in times && route.points.size <= TripRouteStore.MAX_POINTS_PER_TRIP &&
+                    route.points.all { isPlace(it.lat, it.lon) && it.timestampMs in times && it.speedMs in 0.0..MAX_SPEED_MS }
+            },
+            lifetimeDrives = root.optInt("lifetimeDrives", 0).takeIf { it in 0..MAX_LIFETIME_DRIVES } ?: 0,
+            lifetimeDistanceMeters = root.optDouble("lifetimeDistanceMeters", 0.0).takeIf { it in 0.0..MAX_LIFETIME_M } ?: 0.0,
+        )
+    }
+
+    private fun <T> JSONObject.entries(name: String, decode: (JSONObject) -> T?): List<T> {
+        val arr = optJSONArray(name) ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let(decode) }
+    }
+
+    private fun isPlace(lat: Double?, lon: Double?): Boolean =
+        lat != null && lon != null && lat in -90.0..90.0 && lon in -180.0..180.0
 
     private fun encodeSettings(s: CommaSettings): JSONObject {
         return JSONObject().apply {
@@ -258,13 +328,13 @@ object SettingsBackupCodec {
     private fun decodePlace(obj: JSONObject): SavedPlace? {
         val lat = obj.optDouble("latitude", Double.NaN)
         val lon = obj.optDouble("longitude", Double.NaN)
-        if (!lat.isFinite() || !lon.isFinite()) return null
+        if (!isPlace(lat, lon)) return null
         return SavedPlace(
-            name = obj.optString("name", "Saved Place"),
-            address = obj.optString("address", ""),
+            name = obj.shortText("name", "Saved Place"),
+            address = obj.shortText("address", ""),
             latitude = lat,
             longitude = lon,
-            tag = obj.optString("tag", ""),
+            tag = obj.shortText("tag", ""),
         )
     }
 

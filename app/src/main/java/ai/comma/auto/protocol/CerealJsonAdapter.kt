@@ -1,5 +1,6 @@
 package ai.comma.auto.protocol
 
+import ai.comma.auto.model.CarFacts
 import ai.comma.auto.model.DrivingPersonality
 import ai.comma.auto.model.LaneGuardData
 import ai.comma.auto.model.LeadVehicleData
@@ -16,16 +17,19 @@ class CerealJsonAdapter(
     private val onDisconnectMessage: ((String) -> Unit)? = null,
     private val onNavInstructionUpdate: (() -> Unit)? = null,
     private val onMicrophone: (pcm16: ByteArray, sampleRate: Int) -> Unit = { _, _ -> },
+    private val onCarFacts: (CarFacts) -> Unit = {},
 ) {
     private val lock = Any()
     private val buffer = StringBuilder()
 
     private var gpsSource: String? = null
+    private var allowThrottleSeen = false
 
     fun reset() {
         synchronized(lock) {
             buffer.setLength(0)
             gpsSource = null
+            allowThrottleSeen = false
         }
     }
 
@@ -120,14 +124,13 @@ class CerealJsonAdapter(
             if (type == "onroadEvents") {
                 val events = root.optJSONArray("data") ?: return false
                 var overrideLong = false
+                val blockers = ArrayList<String>()
                 for (i in 0 until events.length()) {
-                    val ev = events.optJSONObject(i)
-                    if (ev != null && ev.optBoolean("overrideLongitudinal", false)) {
-                        overrideLong = true
-                        break
-                    }
+                    val ev = events.optJSONObject(i) ?: continue
+                    if (ev.optBoolean("overrideLongitudinal", false)) overrideLong = true
+                    if (ev.optBoolean("noEntry", false)) notReadyText(ev.optString("name", ""))?.let(blockers::add)
                 }
-                state.applyOnroadEvents(overrideLong)
+                state.applyOnroadEvents(overrideLong, blockers.firstOrNull { it != OpenpilotUiState.NOT_READY } ?: blockers.firstOrNull())
                 return false
             }
 
@@ -173,6 +176,7 @@ class CerealJsonAdapter(
                     steeringTorque = data.optFiniteDouble("steeringTorque", 0.0),
                     gearShifter = data.optString("gearShifter", ""),
                     cruiseEnabled = cruiseEnabled,
+                    cruiseAvailable = cruiseState?.takeIf { it.has("available") }?.optBoolean("available", true),
                 )
                 false
             }
@@ -187,6 +191,12 @@ class CerealJsonAdapter(
                     alertStatus = parseAlertStatus(data.opt("alertStatus")),
                     openpilotState = data.optString("state", ""),
                     personality = parsePersonality(data.opt("personality")),
+                    alertType = data.optString("alertType", ""),
+                    hasExperimentalSwitch = when {
+                        data.has("experimentalMode") -> true
+                        data.optJSONObject("deprecated")?.has("experimentalMode") == true -> false
+                        else -> null
+                    },
                 )
                 false
             }
@@ -332,9 +342,12 @@ class CerealJsonAdapter(
             }
 
             "longitudinalPlan" -> {
-                val plannedSpeedKph = minPositiveFiniteSpeedKph(data.optJSONArray("speeds"))
+                // Newer planners never set this field, so false means something only after a true.
+                val allowThrottle = data.optBoolean("allowThrottle", true)
+                if (allowThrottle) allowThrottleSeen = true
+                val plannedSpeedKph = slowdownTargetKph(data.optJSONArray("speeds"))
                 state.applyLongitudinalPlan(
-                    allowThrottle = data.optBoolean("allowThrottle", true),
+                    allowThrottle = allowThrottle || !allowThrottleSeen,
                     shouldStop = data.optBoolean("shouldStop", false),
                     aTarget = data.optFiniteDouble("aTarget", 0.0),
                     fcw = data.optBoolean("fcw", false),
@@ -354,8 +367,7 @@ class CerealJsonAdapter(
                 val vision = data.optJSONObject("visionPolicyState")
                 if (vision != null) {
                     val activePolicy = data.optString("activePolicy", "")
-                    val asleep = vision.optJSONObject("alwaysOnSleep")?.optBoolean("warning", false) == true ||
-                        vision.optJSONObject("distractedTypes")?.optBoolean("sleep", false) == true
+                    val asleep = vision.optJSONObject("alwaysOnSleep")?.optBoolean("warning", false) == true
                     val awarenessSource = data.optJSONObject("wheeltouchPolicyState")
                         ?.takeIf { activePolicy == "wheeltouch" } ?: vision
                     val pose = vision.optJSONObject("pose")
@@ -405,7 +417,7 @@ class CerealJsonAdapter(
                     state.applyLongitudinalPlanSP(
                         vTargetKph = vTargetKph,
                         source = source,
-                        speedLimitMs = resolver?.optFiniteDouble("speedLimit", 0.0) ?: 0.0,
+                        speedLimitMs = resolver?.optFiniteDouble("speedLimit", 0.0),
                         speedLimitLastMs = resolver?.optFiniteDouble("speedLimitLast", 0.0) ?: 0.0,
                         speedLimitOffsetMs = resolver?.optFiniteDouble("speedLimitOffset", 0.0) ?: 0.0,
                         speedLimitValid = resolver?.optBoolean("speedLimitValid", false) ?: false,
@@ -512,6 +524,7 @@ class CerealJsonAdapter(
                     null
                 }
                 state.applyCarParams(brand = brand, flags = flags, maxLateralAccel = maxLat)
+                CarFacts.from(data, System.currentTimeMillis())?.let(onCarFacts)
                 false
             }
 
@@ -755,16 +768,28 @@ class CerealJsonAdapter(
         return maxVal
     }
 
-    private fun minPositiveFiniteSpeedKph(speeds: JSONArray?): Double? {
-        if (speeds == null || speeds.length() == 0) return null
-        var minMs = Double.POSITIVE_INFINITY
-        for (i in 0 until speeds.length()) {
-            val v = speeds.optDouble(i, Double.NaN)
-            if (v.isFinite() && v > 0.0 && v < minMs) {
-                minMs = v
-            }
-        }
-        return if (minMs.isFinite()) minMs * 3.6 else null
+    /** The end of the planned speeds if they clearly go down. The first one is only the present speed. */
+    private fun slowdownTargetKph(speeds: JSONArray?): Double? {
+        val planned = speeds.toDoubleArray()
+        return if (planned.isNotEmpty() && planned.last() < planned.first() - 0.5) planned.last() * 3.6 else null
+    }
+
+    /** Short text for an event that keeps openpilot from being engaged, or null for normal or momentary ones. */
+    private fun notReadyText(event: String): String? = when (event) {
+        "wrongGear", "reverseGear", "pedalPressed", "buttonCancel", "steerDisengage", "resumeBlocked" -> null
+        "doorOpen" -> "DOOR OPEN"
+        "seatbeltNotLatched" -> "SEATBELT"
+        "parkBrake" -> "PARKING BRAKE"
+        "brakeHold" -> "BRAKE HOLD"
+        "espDisabled" -> "ESC OFF"
+        "calibrationIncomplete", "calibrationRecalibrating" -> "CALIBRATING"
+        "radarFault", "radarTempUnavailable" -> "RADAR FAULT"
+        "accFaulted" -> "CRUISE FAULT"
+        "wrongCarMode" -> "CRUISE OFF"
+        "steerUnavailable", "steerTempUnavailable" -> "STEER FAULT"
+        "belowEngageSpeed" -> "TOO SLOW"
+        "tooDistracted" -> "LOCKED OUT"
+        else -> OpenpilotUiState.NOT_READY
     }
 
     private fun parseLead(obj: JSONObject?): LeadVehicleData? {

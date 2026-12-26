@@ -1,5 +1,6 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.LeadVehicleData
 import ai.comma.auto.model.OpenpilotUiState
 import org.junit.Assert.assertEquals
@@ -8,6 +9,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SafetyAudioEngineTest {
+
+    @Test
+    fun criticalAlertThatBeganDuringAReconnectIsHeardOnce() {
+        val state = OpenpilotUiState()
+        val detector = SafetyCueDetector()
+        state.applySelfdriveState(true, false, "TAKE CONTROL", "", OpenpilotUiState.ALERT_SIZE_FULL, OpenpilotUiState.ALERT_STATUS_CRITICAL, "softDisabling")
+        assertEquals(listOf(SafetyCue.CRITICAL_ALERT), detector.evaluate(state.snapshot(), 1_000L))
+        assertTrue(detector.evaluate(state.snapshot(), 9_000L).isEmpty())
+    }
 
     @Test
     fun leadDepartureDetectorTriggersOnceWhenStoppedLeadPullsAhead() {
@@ -114,5 +124,47 @@ class SafetyAudioEngineTest {
             selectPrimaryCue(listOf(SafetyCue.OVERSPEED, SafetyCue.THERMAL_WARN, SafetyCue.BLINDSPOT_DANGER)),
         )
         org.junit.Assert.assertNull(selectPrimaryCue(emptyList()))
+    }
+
+    @Test
+    fun warningsOnlyAndCallsKeepEveryWarningAndNothingElse() {
+        val warnings = setOf(
+            SafetyCue.CRITICAL_ALERT, SafetyCue.CLOSING_FAST, SafetyCue.BLINDSPOT_DANGER, SafetyCue.ROAD_EDGE_BLOCK, SafetyCue.MADS_PAUSED,
+        )
+        val all = SafetyCue.entries.toSet()
+        for (directions in listOf(false, true)) {
+            assertEquals(emptySet<SafetyCue>(), audibleCues(AudioCopilotMode.OFF, inCall = false, spokenDirections = directions))
+            for (inCall in listOf(false, true)) assertEquals(warnings, audibleCues(AudioCopilotMode.WARNINGS, inCall, directions))
+            for (mode in listOf(AudioCopilotMode.CHIMES, AudioCopilotMode.VOICE_COPILOT)) {
+                assertEquals(all, audibleCues(mode, inCall = false, spokenDirections = directions))
+                assertEquals(warnings, audibleCues(mode, inCall = true, spokenDirections = directions))
+            }
+        }
+        assertEquals(emptySet<SafetyCue>(), audibleCues(AudioCopilotMode.OFF, inCall = true, spokenDirections = false))
+        assertEquals(
+            "it is spoken without a call, so a call must not silence it",
+            setOf(SafetyCue.CRITICAL_ALERT), audibleCues(AudioCopilotMode.OFF, inCall = true, spokenDirections = true),
+        )
+    }
+
+    @Test
+    fun callsAreNeverTalkedOverAndSpeechFollowsTheChime() {
+        val snap = OpenpilotUiState().apply { applySelfdriveState(true, false, "TAKE CONTROL", "", 2, OpenpilotUiState.ALERT_STATUS_CRITICAL, "enabled") }.snapshot()
+        val cues = listOf(SafetyCue.CRITICAL_ALERT, SafetyCue.GREEN_LIGHT)
+        fun said(mode: AudioCopilotMode, inCall: Boolean, directions: Boolean) =
+            spokenPhrase(cues, audibleCues(mode, inCall, directions), mode, inCall, directions, snap)
+        for (mode in AudioCopilotMode.entries) for (directions in listOf(false, true)) {
+            assertEquals(null, said(mode, inCall = true, directions))
+            val speaks = directions || mode == AudioCopilotMode.VOICE_COPILOT
+            assertEquals("$mode $directions", if (speaks) "TAKE CONTROL" else null, said(mode, inCall = false, directions))
+        }
+    }
+
+    @Test
+    fun soundModesCycleWithWarningsAfterOff() {
+        assertEquals(
+            listOf(AudioCopilotMode.WARNINGS, AudioCopilotMode.CHIMES, AudioCopilotMode.VOICE_COPILOT, AudioCopilotMode.OFF),
+            generateSequence(AudioCopilotMode.OFF.next()) { it.next() }.take(4).toList(),
+        )
     }
 }

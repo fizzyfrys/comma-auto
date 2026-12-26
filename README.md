@@ -35,8 +35,8 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 | **Fused GPS & Speed Limit** | Uses sunnypilot's fused GPS stream and car-reported speed limit when available | `gpsLocationSP`, `carStateSP` |
 
 ### Unique Companion & Safety Features
-- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save last 20 s` export to starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE`.
-- **Voice Co-Pilot Mode (`Off` / `Chimes` / `Voice Co-Pilot`)** — Speaks concise alerts (`"Green light"`, `"Closing fast, 2.4 seconds"`, `"Road edge blocking lane change"`, `"Steering paused"`) via Android TTS alongside critical alerts and turn-by-turn prompts.
+- **20-Second Rolling Dashcam Loop** — Memory-bounded RAM buffer (~80 JPEG frames / 6 MB) with one-tap `Save last 20 s` export to a starred H.264 MP4 from the phone, Live View, Android Auto, or Browser Cockpit, plus automatic throttled saves on `CRITICAL_ALERT` / `HARD_BRAKE` (marked ☆, and deleted before your own ★ recordings when space runs out).
+- **Alert sounds (`Off` / `Warnings only` / `Chimes` / `Spoken`)** — Speaks concise alerts (`"Green light"`, `"Closing fast, 2.4 seconds"`, `"Road edge blocking lane change"`, `"Steering paused"`) via Android TTS alongside critical alerts and turn-by-turn prompts.
 - **Live Ride Comfort Score (0–100)** — Deterministic smoothness score (`SMOOTH` / `STEADY` / `FIRM` / `ROUGH`) derived from longitudinal/lateral jerk, steering rate spikes, hard braking, and lateral saturation.
 - **Driving Model Showdown** — Ranks openpilot/sunnypilot models side-by-side in **Trip Analytics** and Cockpit v3 by miles driven, assisted %, MADS %, comfort score, and disengagements per 100 mi.
 - **Closing-Rate TTC & Standstill Timer** — Shows amber/red `TTC x.xs` directly on lead chevrons/boxes and Detailed pills when closing quickly, plus an intersection wait timer (`STOPPED m:ss`).
@@ -48,6 +48,10 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 ### Android Auto & Phone Companion
 - **Fits every car screen**: the picture keeps its shape on ultra-wide, ordinary, square and portrait screens, and speed, limits, alerts and status move around it. HUD size and driver side can be set.
 - **Stats only, no video**: a switch for less data and a cooler phone. The app draws the road from the comma's data.
+- **Rests the video when the phone is hot**, keeps the stats, and says so on the screen.
+- **Trip replay, last 7 days and where openpilot stops most**, worked out on the phone without any map download.
+- **Your car**: radar or camera, who controls the gas and brakes, and what that means for the car's own emergency braking.
+- **Home screen widget**: comma status, last drive and parked spot. It uses no network and never wakes the phone.
 - **Four tabs on the phone** (*Beta: not yet tested on a real comma*):
   - **Drive**: live preview, one status line, `Record`, `Mark` and `Save last 20 s`.
   - **Library**: clips, snapshots, trips and events.
@@ -56,7 +60,7 @@ Auto-detected whenever sunnypilot broadcasts its custom `cereal` services — ze
 - **Comma management** (*Beta: not yet tested on a real comma*): browse and download drives (sunnypilot with copyparty on), set up streaming over SSH without a computer, see software, storage and temperature, and reboot. The comma itself refuses changes unless the car is off. The app has no way to turn on the driver camera or microphone, or to change any driving setting.
 - **Fullscreen Live View & PiP** with `DetailsDashboardView` 4-card telemetry grid, double-tap bookmark, swipe layout cycling, `Snap`, and `Save last 20 s`.
 - **Foreground Session Protection** (`CommaForegroundService`) keeps Live Copy MP4 recording and LAN Browser View alive in the background.
-- **Privacy-First Local Storage** — Saved-host failover (e.g. Tailscale), `/schema` link latency probe, JSON backup/restore (with v1 migration), CSV/GPX exports, and redacted diagnostics bundles.
+- **Privacy-First Local Storage** — Saved-host failover (e.g. Tailscale), `/schema` link latency probe, a backup file for settings, trips, marks and routes, CSV/GPX exports, and redacted diagnostics bundles.
 
 ---
 

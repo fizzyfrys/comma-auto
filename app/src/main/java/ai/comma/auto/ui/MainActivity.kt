@@ -44,7 +44,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var btnMore: View
     private lateinit var preview: PreviewCard
-    private lateinit var destinations: Destinations
     private lateinit var driveTab: DriveTab
     private lateinit var libraryTab: LibraryTab
     private lateinit var deviceTab: DeviceTab
@@ -56,8 +55,8 @@ class MainActivity : AppCompatActivity() {
     private var lastTitleTapMs = 0L
     private var autoOpenedLiveSession = false
 
-    /** A scanned key or shared place still waiting for an answer, so that turning the phone does not lose it. */
-    private var pendingLink: Array<String>? = null
+    /** A scanned key still waiting for an answer, so that turning the phone does not lose it. */
+    private var pendingLink: String? = null
     private var openDialog: Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,8 +69,7 @@ class MainActivity : AppCompatActivity() {
         padForSystemBars(findViewById(R.id.mainRoot), bottomBar = bottomNav)
 
         preview = PreviewCard(shell)
-        destinations = Destinations(shell)
-        driveTab = DriveTab(shell, destinations)
+        driveTab = DriveTab(shell)
         libraryTab = LibraryTab(shell)
         deviceTab = DeviceTab(shell)
         settingsTab = SettingsTab(shell, onSectionChanged = ::showSelectedTab)
@@ -94,9 +92,7 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString(STATE_SECTION)?.let { settingsTab.open(SettingsTab.Section.valueOf(it)) }
         bottomNav.selectedItemId = savedInstanceState?.getInt(STATE_TAB) ?: currentTab
         showSelectedTab()
-        savedInstanceState?.getStringArray(STATE_LINK)?.let { link ->
-            if (link[0] == LINK_PAIR) confirmPairing(Uri.parse(link[1])) else openSharedPlace(link[1], link[2])
-        }
+        savedInstanceState?.getString(STATE_LINK)?.let { confirmPairing(Uri.parse(it)) }
         handleIncomingIntent(intent)
     }
 
@@ -109,7 +105,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_TAB, currentTab)
         outState.putBoolean(STATE_LIVE_OPENED, autoOpenedLiveSession)
-        outState.putStringArray(STATE_LINK, pendingLink)
+        outState.putString(STATE_LINK, pendingLink)
         outState.putString(STATE_SECTION, settingsTab.openSection?.name)
     }
 
@@ -123,6 +119,10 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         orchestrator.acquireClient()
         preview.hud.bind(orchestrator) { refresh() }
+        if (orchestrator.settingsRepo.hotspotReminderMissed) {
+            orchestrator.settingsRepo.hotspotReminderMissed = false
+            notificationPrompt.askOnce()
+        }
         loadSelectedTab()
         refresh()
     }
@@ -227,24 +227,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent) {
-        val raw = when (intent.action) {
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-            Intent.ACTION_VIEW -> intent.data?.toString()
-            else -> null
-        } ?: return
-        intent.action = null
-        pendingLink = null
-        intent.data?.takeIf { it.scheme == "commaauto" }?.let {
-            confirmPairing(it)
+        if (intent.action == ACTION_OPEN_HOTSPOT) {
+            intent.action = null
+            // Coming back later from the list of recent apps repeats the old tap
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) openHotspotSettings()
             return
         }
-        val name = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().ifBlank { getString(R.string.dest_name_shared) }
-        openSharedPlace(raw, name)
-    }
-
-    private fun openSharedPlace(raw: String, name: String) {
-        pendingLink = arrayOf(LINK_PLACE, raw, name)
-        destinations.handleShared(raw, fallbackName = name) { pendingLink = null }
+        if (intent.action != Intent.ACTION_VIEW) return
+        intent.action = null
+        pendingLink = null
+        intent.data?.takeIf { it.scheme == "commaauto" }?.let(::confirmPairing)
     }
 
     /** Any app or web page can open this link, so nothing changes until the user agrees. */
@@ -254,7 +246,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.pair_invalid, Toast.LENGTH_LONG).show()
             return
         }
-        pendingLink = arrayOf(LINK_PAIR, uri.toString())
+        pendingLink = uri.toString()
         val canJoin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val message = getString(
             when {
@@ -279,18 +271,19 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private companion object {
-        const val SHORT_SCREEN_DP = 480
-        const val LARGE_TEXT_SCALE = 1.3f
-        const val TITLE_TAPS_TO_UNLOCK = 7
-        const val TITLE_TAP_WINDOW_MS = 1_500L
-        const val STATE_TAB = "tab"
-        const val STATE_LINK = "link"
-        const val STATE_LIVE_OPENED = "live_opened"
-        const val LINK_PAIR = "pair"
-        const val LINK_PLACE = "place"
-        const val STATE_SECTION = "section"
-        val TABS = listOf(
+    internal companion object {
+        /** From the notification of [ai.comma.auto.service.HotspotReminder]. */
+        const val ACTION_OPEN_HOTSPOT = "ai.comma.auto.action.OPEN_HOTSPOT"
+
+        private const val SHORT_SCREEN_DP = 480
+        private const val LARGE_TEXT_SCALE = 1.3f
+        private const val TITLE_TAPS_TO_UNLOCK = 7
+        private const val TITLE_TAP_WINDOW_MS = 1_500L
+        private const val STATE_TAB = "tab"
+        private const val STATE_LINK = "link"
+        private const val STATE_LIVE_OPENED = "live_opened"
+        private const val STATE_SECTION = "section"
+        private val TABS = listOf(
             R.id.nav_drive to R.id.tabDrive,
             R.id.nav_library to R.id.tabLibrary,
             R.id.nav_device to R.id.tabDevice,

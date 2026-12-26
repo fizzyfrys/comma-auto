@@ -222,6 +222,78 @@ class CommaScreensTest {
     }
 
     @Test
+    fun anotherScriptIsReplacedAfterAskingUnlessItsCheckFails() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        val older = "$WORKING_STREAMER\n# older"
+        comma.script.writeText(older)
+        fun open(): CommaControlActivity = openControls().also { screen ->
+            waitFor("info") { screen.text(R.id.btnNextStep) == "Update the script on the comma" && screen.view(R.id.btnNextStep).isEnabled }
+        }
+        fun CommaControlActivity.update() {
+            view(R.id.btnNextStep).performClick()
+            assertEquals(older, comma.script.readText())
+            confirm()
+            waitFor("result") { view(R.id.txtResult).isVisible && !view(R.id.progressAction).isVisible }
+        }
+        comma.rewrite = { it.replace(" check\n", " unknown\n") }
+        val refused = open()
+        refused.update()
+        assertEquals(older, comma.script.readText())
+        assertTrue(refused.text(R.id.txtResult), refused.text(R.id.txtResult).endsWith("Not changed: a reason"))
+        assertEquals("the old one can still be started", "Start streaming", refused.text(R.id.btnNextStep))
+        refused.finish()
+
+        comma.rewrite = { it }
+        File(temp.root, "tmp/running").createNewFile()
+        val activity = open()
+        activity.update()
+        assertEquals("The script is up to date.", activity.text(R.id.txtResult))
+        assertEquals(WORKING_STREAMER, comma.script.readText())
+        assertEquals("Refresh", activity.text(R.id.btnNextStep))
+        assertEquals("3. Streaming: ready", activity.text(R.id.txtStepStart))
+    }
+
+    @Test
+    fun saysWhyNothingStreamsAndThatAutostartIsGone() {
+        needShell()
+        comma.setParam("IsOffroad", "1")
+        keys.createKey()
+        keys.trustComma(hostKey)
+        fun status(vararg lines: String): CommaControlActivity {
+            val script = WORKING_STREAMER.replace("  print(\"Driver camera", lines.joinToString("") { "  print(\"$it\")\n" } + "  print(\"Driver camera")
+            comma.script.writeText(script)
+            // Counts as the script of this app, so that no update is offered
+            comma.rewrite = { it.replace("sha256sum < \"\$f\"", "cat /data/app-script | sha256sum") }
+            File(temp.root, "data/app-script").writeText(WORKING_STREAMER)
+            return openControls().also { waitFor("info") { it.text(R.id.txtInfo).startsWith("Car:") } }
+        }
+        fun step3(vararg lines: String) = status(*lines).run { text(R.id.txtStepStart).also { finish() } }
+        val on = "Autostart is on."
+        assertEquals("3. Streaming: openpilot is still starting or compiling. Nothing to do.", step3(on, "Autostart is still waiting: openpilot is not running yet. After an update it may first compile."))
+        assertEquals("3. Streaming: starts once the car is off", step3(on, "Autostart is still waiting: it starts once the car is off."))
+        assertEquals("3. Streaming: off. Autostart waits: something new", step3(on, "Autostart is still waiting: something new."))
+        assertEquals("3. Streaming: off. Autostart did not start: the video encoder was not found", step3(on, "Autostart did not start: the video encoder was not found."))
+        File(temp.root, "tmp/running").createNewFile()
+        assertTrue(step3("It is off for the rest of this drive, because the comma got hot.").contains("got hot"))
+
+        val gone = status()
+        assertEquals("Turn on autostart", gone.text(R.id.btnNextStep))
+        assertTrue(gone.text(R.id.txtStepAutostart).contains("it was on before"))
+        gone.view(R.id.btnForgetComma).performClick()
+        confirm()
+        waitFor("forgotten") { !gone.view(R.id.btnForgetComma).isEnabled }
+        assertFalse(orchestrator.settingsRepo.autostartWanted)
+        keys.trustComma(hostKey)
+        gone.finish()
+        val never = status()
+        assertEquals("Refresh", never.text(R.id.btnNextStep))
+        assertEquals("4. Autostart: off", never.text(R.id.txtStepAutostart))
+    }
+
+    @Test
     fun thePrivateNetworkIsSwitchedOnlyAfterAskingAndFillsItselfIn() {
         needShell()
         comma.setParam("IsOffroad", "1")
@@ -358,5 +430,20 @@ class CommaScreensTest {
             R.id.btnCheckUpdate, R.id.btnMetric, R.id.btnStopStream, R.id.btnNewKey, R.id.btnReboot,
             R.id.btnNetworkOff, R.id.btnNetworkLogin, R.id.btnNetworkAuto, R.id.btnCable, R.id.btnAutostart, R.id.btnNextStep,
         )
+    }
+
+    @Test
+    fun addressIsAskedForInPlace() {
+        orchestrator.updateSettings { it.copy(manualHost = "") }
+        val activity = openControls()
+        assertEquals("Enter address", activity.text(R.id.btnNextStep))
+        activity.view(R.id.btnNextStep).performClick()
+        val window = dialog()!!.window!!.decorView as android.view.ViewGroup
+        val views = ArrayList<View>().also { window.addFocusables(it, View.FOCUS_DOWN) }
+        views.filterIsInstance<android.widget.EditText>().single().setText(" 127.0.0.1 ")
+        confirm()
+        assertFalse(activity.isFinishing)
+        waitFor("address") { activity.text(R.id.txtStepAddress) == "Address: 127.0.0.1" }
+        assertEquals("a fixed address would block the cable", "", orchestrator.currentSettings().manualHost)
     }
 }

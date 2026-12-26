@@ -4,16 +4,12 @@ import ai.comma.auto.R
 import ai.comma.auto.device.DriveDownloader
 import ai.comma.auto.service.CommaSettings
 import android.content.Intent
-import android.net.Uri
 import android.view.View
 import android.widget.TextView
 import androidx.core.view.isVisible
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** Everything kept on this phone. */
 internal class LibraryTab(private val shell: PhoneShell) {
@@ -29,7 +25,6 @@ internal class LibraryTab(private val shell: PhoneShell) {
     private val txtParked: TextView = activity.findViewById(R.id.txtParkedSpot)
     private val btnOpenParked: View = activity.findViewById(R.id.btnOpenParkedSpot)
     private val btnClearParked: View = activity.findViewById(R.id.btnClearParkedSpot)
-    private val parkedTime = SimpleDateFormat("MMM d, h:mm a", Locale.US)
 
     init {
         btnClips.setOnClickListener { activity.startActivity(RecordingsActivity.createIntent(activity, snapshots = false)) }
@@ -43,6 +38,7 @@ internal class LibraryTab(private val shell: PhoneShell) {
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_clear) { _, _ ->
                     orchestrator.settingsRepo.clearParkedLocation()
+                    orchestrator.uiState.notifyNow() // for the home screen widget
                     shell.refresh()
                 }
                 .show()
@@ -95,7 +91,7 @@ internal class LibraryTab(private val shell: PhoneShell) {
                     R.string.parked_spot_coords_fmt,
                     spot.latitude,
                     spot.longitude,
-                    parkedTime.format(Date(spot.timestampMs)),
+                    parkedTime(spot.timestampMs),
                 )
             },
         )
@@ -105,13 +101,6 @@ internal class LibraryTab(private val shell: PhoneShell) {
 
     private fun openParkedSpot() {
         val spot = orchestrator.settingsRepo.getParkedLocation() ?: return
-        val uri = String.format(
-            Locale.US,
-            "geo:%1\$.6f,%2\$.6f?q=%1\$.6f,%2\$.6f(Parked+Car)",
-            spot.latitude,
-            spot.longitude,
-        )
-        runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri))) }
-            .onFailure { activity.toast(R.string.msg_no_maps_app) }
+        activity.openMap(spot.latitude, spot.longitude, R.string.section_parked)
     }
 }

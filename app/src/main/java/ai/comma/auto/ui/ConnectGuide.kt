@@ -208,9 +208,10 @@ internal fun checkConnection(
         proven -> GuideCheck(R.string.check_no_picture)
         problem == ConnectProblem.ACCESS_KEY -> GuideCheck(R.string.check_key)
         problem == ConnectProblem.NO_ANSWER -> GuideCheck(R.string.check_no_answer)
+        problem == ConnectProblem.HOT -> GuideCheck(R.string.drive_hot_help)
         problem == ConnectProblem.BLUETOOTH_OFF -> GuideCheck(R.string.bt_off)
         problem == ConnectProblem.BLUETOOTH_PERMISSION -> GuideCheck(R.string.bt_permission)
-        problem == ConnectProblem.NOT_FOUND -> GuideCheck(
+        problem == ConnectProblem.NOT_FOUND || problem == ConnectProblem.NO_NETWORK -> GuideCheck(
             when (way) {
                 ConnectWay.USB_CABLE -> R.string.check_not_found_usb
                 ConnectWay.BLUETOOTH -> R.string.check_not_found_bt

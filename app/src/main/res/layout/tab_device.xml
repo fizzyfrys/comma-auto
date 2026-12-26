@@ -62,6 +62,13 @@
                 android:layout_height="wrap_content"
                 android:text="@string/device_ssh_on"
                 android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnYourCar"
+                style="@style/Widget.CommaAuto.Row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/your_car" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 

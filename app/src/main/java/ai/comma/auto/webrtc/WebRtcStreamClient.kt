@@ -105,6 +105,8 @@ class WebRtcStatsParser {
 }
 
 interface WebRtcListener {
+    /** Asked for every frame. When this returns true the costly conversion to a picture is left out. */
+    fun skipVideoFrame(): Boolean
     fun onVideoBitmap(bitmap: Bitmap)
     fun onTelemetryMessage(message: String)
     fun onPeerConnectionState(state: PeerConnection.PeerConnectionState)
@@ -137,7 +139,7 @@ class WebRtcStreamClient(
     private var attachedVideoTrack: VideoTrack? = null
 
     private val videoSink = VideoSink { frame: VideoFrame ->
-        if (activeVideoGen != connectGeneration.get()) return@VideoSink
+        if (activeVideoGen != connectGeneration.get() || listener.skipVideoFrame()) return@VideoSink
         val bitmap = converter.convert(frame)
         if (bitmap != null && activeVideoGen == connectGeneration.get()) {
             listener.onVideoBitmap(bitmap)
@@ -312,33 +314,6 @@ class WebRtcStreamClient(
 
     fun switchCamera(camera: String): Boolean {
         return sendDataChannelJson(cameraSwitchPayload(camera))
-    }
-
-    fun sendNavDestination(
-        latitude: Double,
-        longitude: Double,
-        placeName: String,
-        placeDetails: String = "",
-    ): Boolean {
-        val data = JSONObject().apply {
-            put("latitude", latitude)
-            put("longitude", longitude)
-            put("place_name", placeName)
-            put("place_details", placeDetails)
-        }
-        val payload = JSONObject().apply {
-            put("type", "navDestination")
-            put("data", data)
-        }.toString()
-        return sendDataChannelJson(payload)
-    }
-
-    fun clearNavDestination(): Boolean {
-        val payload = JSONObject().apply {
-            put("type", "navDestination")
-            put("data", JSONObject.NULL)
-        }.toString()
-        return sendDataChannelJson(payload)
     }
 
     private fun sendDataChannelJson(payload: String): Boolean {

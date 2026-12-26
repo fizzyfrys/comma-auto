@@ -2,6 +2,7 @@ package ai.comma.auto
 
 import ai.comma.auto.device.DeviceTools
 import ai.comma.auto.service.CommaConnectionOrchestrator
+import ai.comma.auto.widget.HomeWidget
 import android.app.Activity
 import android.app.Application
 import android.content.Context
@@ -10,13 +11,16 @@ import androidx.annotation.VisibleForTesting
 
 class CommaAutoApp : Application() {
     val orchestrator: CommaConnectionOrchestrator by lazy {
-        CommaConnectionOrchestrator(this)
+        CommaConnectionOrchestrator(this).also(widget::follow)
     }
+
+    internal val widget by lazy { HomeWidget(this) }
 
     private var tools: DeviceTools? = null
 
     override fun onCreate() {
         super.onCreate()
+        widget.start()
         registerActivityLifecycleCallbacks(StopListeningWhenHidden { orchestrator.setListening(false) })
     }
 

@@ -18,6 +18,7 @@ internal fun Context.diagnosticsLine(snap: OpenpilotUiSnapshot): String {
         snap.isLongOnly -> "Long-Only"
         snap.isMadsLatOnly -> "MADS"
         snap.isStockAccLong -> "Lat-Only"
+        snap.legacyExperimental -> "Experimental"
         snap.autospeedActive -> "1.0 Autospeed"
         else -> "openpilot Long"
     }

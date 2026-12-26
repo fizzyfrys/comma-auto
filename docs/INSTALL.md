@@ -13,7 +13,7 @@ You need about 20 minutes, parked. Leave the car **off** until a step tells you 
 
 Streaming while driving is **experimental**. comma only allows its own live view with the car off, and this has not been tested on a real comma yet.
 
-The script in step 2 is built to stay out of openpilot's way: it changes no openpilot files, runs outside openpilot, reads openpilot's data without connecting to it, and uses only spare processor time. It still adds heat and work to the device that helps drive your car. So:
+The script in step 2 is built to stay out of openpilot's way: it changes no openpilot files, runs outside openpilot, reads openpilot's data without connecting to it, and uses only spare processor time. It still adds heat and work to the device that helps drive your car. If the comma stays at 90 °C or more for a few seconds, the script stops the video and stats over the network for the rest of that drive. [Bluetooth stats](#get-stats-over-bluetooth) go on. So:
 
 1. Try it parked with the car on for at least 15 minutes.
 2. If openpilot shows any new warning, such as high temperature, lagging or a process error, [stop it](#stop-or-remove-everything) and don't use it on the road.
@@ -58,7 +58,11 @@ The comma now streams whenever the car is on, until it reboots. After a reboot, 
 python3 /tmp/commaauto_stream.py autostart on
 ```
 
-You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it.
+You won't need SSH again for normal use. From then on, use `/data/commaauto_stream.py` instead of `/tmp/commaauto_stream.py` in the commands in this guide, except where a step downloads a new copy to `/tmp`. This saves the script in `/data` and adds one line to `/data/continue.sh`, the comma's startup file. It starts after openpilot has loaded, checks the version after every update, and stays off if the comma ever restarts in the middle of a drive. Reinstalling openpilot or a fork removes it: run `python3 /data/commaauto_stream.py autostart on` afterwards. The app also says so under **Set up and manage**, if it saw autostart on before.
+
+**To update the script later,** with the car off: tap **Update the script on the comma** in the app (see below), or download it again to `/tmp` as in number 2, then run `stop`, `start` and, if you use autostart, `autostart on` with the new copy.
+
+After an update, some versions first compile for a while, for example the mvl-boston branches. Autostart then waits until openpilot runs, and starts once the car is off, never in the middle of that drive. `status` says what it is waiting for, or why it did not start.
 
 ### Beta: do step 2 from the app
 
@@ -70,6 +74,7 @@ The app can do this over SSH, without a computer. Turn on SSH on the comma as ab
 2. Under **Beta**, open **Set up and manage** and tap **Make a key**. Add that key to your [GitHub account](https://github.com/settings/keys), then enter your GitHub username again in the comma's SSH settings.
 3. Tap **Connect**. The app shows the comma's fingerprint. Only accept it on your own Wi-Fi or hotspot.
 4. Tap **Start streaming**. The app pairs itself, so there is no code to scan. After the parked test you can also **Turn on autostart**.
+5. After an app update, the main button may say **Update the script on the comma**. The comma then checks the new script, stops streaming, replaces the old file where it is, and starts streaming again if it was on. The key, permissions and autostart stay. If the check fails, the old script stays as it was. If the car is started in the middle, streaming can be left off. The app then says so: tap **Start streaming** once the car is off.
 
 The same screen shows the comma's software, storage and temperature, and can check for updates, reboot it, set up its [private network](#connect-without-the-phones-hotspot), or change between miles and kilometres. The comma refuses every change unless it reports that the car is off.
 
@@ -243,7 +248,7 @@ Every build, including the one from GitHub Actions, has a hidden demo mode with 
 2. In **Settings → Help**, use **Demo drive** to switch between highway, sunnypilot and city driving.
 3. To see it on a car screen, do step 4 above and open CommaAuto in Android Auto. No car? Use the [desktop head unit](ANDROID_AUTO_SETUP.md#4-test-indoors-with-desktop-head-unit-dhu).
 
-Tap the title seven more times to turn the demo off and hide it again.
+Tap **Exit demo** on the **Drive** tab, or the title seven more times, to turn the demo off and hide it again.
 
 The demo draws a synthetic road, not camera video, and doesn't test the connection to a comma. Recording, clips, snapshots, Browser View, HUD layouts and the Android Auto screens all work in it. Drives and automatic events are not logged.
 
@@ -253,6 +258,8 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 |---|---|
 | Scan finds nothing | Using the private network? Don't scan: do [step 5](#5-check-it-before-you-drive) instead. Otherwise, the car must be **on**. Check both devices are on the same network, then type the comma's current IP address and tap **Connect**. |
 | It worked yesterday | The comma probably rebooted. Repeat step 2 with the car off, or turn on autostart. |
+| Autostart is on, but nothing streams | Run `status` on the comma. After an update, autostart may wait until openpilot has compiled and the car is off. |
+| Video stopped during a drive and does not come back | The comma may have been too hot: `status` then says so until the car has been off for 5 minutes. Streaming can start again on the next drive. |
 | "Needs an access key" or "access key is wrong" | Pair again: run `start` on the comma and scan the code. |
 | "Did not prove it has your access key" | The app reached something that isn't your paired comma. Check the IP address. |
 | Data but no picture | Is **Stats only, no video** on, on the **Device** tab? Then that is why. Otherwise, turn the car off and on. If that fails, read `/tmp/commaauto_stream.log` on the comma. |
@@ -267,7 +274,8 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 | A short gap every five minutes | Normal: newer openpilot versions end a stream after five minutes and the app reconnects. |
 | The road camera never switches to wide | Normal on openpilot `release3` and sunnypilot 0.11 while connected. Pick the camera yourself and the app reconnects with it. |
 | Not on the car screen | Repeat step 4, including reconnecting the phone. |
-| "App not installed" when updating | GitHub Actions builds are signed with a different key each time unless [signing is set up](#keep-the-same-signature-between-builds). In **Settings → Backup**, share or copy a backup, uninstall the old app, install the new one, then use **Restore from pasted text** and pair again. Uninstalling deletes recordings and trips stored in the app, so export those first. |
+| "App not installed" when updating | New builds from this repository install over the old one and keep your data, because they have the same signature. This message means that the installed app has another one: you [built it yourself](#build-the-app-yourself), it is from a fork, or you are moving between a debug and a release build. In **Settings → Backup**, tap **Save a backup file**, and in **Library → Recordings** save the recordings worth keeping to the gallery. Uninstall the old app, install the new one, tap **Restore a backup file** and pair again. |
+| A new phone, or the phone was reset | Before you switch, save a backup file and keep it off the phone. After installing the app, use **Settings → Backup → Restore a backup file** and pair again. The backup has no recordings, snapshots, access key or passwords. |
 
 ## Stop or remove everything
 

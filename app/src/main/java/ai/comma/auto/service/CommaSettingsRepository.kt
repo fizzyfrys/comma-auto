@@ -2,6 +2,7 @@ package ai.comma.auto.service
 
 import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.CameraMode
+import ai.comma.auto.model.CarFacts
 import ai.comma.auto.model.ClockMode
 import ai.comma.auto.model.ConnectivityMode
 import ai.comma.auto.model.DemoScenario
@@ -45,6 +46,8 @@ data class ParkedLocation(
     val latitude: Double,
     val longitude: Double,
     val timestampMs: Long,
+    /** The connection ended on the road, so this is only where the car was last seen. */
+    val moving: Boolean = false,
 )
 
 data class CommaSettings(
@@ -95,12 +98,12 @@ data class CommaSettings(
     /** What applies now. [telemetryOnly] is the user's own choice, which comes back after Bluetooth. */
     val statsOnly: Boolean get() = telemetryOnly || overBluetooth
 
+    /** Leaves the camera alone: changing it reconnects the live stream. */
     fun applyPreset(preset: HudPreset): CommaSettings = when (preset) {
         HudPreset.HIGHWAY -> copy(
             activePreset = preset,
             hudLayout = HudLayout.FULL,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.AUTOSPEED,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
@@ -111,7 +114,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.DETAILED,
             nightMode = NightMode.OFF,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -122,7 +124,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.DETAILED,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.AUTO,
             pathTheme = PathColorTheme.SUNNY_CYAN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -133,7 +134,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.MINIMAL,
             nightMode = NightMode.ALWAYS,
-            cameraMode = CameraMode.ROAD,
             pathTheme = PathColorTheme.STOCK_GREEN,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
@@ -157,7 +157,6 @@ data class CommaSettings(
             activePreset = preset,
             hudLayout = HudLayout.FULL,
             nightMode = NightMode.AUTO,
-            cameraMode = CameraMode.WIDE_ROAD,
             pathTheme = PathColorTheme.DRAGON_RAINBOW,
             videoScaleMode = VideoScaleMode.AUTOMATIC,
             leadIndicatorStyle = LeadIndicatorStyle.BOX,
@@ -165,6 +164,21 @@ data class CommaSettings(
             hudSections = HudSectionVisibility(),
         )
     }
+
+    /** The chosen style, or null once any setting it controls was changed by hand. */
+    fun matchingPreset(): HudPreset? = activePreset.takeIf { applyPreset(it) == this }
+
+    /** Everything [applyPreset] sets, taken from [other]. */
+    fun withStyleOf(other: CommaSettings): CommaSettings = copy(
+        activePreset = other.activePreset,
+        hudLayout = other.hudLayout,
+        nightMode = other.nightMode,
+        pathTheme = other.pathTheme,
+        videoScaleMode = other.videoScaleMode,
+        leadIndicatorStyle = other.leadIndicatorStyle,
+        showTelemetryBadges = other.showTelemetryBadges,
+        hudSections = other.hudSections,
+    )
 
     companion object {
         const val DISPLAY_STANDARD_800X480 = "800x480 Standard"
@@ -192,6 +206,7 @@ class CommaSettingsRepository(context: Context) {
     private val homePlace = ParsedPref(::decodePlace)
     private val workPlace = ParsedPref(::decodePlace)
     private val parkedLocation = ParsedPref(::decodeParkedLocation)
+    private val lastCar = ParsedPref(::decodeCar)
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("comma_auto_prefs", Context.MODE_PRIVATE)
 
@@ -389,6 +404,16 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_FRAMING_HINT_DISMISSED, true).apply()
     }
 
+    // --- The user's own style, kept while a built-in one is used ---
+
+    fun customStyle(): CommaSettings? =
+        prefs.getString(KEY_CUSTOM_STYLE, null)?.let { SettingsBackupCodec.importJson(it)?.settings }
+
+    fun saveCustomStyle(settings: CommaSettings) {
+        val style = CommaSettings().withStyleOf(settings)
+        prefs.edit().putString(KEY_CUSTOM_STYLE, SettingsBackupCodec.exportJson(style, emptyList(), null, null, emptyList())).apply()
+    }
+
     fun wasNotificationPermissionAsked(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ASKED, false)
 
     fun setNotificationPermissionAsked() {
@@ -417,10 +442,39 @@ class CommaSettingsRepository(context: Context) {
         get() = prefs.getBoolean(KEY_LINK_UNDO_PENDING, false)
         set(value) = prefs.edit().putBoolean(KEY_LINK_UNDO_PENDING, value).apply()
 
+    /** Autostart was on when this phone last looked at the comma, and was not turned off from here. */
+    var autostartWanted: Boolean
+        get() = prefs.getBoolean(KEY_AUTOSTART_WANTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOSTART_WANTED, value).apply()
+
+    /** The hotspot reminder could not be shown, because notifications are off. The phone screen then asks once. */
+    var hotspotReminderMissed: Boolean
+        get() = prefs.getBoolean(KEY_HOTSPOT_REMINDER_MISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_HOTSPOT_REMINDER_MISSED, value).apply()
+
     /** Answers and progress of the connection guide, in its own format. */
     var connectGuide: String
         get() = prefs.getString(KEY_CONNECT_GUIDE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_CONNECT_GUIDE, value).apply()
+
+    // --- The car the comma was last in (this phone only, so not part of settings backups) ---
+
+    fun lastCar(): CarFacts? = lastCar.get(prefs.getString(KEY_LAST_CAR, null))
+
+    private fun decodeCar(raw: String?): CarFacts? =
+        raw?.let { runCatching { JSONObject(it).run { CarFacts.from(this, getLong("seenAtMs")) } }.getOrNull() }
+
+    fun rememberCar(car: CarFacts) = synchronized(lock) {
+        val old = lastCar()
+        if (old != null) {
+            // Bluetooth knows less about the same car, so what Wi-Fi told before stays, with its date
+            val same = old.brand == car.brand && old.flags == car.flags && old.passive == car.passive &&
+                old.openpilotLongitudinalControl == car.openpilotLongitudinalControl
+            if (old.isComplete && !car.isComplete && same) return
+            if (old.copy(seenAtMs = car.seenAtMs) == car && car.seenAtMs - old.seenAtMs in 0 until CAR_RESAVE_MS) return
+        }
+        prefs.edit().putString(KEY_LAST_CAR, car.toJson().put("seenAtMs", car.seenAtMs).toString()).apply()
+    }
 
     /** Key a browser must present to open Browser View; created once so bookmarks keep working. */
     fun browserViewKey(): String = synchronized(lock) {
@@ -530,18 +584,6 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putString(KEY_NAV_SAVED, encodePlaceList(current)).apply()
     }
 
-    fun getRecentPlaces(): List<SavedPlace> = decodePlaceList(prefs.getString(KEY_NAV_RECENTS, null))
-
-    fun addRecentPlace(place: SavedPlace) = synchronized(lock) {
-        val current = getRecentPlaces().filterNot { it.sameSpot(place) }.toMutableList()
-        current.add(0, place)
-        prefs.edit().putString(KEY_NAV_RECENTS, encodePlaceList(current.take(MAX_RECENT_PLACES))).apply()
-    }
-
-    fun clearRecentPlaces() = synchronized(lock) {
-        prefs.edit().remove(KEY_NAV_RECENTS).apply()
-    }
-
     // --- Parked Vehicle Location ---
 
     fun getParkedLocation(): ParkedLocation? {
@@ -557,6 +599,7 @@ class CommaSettingsRepository(context: Context) {
                 latitude = obj.getDouble("lat"),
                 longitude = obj.getDouble("lon"),
                 timestampMs = obj.getLong("ts"),
+                moving = obj.optBoolean("moving"),
             )
         }.getOrNull()
     }
@@ -567,6 +610,7 @@ class CommaSettingsRepository(context: Context) {
             put("lat", location.latitude)
             put("lon", location.longitude)
             put("ts", location.timestampMs)
+            put("moving", location.moving)
         }.toString()
         prefs.edit().putString(KEY_PARKED_LOCATION, json).apply()
     }
@@ -629,7 +673,6 @@ class CommaSettingsRepository(context: Context) {
             return String(CharArray(length) { LINK_ALPHABET[random.nextInt(LINK_ALPHABET.length)] })
         }
 
-        private const val MAX_RECENT_PLACES = 10
 
         private const val KEY_MANUAL_HOST = "manual_host"
         private const val KEY_LAST_HOST = "last_known_host"
@@ -672,6 +715,7 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_SPOKEN_NAV = "spoken_nav_guidance"
         private const val KEY_RECORD_STORAGE_GB = "recording_storage_limit_gb"
         private const val KEY_ACTIVE_PRESET = "active_hud_preset"
+        private const val KEY_CUSTOM_STYLE = "custom_style"
         private const val KEY_AUDIO_CHIMES = "audio_safety_chimes"
         private const val KEY_AUDIO_COPILOT_MODE = "audio_copilot_mode"
         private const val KEY_OVERSPEED_TOLERANCE = "overspeed_tolerance"
@@ -686,7 +730,11 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_WIRELESS_LINK_PASSED = "wireless_link_test_passed"
         private const val KEY_COMMA_AP_DECLINES = "comma_ap_declines"
         private const val KEY_CONNECT_GUIDE = "connect_guide"
+        private const val KEY_LAST_CAR = "last_car"
+        private const val CAR_RESAVE_MS = 60 * 60 * 1000L
         private const val KEY_LINK_UNDO_PENDING = "link_undo_pending"
+        private const val KEY_AUTOSTART_WANTED = "autostart_wanted"
+        private const val KEY_HOTSPOT_REMINDER_MISSED = "hotspot_reminder_missed"
         private const val KEY_COMMA_AP_APPROVED = "comma_ap_approved"
         private const val KEY_COMMA_AP_SSID = "comma_ap_ssid"
         private const val KEY_COMMA_AP_PASS = "comma_ap_passphrase"
@@ -698,7 +746,6 @@ class CommaSettingsRepository(context: Context) {
         private const val KEY_NAV_HOME = "nav_home_place"
         private const val KEY_NAV_WORK = "nav_work_place"
         private const val KEY_NAV_SAVED = "nav_saved_places"
-        private const val KEY_NAV_RECENTS = "nav_recent_places"
         private const val KEY_PARKED_LOCATION = "parked_location"
     }
 }

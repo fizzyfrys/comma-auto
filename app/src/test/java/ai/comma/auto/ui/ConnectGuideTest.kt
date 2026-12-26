@@ -110,6 +110,9 @@ class ConnectGuideTest {
         assertEquals(R.string.check_key, check(problem = ConnectProblem.ACCESS_KEY).text)
         assertEquals(R.string.check_no_answer, check(problem = ConnectProblem.NO_ANSWER).text)
         assertEquals(R.string.check_not_found_wifi, check(problem = ConnectProblem.NOT_FOUND).text)
+        assertEquals(R.string.check_not_found_wifi, check(problem = ConnectProblem.NO_NETWORK).text)
+        assertEquals(R.string.check_not_found_usb, check(ConnectWay.USB_CABLE, problem = ConnectProblem.NO_NETWORK).text)
+        assertEquals(R.string.drive_hot_help, check(problem = ConnectProblem.HOT).text)
         assertEquals(R.string.check_not_found_usb, check(ConnectWay.USB_CABLE, problem = ConnectProblem.NOT_FOUND).text)
 
         val bluetooth = ConnectWay.BLUETOOTH

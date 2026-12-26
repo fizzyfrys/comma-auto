@@ -112,7 +112,7 @@ It uses the phone's **USB tethering**. Tethering normally shares the phone's int
 
 **Good to know**
 
-- **The block works only while streaming is ready.** Without autostart, a rebooted comma has no block until you run `start`, and some versions then use the phone's mobile data by themselves. Unplug the phone until streaming is ready. To be sure on the first try, also turn off mobile data on the phone.
+- **The block works only while streaming is ready.** Without autostart, a rebooted comma has no block until you run `start`, and some versions then use the phone's mobile data by themselves. With autostart, the block is also there while autostart waits, is paused or could not start. `status` tells you when the cable is not blocked. Then unplug the phone until streaming is ready. To be sure on the first try, also turn off mobile data on the phone.
 - Some carriers block tethering or charge for it.
 - The comma's other USB devices, such as Ethernet adapters, are left alone. The spare port can't be used for something else at the same time.
 - We don't know yet whether every phone and comma agree on who is the USB host and who charges whom.
@@ -160,6 +160,8 @@ We don't know yet how it affects music and calls over Android Auto, or the comma
 With **Connect straight to the comma**, the **USB cable** or **Bluetooth**, the comma gets no internet from your phone, so this can't happen. It uploads later over home Wi-Fi, or over its own SIM if it has one.
 
 If you stay on the hotspot, join it from the comma, then open the comma's **network settings** (under **Advanced** on the comma 3 and 3X) and set **Wi-Fi Network Metered** to **metered**. This applies to the network the comma is on now. The comma then skips the preview videos, but still uploads the small logs.
+
+When Android Auto stops after a drive over the hotspot, the app reminds you that the hotspot is still on. A tap opens its settings, because an app can't turn it off. The reminder goes away by itself after 30 minutes or with the next drive, and can be turned off in Android's notification settings. On some phones it never appears: the app stays silent unless it is sure.
 
 ## Other setups
 

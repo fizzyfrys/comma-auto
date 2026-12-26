@@ -98,14 +98,15 @@ class TripRouteStore(
         spacing = 1
     }
 
-    fun finalizeTrip(tripId: String, roadName: String, modelName: String): StoredTripRoute? {
+    /** Saves the route, in place of an earlier one of the same trip. With [keepOpen] later points still belong to it. */
+    fun finalizeTrip(tripId: String, roadName: String, modelName: String, keepOpen: Boolean = false): StoredTripRoute? {
         synchronized(lock) {
             if (activePoints.size < 2) {
-                clearActiveLocked()
+                if (!keepOpen) clearActiveLocked()
                 return null
             }
             val pts = activePoints.toList()
-            clearActiveLocked()
+            if (!keepOpen) clearActiveLocked()
             val route = StoredTripRoute(
                 tripId = tripId,
                 startedAtMs = pts.first().timestampMs,
@@ -113,15 +114,19 @@ class TripRouteStore(
                 modelName = modelName,
                 points = pts,
             )
-            val updated = (listOf(route) + loadLocked()).take(MAX_STORED_ROUTES)
+            val updated = (listOf(route) + loadLocked().filter { it.tripId != tripId }).take(MAX_STORED_ROUTES)
             saveLocked(updated)
             return route
         }
     }
 
-    fun listRoutes(): List<StoredTripRoute> = synchronized(lock) {
-        loadLocked()
+    /** Adds routes that are not here yet. The active route is not touched. */
+    fun merge(routes: List<StoredTripRoute>) = synchronized(lock) {
+        saveLocked((loadLocked() + routes).distinctBy { it.tripId }.sortedByDescending { it.startedAtMs }.take(MAX_STORED_ROUTES))
     }
+
+    /** Only reads the file under the lock: parsing takes long enough to hold up [recordPoint] during a drive. */
+    fun listRoutes(): List<StoredTripRoute> = parseRoutes(synchronized(lock) { readLocked() })
 
     fun clearAll() {
         synchronized(lock) {
@@ -209,80 +214,34 @@ class TripRouteStore(
         }.toString()
     }
 
-    private fun loadLocked(): List<StoredTripRoute> {
-        if (!storeFile.exists()) return emptyList()
+    private fun loadLocked(): List<StoredTripRoute> = parseRoutes(readLocked())
+
+    private fun readLocked(): String = runCatching { storeFile.readText() }.getOrDefault("")
+
+    private fun parseRoutes(raw: String): List<StoredTripRoute> {
+        if (raw.isBlank()) return emptyList()
         return runCatching {
-            val raw = storeFile.readText()
-            if (raw.isBlank()) return emptyList()
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val tripId = obj.optString("tripId", "").trim()
-                if (tripId.isEmpty()) return@mapNotNull null
-                val ptsArr = obj.optJSONArray("points") ?: JSONArray()
-                val pts = (0 until ptsArr.length()).mapNotNull { pIdx ->
-                    val p = ptsArr.optJSONObject(pIdx) ?: return@mapNotNull null
-                    val lat = p.optDouble("lat", Double.NaN)
-                    val lon = p.optDouble("lon", Double.NaN)
-                    if (!lat.isFinite() || !lon.isFinite()) return@mapNotNull null
-                    RoutePoint(
-                        lat = lat,
-                        lon = lon,
-                        speedMs = p.optDouble("speedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                        engaged = p.optBoolean("engaged", false),
-                        madsOnly = p.optBoolean("madsOnly", false),
-                        timestampMs = p.optLong("ts", 0L),
-                    )
-                }
-                if (pts.isEmpty()) return@mapNotNull null
-                StoredTripRoute(
-                    tripId = tripId,
-                    startedAtMs = obj.optLong("startedAtMs", pts.first().timestampMs),
-                    roadName = obj.optString("roadName", ""),
-                    modelName = obj.optString("modelName", ""),
-                    points = pts,
-                )
+                decodeRoute(obj)
             }
         }.getOrDefault(emptyList())
     }
 
     private fun saveLocked(routes: List<StoredTripRoute>) {
-        storeFile.parentFile?.mkdirs()
         val arr = JSONArray()
         for (r in routes) {
             arr.put(encodeRoute(r))
         }
-        storeFile.writeText(arr.toString())
-    }
-
-    private fun encodeRoute(route: StoredTripRoute): JSONObject {
-        val ptsArr = JSONArray()
-        for (pt in route.points) {
-            ptsArr.put(
-                JSONObject().apply {
-                    put("lat", pt.lat)
-                    put("lon", pt.lon)
-                    put("speedMs", pt.speedMs)
-                    put("engaged", pt.engaged)
-                    put("madsOnly", pt.madsOnly)
-                    put("ts", pt.timestampMs)
-                },
-            )
-        }
-        return JSONObject().apply {
-            put("tripId", route.tripId)
-            put("startedAtMs", route.startedAtMs)
-            put("roadName", route.roadName)
-            put("modelName", route.modelName)
-            put("points", ptsArr)
-        }
+        storeFile.writeSafely(arr.toString())
     }
 
     companion object {
         private const val MIN_INTERVAL_MS = 3_000L
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
         private const val MIN_DISTANCE_M = 25.0
-        private const val MAX_POINTS_PER_TRIP = 600
+        internal const val MAX_POINTS_PER_TRIP = 600
         private const val MAX_STORED_ROUTES = 15
 
         internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -301,5 +260,56 @@ class TripRouteStore(
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&apos;")
+
+        internal fun encodeRoute(route: StoredTripRoute): JSONObject {
+            val ptsArr = JSONArray()
+            for (pt in route.points) {
+                ptsArr.put(
+                    JSONObject().apply {
+                        put("lat", pt.lat)
+                        put("lon", pt.lon)
+                        put("speedMs", pt.speedMs)
+                        put("engaged", pt.engaged)
+                        put("madsOnly", pt.madsOnly)
+                        put("ts", pt.timestampMs)
+                    },
+                )
+            }
+            return JSONObject().apply {
+                put("tripId", route.tripId)
+                put("startedAtMs", route.startedAtMs)
+                put("roadName", route.roadName)
+                put("modelName", route.modelName)
+                put("points", ptsArr)
+            }
+        }
+
+        internal fun decodeRoute(obj: JSONObject): StoredTripRoute? {
+            val tripId = obj.shortText("tripId", "").trim()
+            if (tripId.isEmpty()) return null
+            val ptsArr = obj.optJSONArray("points") ?: JSONArray()
+            val pts = (0 until ptsArr.length()).mapNotNull { pIdx ->
+                val p = ptsArr.optJSONObject(pIdx) ?: return@mapNotNull null
+                val lat = p.optDouble("lat", Double.NaN)
+                val lon = p.optDouble("lon", Double.NaN)
+                if (!lat.isFinite() || !lon.isFinite()) return@mapNotNull null
+                RoutePoint(
+                    lat = lat,
+                    lon = lon,
+                    speedMs = p.optDouble("speedMs", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    engaged = p.optBoolean("engaged", false),
+                    madsOnly = p.optBoolean("madsOnly", false),
+                    timestampMs = p.optLong("ts", 0L),
+                )
+            }
+            if (pts.isEmpty()) return null
+            return StoredTripRoute(
+                tripId = tripId,
+                startedAtMs = obj.optLong("startedAtMs", pts.first().timestampMs),
+                roadName = obj.shortText("roadName", ""),
+                modelName = obj.shortText("modelName", ""),
+                points = pts,
+            )
+        }
     }
 }

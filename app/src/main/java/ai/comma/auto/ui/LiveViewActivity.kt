@@ -123,8 +123,7 @@ class LiveViewActivity : AppCompatActivity() {
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
                     if (!orchestrator.uiState.snapshot().canCapture) return true
-                    orchestrator.bookmarkMoment()
-                    toast(R.string.msg_marked)
+                    mark(orchestrator)
                     refreshOverlayLabels()
                     return true
                 }
@@ -201,8 +200,7 @@ class LiveViewActivity : AppCompatActivity() {
         }
 
         btnLiveBookmark.setOnClickListener {
-            orchestrator.bookmarkMoment()
-            toast(R.string.msg_marked)
+            mark(orchestrator)
             refreshOverlayLabels()
             scheduleControlsHide()
         }
@@ -407,7 +405,7 @@ class LiveViewActivity : AppCompatActivity() {
 
         val parts = mutableListOf<String>()
         parts += getString(snap.statusRes())
-        if (settings.statsOnly && snap.canCapture) {
+        if (snap.statsOnly && snap.canCapture) {
             parts += getString(R.string.stats_only)
             parts += getString(R.string.stats_only_rate_fmt, snap.telemetryFps)
         } else if (snap.videoFps > 0 || snap.telemetryFps > 0) {

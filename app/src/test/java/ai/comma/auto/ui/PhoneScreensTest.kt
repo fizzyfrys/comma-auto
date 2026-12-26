@@ -105,7 +105,7 @@ class PhoneScreensTest {
         val settings = CommaSettings().applyPreset(HudPreset.CITY_WIDE)
         assertEquals(HudPreset.CITY_WIDE, settings.matchingPreset())
         assertNull(settings.copy(showTelemetryBadges = false).matchingPreset())
-        assertEquals(HudPreset.CITY_WIDE, settings.copy(isMetric = true).matchingPreset())
+        assertEquals(HudPreset.CITY_WIDE, settings.copy(isMetric = true, cameraMode = CameraMode.ROAD).matchingPreset())
     }
 
     @Test
@@ -212,7 +212,7 @@ class PhoneScreensTest {
     @Test
     fun controlsAreLargeEnoughAndTextIsReadable() {
         val activities = listOf(
-            MainActivity::class.java, LiveViewActivity::class.java, RecordingsActivity::class.java, TripHistoryActivity::class.java,
+            MainActivity::class.java, LiveViewActivity::class.java, RecordingsActivity::class.java, TripHistoryActivity::class.java, TripReplayActivity::class.java,
             CommaControlActivity::class.java, CommaDrivesActivity::class.java, ConnectGuideActivity::class.java,
         )
         for (type in activities) {
@@ -276,5 +276,24 @@ class PhoneScreensTest {
             R.id.tabDrive, R.id.tabLibrary, R.id.tabDevice, R.id.tabSettings, R.id.welcomeCard, R.id.framingCard, R.id.connectionMore, R.id.settingsSection,
             R.id.sectionDisplay, R.id.sectionSounds, R.id.sectionRecording, R.id.sectionUnits, R.id.sectionPrivacy, R.id.sectionBackup,
             R.id.sectionHelp, R.id.previewToolbar, R.id.rowKey,)
+    }
+
+    @Test
+    fun ownStyleIsOfferedAgainAfterABuiltInOne() {
+        val activity = create(MainActivity::class.java)
+        val orchestrator = CommaAutoApp.orchestrator(activity)
+        val button = activity.view(R.id.btnStyle)
+        button.performClick()
+        assertEquals("no own style yet", HudPreset.entries.size, dialog().listView.count)
+        dialog().dismiss()
+
+        orchestrator.updateSettings { it.copy(pathTheme = PathColorTheme.STOCK_GREEN) }
+        button.performClick()
+        assertEquals(HudPreset.entries.size, dialog().listView.checkedItemPosition)
+        dialog().choose(0)
+        assertEquals(HudPreset.HIGHWAY, orchestrator.currentSettings().matchingPreset())
+        button.performClick()
+        dialog().choose(HudPreset.entries.size)
+        assertEquals(PathColorTheme.STOCK_GREEN, orchestrator.currentSettings().pathTheme)
     }
 }

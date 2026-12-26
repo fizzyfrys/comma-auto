@@ -10,14 +10,18 @@ import ai.comma.auto.device.DeviceOutcome
 import ai.comma.auto.device.DeviceProblem
 import ai.comma.auto.device.DeviceSetting
 import ai.comma.auto.device.NetworkState
+import ai.comma.auto.device.StreamerInfo
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.text.format.Formatter
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
@@ -131,11 +135,31 @@ class CommaControlActivity : AppCompatActivity() {
             return
         }
         when (state.step) {
-            SetupStep.ADD_ADDRESS -> finish()
+            SetupStep.ADD_ADDRESS -> askForAddress()
             SetupStep.CREATE_KEY -> model.createKey()
             SetupStep.CONNECT, SetupStep.DONE -> model.run(DeviceAction.ReadInfo)
+            SetupStep.UPDATE -> confirm(DeviceAction.UpdateStreamer)
             SetupStep.START -> confirm(DeviceAction.StartStreamer)
+            SetupStep.AUTOSTART -> confirm(DeviceAction.SetAutostart(true))
         }
+    }
+
+    private fun askForAddress() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.hint_comma_ip)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val box = LinearLayout(this).apply {
+            val pad = (18 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.action_enter_address)
+            .setView(box)
+            .setPositiveButton(R.string.action_save) { _, _ -> model.useAddress(input.text.toString().trim()) }
+            .setNegativeButton(R.string.action_cancel, null)
+            .show()
     }
 
     private fun show(state: CommaControlState) {
@@ -174,7 +198,7 @@ class CommaControlActivity : AppCompatActivity() {
 
     private fun showSteps(state: CommaControlState) {
         val info = state.info
-        setText(R.id.txtStepAddress, state.host?.let { getString(R.string.setup_address_fmt, it) } ?: getString(R.string.setup_no_address))
+        setText(R.id.txtStepAddress, state.host?.let { getString(R.string.setup_address_fmt, it) } ?: getString(R.string.setup_address_needed))
         setText(R.id.txtStepKey, getString(if (state.publicKey != null) R.string.setup_key_ready else R.string.setup_key_missing))
         val keyNeeded = state.publicKey != null && info == null
         for (id in listOf(R.id.txtKeyHelp, R.id.txtKeyWarning, R.id.rowKey)) findViewById<View>(id).isVisible = keyNeeded
@@ -188,20 +212,14 @@ class CommaControlActivity : AppCompatActivity() {
                 },
             ),
         )
-        val streaming = when {
-            info == null -> R.string.setup_stream_unknown
-            info.streamer == null -> R.string.setup_stream_unreadable
-            info.streamer.running -> R.string.setup_stream_on
-            else -> R.string.setup_stream_off
-        }
-        setText(R.id.txtStepStart, getString(streaming))
+        setText(R.id.txtStepStart, if (info == null) getString(R.string.setup_stream_unknown) else streamText(info.streamer))
         setText(
             R.id.txtStepAutostart,
             getString(
                 when (info?.streamer?.autostart) {
                     Autostart.ON -> R.string.setup_autostart_on
                     Autostart.PAUSED -> R.string.setup_autostart_paused
-                    Autostart.OFF -> R.string.setup_autostart_off
+                    Autostart.OFF -> if (state.autostartGone) R.string.setup_autostart_gone else R.string.setup_autostart_off
                     null -> R.string.setup_autostart_unknown
                 },
             ),
@@ -214,13 +232,15 @@ class CommaControlActivity : AppCompatActivity() {
                 state.step == SetupStep.ADD_ADDRESS -> R.string.action_enter_address
                 state.step == SetupStep.CREATE_KEY -> R.string.setup_create_key
                 state.step == SetupStep.CONNECT -> R.string.action_save_connect
+                state.step == SetupStep.UPDATE -> R.string.device_action_update_script
                 state.step == SetupStep.START -> R.string.device_action_start
+                state.step == SetupStep.AUTOSTART -> R.string.device_action_autostart_on
                 else -> R.string.device_action_info
             },
         )
         btnNext.isEnabled = when {
             state.running != null -> true
-            state.step == SetupStep.START -> state.canChange
+            state.step in listOf(SetupStep.UPDATE, SetupStep.START, SetupStep.AUTOSTART) -> state.canChange
             else -> state.keyLoaded || state.step == SetupStep.ADD_ADDRESS
         }
 
@@ -234,6 +254,23 @@ class CommaControlActivity : AppCompatActivity() {
         message?.let { txtResult.setTextIfChanged(it) }
     }
 
+    private fun streamText(streamer: StreamerInfo?): String {
+        val waiting = streamer?.waitingFor
+        return when {
+            streamer == null -> getString(R.string.setup_stream_unreadable)
+            streamer.hot -> getString(R.string.setup_stream_hot)
+            streamer.running -> getString(R.string.setup_stream_on)
+            waiting != null -> when {
+                waiting.startsWith("openpilot is not running yet") || waiting.startsWith("openpilot is still starting") ->
+                    getString(R.string.setup_stream_starting)
+                waiting == "it starts once the car is off" -> getString(R.string.setup_stream_when_off)
+                else -> getString(R.string.setup_stream_waits_fmt, waiting)
+            }
+            streamer.autostartProblem != null -> getString(R.string.setup_stream_problem_fmt, streamer.autostartProblem)
+            else -> getString(R.string.setup_stream_off)
+        }
+    }
+
     private fun resultText(outcome: DeviceOutcome, pairing: CommaControlState.Pairing?, usesNetwork: Boolean): String? = when (outcome) {
         is DeviceOutcome.Info, is DeviceOutcome.ConfirmComma -> null
         is DeviceOutcome.Streamer -> getString(
@@ -244,6 +281,7 @@ class CommaControlActivity : AppCompatActivity() {
                 else -> R.string.result_stopped
             },
         )
+        is DeviceOutcome.Updated -> listOfNotNull(getString(outcome.result.label), outcome.detail).joinToString("\n")
         is DeviceOutcome.SettingChanged ->
             getString(R.string.setting_value_fmt, getString(outcome.setting.label), onOff(outcome.on))
         is DeviceOutcome.Update -> updateText(outcome.info.available, outcome.info.downloaded, outcome.info.state)
@@ -347,6 +385,7 @@ class CommaControlActivity : AppCompatActivity() {
         }
         val message = when (action) {
             DeviceAction.StartStreamer -> getString(R.string.confirm_start)
+            DeviceAction.UpdateStreamer -> getString(R.string.confirm_update_script)
             DeviceAction.StopStreamer -> getString(R.string.confirm_stop)
             DeviceAction.NewKey -> getString(R.string.confirm_new_key)
             DeviceAction.Reboot -> getString(R.string.confirm_reboot)

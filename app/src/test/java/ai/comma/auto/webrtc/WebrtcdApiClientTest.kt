@@ -159,4 +159,16 @@ class WebrtcdApiClientTest {
             assertTrue("Expected IllegalArgumentException for '$bad'", threw)
         }
     }
+
+    @Test
+    fun onlyAClosedPortCountsAsRefused() = kotlinx.coroutines.runBlocking {
+        val client = WebrtcdApiClient()
+        val open = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val port = open.localPort
+        assertFalse(client.isRefused("127.0.0.1", port))
+        open.close()
+        assertTrue(client.isRefused("127.0.0.1", port))
+        assertFalse("an address that never answers", client.isRefused("192.0.2.1", port))
+        assertFalse("not an address", client.isRefused("", 70_000))
+    }
 }

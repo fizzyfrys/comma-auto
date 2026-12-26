@@ -57,6 +57,19 @@ class CommaDiscoveryManagerTest {
     }
 
     @Test
+    fun knowsThePhonesOwnHotspotAndIsSilentWhenUnsure() {
+        val comma = "192.168.43.50"
+        fun on(vararg names: String, joined: Set<String> = emptySet()) =
+            CommaDiscoveryManager.isOnHotspot(comma, names.map { it to "192.168.43.1" }, joined)
+        for (name in listOf("swlan0", "ap0", "wlan1", "ap_br_swlan0")) assertTrue(name, on(name))
+        for (name in listOf("wlan0", "rndis0", "usb0", "ncm0", "p2p-wlan0-0", "tun0", "rmnet_data0")) assertFalse(name, on(name))
+        assertFalse(on())
+        assertFalse("can't tell", on("swlan0", "wlan0"))
+        assertFalse("a guest on another Wi-Fi", on("wlan1", joined = setOf("wlan1")))
+        assertFalse("elsewhere", CommaDiscoveryManager.isOnHotspot("192.168.1.5", listOf("swlan0" to "192.168.43.1")))
+    }
+
+    @Test
     fun summarizesWiredVsWirelessAaNetworkTopologiesAccurately() {
         val staAp = CommaDiscoveryManager.detectNetworkTopologySummary(
             listOf("p2p-wlan0-0" to "192.168.49.1", "swlan0" to "192.168.43.1"),
@@ -85,6 +98,13 @@ class CommaDiscoveryManagerTest {
         assertNull(CommaDiscoveryManager.subnetPrefix24("300.1.2.3"))
         assertNull(CommaDiscoveryManager.subnetPrefix24("192.168.256.1"))
         assertNull(CommaDiscoveryManager.subnetPrefix24("192.168.1"))
+    }
+
+    @Test
+    fun theAddressSweepCanBeLeftOut() = runBlocking {
+        val steps = mutableListOf<String>()
+        CommaDiscoveryManager(RuntimeEnvironment.getApplication()).discover(port = 1, sweep = false) { steps += it }
+        assertTrue(steps.toString(), steps.any { it.startsWith("Listening for mDNS") } && steps.none { it.startsWith("Scanning") })
     }
 
     @Test

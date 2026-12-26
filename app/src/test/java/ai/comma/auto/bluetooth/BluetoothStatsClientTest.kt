@@ -245,6 +245,10 @@ class BluetoothStatsClientTest {
         assertEquals(12.5, snap().vEgo, 0.0)
         assertTrue(snap().statsOnly && snap().overBluetooth && !snap().driverCameraAllowed && !snap().microphoneAllowed)
         assertFalse("the user's own choice stays", orchestrator.currentSettings().telemetryOnly)
+        // Turning the phone closes the last screen for a moment
+        orchestrator.releaseClient()
+        orchestrator.acquireClient()
+        assertTrue("same session", snap().isConnected && !comma.shadow.isClosed)
         waitFor("paused") { snap().telemetryStale }
         comma.send(comma.frames.data("""{"type":"carState","data":{"vEgo":13.5}}"""))
         waitFor("resumed") { !snap().telemetryStale && snap().vEgo == 13.5 }
@@ -252,7 +256,7 @@ class BluetoothStatsClientTest {
         waitFor("closed") { comma.shadow.isClosed }
 
         orchestrator.releaseClient()
-        assertFalse(orchestrator.needsLinkService)
+        waitFor("let go") { !orchestrator.needsLinkService }
         Thread.sleep(300)
         assertTrue(comma.scans.isEmpty())
         orchestrator.updateSettings { it.copy(connectivityMode = ConnectivityMode.AUTO_LAN) }

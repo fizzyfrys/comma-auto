@@ -93,6 +93,7 @@ class RollingClipBuffer(
         deviceName: String,
         reason: String,
         storageLimitBytes: Long,
+        automatic: Boolean = false,
     ): RecordedClip? = withContext(Dispatchers.IO) {
         val captured = snapshotFrames()
         if (captured.size < 2) return@withContext null
@@ -103,7 +104,8 @@ class RollingClipBuffer(
         val outH = ((first.height / 16) * 16).coerceAtLeast(180)
         val startedAtMs = first.timestampMs
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(startedAtMs))
-        val id = "loop_${stamp}_$startedAtMs"
+        // Two saves soon after each other can begin with the same frame, so its time is not unique
+        val id = "loop_${stamp}_${System.nanoTime()}"
         val outFile = clipStore.allocateClipFile(id)
         val durationSec = ((last.timestampMs - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
         val roadPart = captured.lastOrNull { it.roadName.isNotBlank() }?.roadName.orEmpty()
@@ -129,12 +131,13 @@ class RollingClipBuffer(
                 width = outW,
                 height = outH,
                 deviceName = deviceName.ifEmpty { "comma" },
-                starred = true,
+                starred = !automatic,
+                autoStarred = automatic,
                 roadName = clipLabel,
                 eventCount = 1,
             ),
         )
-        clipStore.enforceStorageLimit(storageLimitBytes)
+        clipStore.enforceStorageLimit(storageLimitBytes, justSavedId = clip.id)
         clip
     }
 

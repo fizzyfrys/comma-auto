@@ -22,6 +22,12 @@ data class StreamerInfo(
     val soundAllowed: Boolean = false,
     /** False when the comma has another version of the script than the one in this app. */
     val matchesApp: Boolean = false,
+    /** Ready, but stopped until the next drive. */
+    val hot: Boolean = false,
+    /** The script's own words for what autostart still waits for. */
+    val waitingFor: String? = null,
+    /** The script's own words for why autostart gave up. */
+    val autostartProblem: String? = null,
 )
 
 data class DeviceInfo(
@@ -75,6 +81,14 @@ enum class DeviceProblem(@StringRes val label: Int) {
     NOT_CONFIRMED(R.string.device_problem_not_confirmed),
 }
 
+/** How swapping the script went. Whatever happened, the comma has one complete script. */
+enum class UpdateResult(@StringRes val label: Int) {
+    DONE(R.string.result_updated),
+    CHECK_FAILED(R.string.result_update_check_failed),
+    NEW_BUT_OFF(R.string.result_update_new_off),
+    OLD_BUT_OFF(R.string.result_update_old_off),
+}
+
 sealed interface DeviceOutcome {
     /** There when the comma printed it, for pairing this phone without a QR code. */
     val accessKey: AccessKey? get() = null
@@ -90,6 +104,11 @@ sealed interface DeviceOutcome {
         override val accessKey: AccessKey? = null,
         val network: NetworkInfo? = null,
     ) : DeviceOutcome
+
+    /** [detail] is the script's own explanation if [result] is not [UpdateResult.DONE]. */
+    data class Updated(val result: UpdateResult, val now: Streamer, val detail: String? = null) : DeviceOutcome {
+        override val accessKey: AccessKey? get() = now.accessKey
+    }
     data object Rebooting : DeviceOutcome
     data class Update(val info: UpdateInfo) : DeviceOutcome
     data class SettingChanged(val setting: DeviceSetting, val on: Boolean) : DeviceOutcome

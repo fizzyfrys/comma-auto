@@ -20,6 +20,7 @@
     <string name="action_enter_address">Enter address</string>
     <string name="action_enter_key">Enter key</string>
     <string name="action_check_comma">Check comma</string>
+    <string name="action_hotspot_settings">Hotspot settings</string>
     <string name="action_exit_demo">Exit demo</string>
     <string name="action_copy_address">Copy address</string>
     <plurals name="count_recordings">
@@ -46,8 +47,18 @@
         <item quantity="one">%1$d trip</item>
         <item quantity="other">%1$d trips</item>
     </plurals>
+    <plurals name="count_drives">
+        <item quantity="one">%1$d drive</item>
+        <item quantity="other">%1$d drives</item>
+    </plurals>
+    <plurals name="count_disengagements">
+        <item quantity="one">%1$d disengagement</item>
+        <item quantity="other">%1$d disengagements</item>
+    </plurals>
     <string name="unit_km">km</string>
     <string name="unit_mi">mi</string>
+    <string name="unit_m">m</string>
+    <string name="unit_ft">ft</string>
     <string name="unit_kmh">km/h</string>
     <string name="unit_mph">mph</string>
 
@@ -64,6 +75,10 @@
     <string name="fgs_text_rec">Saving the road view to this phone</string>
     <string name="fgs_action_stop_rec">Stop recording</string>
     <string name="fgs_action_stop_browser">Stop Browser view</string>
+    <string name="hotspot_channel_name">Hotspot reminder</string>
+    <string name="hotspot_channel_desc">Reminds you after a drive that your hotspot is still on</string>
+    <string name="hotspot_reminder_title">Your hotspot is still on</string>
+    <string name="hotspot_reminder_text">Your comma may keep using mobile data. Tap to turn the hotspot off.</string>
 
     <!-- Bottom navigation tabs -->
     <string name="nav_drive">Drive</string>
@@ -110,7 +125,6 @@
     <string name="action_rec_sec_fmt">Stop (%1$d s)</string>
     <string name="action_browser">Browser view</string>
     <string name="action_browser_on">Browser view on</string>
-    <string name="action_navigate">Destinations</string>
     <string name="action_bookmark">Mark</string>
     <string name="action_snapshot">Snapshot</string>
     <string name="action_save_loop">Save last 20 s</string>
@@ -119,12 +133,14 @@
     <string name="link_rtt_fmt">delay %1$d ms</string>
     <string name="link_rtt_pending">measuring delay</string>
     <string name="drive_trip_summary_idle">No drive in progress</string>
+    <string name="drive_trip_summary_last_fmt">Last drive: %1$.1f %2$s · %3$d%% assisted · %4$s</string>
     <string name="drive_trip_summary_fmt">This drive: %1$.1f %2$s · %3$d%% engaged · peak %4$.2f g · %5$d marks</string>
 
     <string name="msg_recording_started">Recording</string>
     <string name="msg_recording_stopped">Saving the recording</string>
     <string name="msg_recording_failed">Recording could not start</string>
     <string name="msg_marked">Marked</string>
+    <string name="msg_marked_clip">Marked. Saving the last seconds too.</string>
     <string name="msg_snapshot_saved">Snapshot saved</string>
     <string name="msg_snapshot_failed">Snapshot could not be saved</string>
     <string name="msg_browser_on_fmt">Browser view: %1$s</string>
@@ -132,36 +148,10 @@
     <string name="msg_loop_saved_fmt">Saved the last %1$d s</string>
     <string name="msg_loop_empty">Nothing to save yet. Try again in a few seconds.</string>
     <string name="loop_off_title">Keep the last 20 s ready?</string>
-    <string name="loop_off_message">Nothing was saved, because this is off. When on, the phone holds the last 20 seconds of the live view in memory so you can save them after something happens.</string>
+    <string name="loop_off_message">Nothing was saved, because this is off. When on, the phone holds the last 20 seconds of the live view in memory so you can save them after something happens. The video then also keeps running while another app covers the view.</string>
     <string name="loop_off_confirm">Turn on</string>
     <string name="msg_loop_on">On. You can save the last 20 s from now on.</string>
 
-    <!-- Destinations -->
-    <string name="dest_title">Destinations</string>
-    <string name="dest_enter">Enter a map link or coordinates</string>
-    <string name="dest_send_home_fmt">Send home: %1$s</string>
-    <string name="dest_send_work_fmt">Send work: %1$s</string>
-    <string name="dest_update_home">Change home</string>
-    <string name="dest_update_work">Change work</string>
-    <string name="dest_saved_fmt">Saved: %1$s</string>
-    <string name="dest_recent_fmt">Recent: %1$s</string>
-    <string name="dest_clear">Clear the current destination</string>
-    <string name="dest_set_home_title">Set home</string>
-    <string name="dest_set_work_title">Set work</string>
-    <string name="dest_send_title">Send a destination</string>
-    <string name="dest_input_hint">Google Maps link, or latitude, longitude</string>
-    <string name="dest_input_confirm">Continue</string>
-    <string name="dest_confirm_title">Send to your comma?</string>
-    <string name="dest_confirm_send">Send</string>
-    <string name="dest_confirm_save">Save place</string>
-    <string name="dest_name_home">Home</string>
-    <string name="dest_name_work">Work</string>
-    <string name="dest_name_default">Destination</string>
-    <string name="dest_name_shared">Shared destination</string>
-    <string name="msg_dest_clear">Asked your comma to clear the destination</string>
-    <string name="msg_dest_not_found">No location found in that link</string>
-    <string name="msg_dest_sent_fmt">Sent %1$s</string>
-    <string name="msg_dest_not_connected">Connect to your comma first</string>
     <string name="msg_saved_fmt">Saved %1$s</string>
     <string name="msg_removed_fmt">Removed %1$s</string>
 
@@ -235,6 +225,7 @@
     <string name="label_generation">openpilot version</string>
     <string name="generation_v1">1.0 or newer</string>
     <string name="generation_legacy">0.9 to 0.11</string>
+    <string name="generation_help">Used only if the comma doesn\'t tell the app</string>
     <string name="label_sign">Speed limit sign</string>
     <string name="sign_auto">Automatic</string>
     <string name="sign_us">US</string>
@@ -256,8 +247,18 @@
     <string name="overspeed_over_fmt">%1$d %2$s over the limit</string>
     <string name="label_sounds">Alert sounds</string>
     <string name="sounds_off">Off</string>
+    <string name="sounds_off_help">No alert sounds from this app. Your comma still gives its own.</string>
+    <string name="sounds_warnings">Warnings only</string>
+    <string name="sounds_warnings_help">Blind spot, road edge, closing fast, take over and steering paused. No sound for green lights or turning openpilot on or off.</string>
     <string name="sounds_chimes">Chimes</string>
+    <string name="sounds_chimes_help">A chime for every warning, green light, car ahead moving off, and openpilot turning on or off.</string>
     <string name="sounds_voice">Spoken</string>
+    <string name="sounds_voice_help">Like Chimes, and it also says what happened.</string>
+    <string name="say_alerts_paused">App alerts paused</string>
+    <string name="say_alerts_back">App alerts are back</string>
+    <string name="action_test_sound">Play a test sound</string>
+    <string name="msg_test_sound">Nothing heard? Turn up the volume on the phone and in the car.</string>
+    <string name="msg_test_sound_off">Turn on alert sounds or spoken directions first</string>
     <string name="action_hud_sections">Choose what to show</string>
     <string name="hud_sections_title">Show on the HUD</string>
     <string name="hud_sections_apply">Apply</string>
@@ -282,15 +283,25 @@
     <string name="switch_dashcam_loop">Keep the last 20 s ready to save</string>
     <string name="switch_spoken_nav">Speak directions and urgent alerts</string>
     <string name="switch_auto_star_event">Star recordings that contain an event</string>
-    <string name="backup_share">Share a backup</string>
-    <string name="backup_copy">Copy a backup</string>
+    <string name="backup_save">Save a backup file</string>
+    <string name="backup_save_message">This file can show where and when you drove, and your saved places. Keep it somewhere private.</string>
+    <string name="backup_open">Restore a backup file</string>
     <string name="backup_restore">Restore from pasted text</string>
-    <string name="backup_subject">CommaAuto settings backup</string>
     <string name="backup_restore_title">Paste a CommaAuto backup</string>
     <string name="backup_restore_hint">Backup text</string>
     <string name="backup_restore_confirm">Restore</string>
-    <string name="msg_backup_copied">Backup copied</string>
-    <string name="msg_backup_restored">Settings restored</string>
+    <string name="backup_confirm_title">Restore this backup?</string>
+    <string name="backup_replaces">It replaces your settings.</string>
+    <string name="backup_adds_fmt">It adds its %1$s and %2$s to the ones here. Marks count as events. Only the newest 50 trips and 15 routes are kept, so older ones can drop out.</string>
+    <string name="backup_turns_on_location">It also turns on remembering where you parked and your routes.</string>
+    <string name="backup_step_pair">Still to do: pair this phone with your comma again.</string>
+    <string name="backup_step_ssh">If you use Set up and manage: create a new SSH key there.</string>
+    <string name="msg_backup_saved">Backup saved</string>
+    <string name="msg_backup_save_failed">Couldn\'t save the backup</string>
+    <string name="msg_backup_restored">Backup restored</string>
+    <string name="msg_backup_restore_failed">Couldn\'t restore the backup. Is the phone\'s storage full?</string>
+    <string name="msg_no_file_app">No app found to choose a file</string>
+    <string name="msg_backup_unreadable">Couldn\'t read that file. If it is in the cloud, check your connection.</string>
     <string name="msg_backup_invalid">That is not a CommaAuto backup</string>
 
     <!-- Library tab and diagnostics -->
@@ -342,6 +353,7 @@
     <string name="dash_wheel_angle">Wheel angle</string>
     <string name="dash_speed_control">Speed control</string>
     <string name="dash_stock">Stock</string>
+    <string name="dash_experimental">Experimental</string>
     <string name="dash_autospeed">Autospeed</string>
     <string name="dash_engaged">Engaged</string>
     <string name="dash_standby">Standby</string>
@@ -385,6 +397,8 @@
     <string name="recordings_summary_fmt">%1$s · %2$.1f MB of %3$d GB</string>
     <string name="label_storage_limit">Storage limit</string>
     <string name="storage_limit_fmt">%1$d GB</string>
+    <string name="recordings_limit_note">At the limit, the oldest recordings are deleted first. ★ is your own star: never deleted. ☆ is set by the app: deleted last. Tap Star to keep one for good.</string>
+    <string name="recordings_stars_over_limit">Your own starred recordings (★) fill the storage limit. The app never deletes them, so each new recording is kept only until the next one is saved. Unstar or delete some, or raise the limit.</string>
     <string name="recordings_empty">No recordings yet. Tap Record on the Drive tab, in Live view or on the car screen.</string>
     <string name="recordings_empty_starred">No starred recordings yet. Tap Star to find one again quickly.</string>
     <string name="recordings_empty_events">No recordings with marks or events yet.</string>
@@ -394,6 +408,7 @@
     <string name="filter_events">With events</string>
     <string name="filter_snaps">Snapshots</string>
     <string name="clip_title_starred_fmt">★ %1$s</string>
+    <string name="clip_title_auto_starred_fmt">☆ %1$s</string>
     <string name="clip_title_events_fmt">%1$s · %2$s</string>
     <string name="clip_meta_fmt">%1$s · %2$d s · %3$.1f MB · %4$s (%5$dx%6$d)</string>
     <string name="snapshot_meta_fmt">%1$s · %2$d KB · %3$dx%4$d · %5$s</string>
@@ -423,6 +438,24 @@
     <string name="filter_bookmarks">Marks</string>
     <string name="filter_disengages">Disengaged</string>
     <string name="filter_safety">Safety</string>
+    <string name="section_week">Last 7 days</string>
+    <string name="week_empty">No drives in the last 7 days.</string>
+    <string name="week_totals_fmt">%1$s · %2$.1f %3$s · %4$d%% assisted</string>
+    <string name="week_rate_fmt">%1$.1f disengagements per 100 %2$s</string>
+    <string name="week_no_rate_fmt">%1$s. That is too little driving to work out how often.</string>
+    <string name="week_fewer_fmt">%1$.1f fewer than in the 7 days before. Assisted was %2$d%% then.</string>
+    <string name="week_more_fmt">%1$.1f more than in the 7 days before. Assisted was %2$d%% then.</string>
+    <string name="week_same_fmt">The same as in the 7 days before. Assisted was %1$d%% then.</string>
+    <string name="week_trips_missing">Not the whole week: the app keeps only your latest trips.</string>
+    <string name="section_week_places">Where openpilot stops most</string>
+    <string name="week_places_none">No place came up more than once.</string>
+    <string name="week_unplaced_fmt">%1$s without a road name or saved location.</string>
+    <string name="week_events_missing">Some events of this week are no longer kept, so places may be missing.</string>
+    <string name="week_place_fmt">%1$s, %2$d times\n%3$s</string>
+    <string name="week_spot">Near the same spot</string>
+    <string name="week_stopped_itself_fmt">openpilot stopped itself: %1$d</string>
+    <string name="week_took_over_fmt">you took over: %1$d</string>
+    <string name="week_map_label">openpilot stopped here</string>
     <string name="section_model_showdown">Model comparison</string>
     <string name="models_empty">Nothing to compare yet. Models appear here after a drive.</string>
     <string name="section_event_timeline">Events</string>
@@ -442,6 +475,32 @@
     <string name="trip_title_fmt">%1$s · %2$.1f %3$s · %4$d%% engaged%5$s</string>
     <string name="trip_mads_fmt">" · %1$d%% MADS"</string>
     <string name="trip_meta_fmt">%1$s · %2$d min · top speed %3$d %4$s · peak %5$.2f g · comfort %6$d%7$s · %8$d marks · %9$d disengagements</string>
+    <string name="replay_open">Tap to replay</string>
+    <string name="replay_summary_fmt">%1$s · %2$.1f %3$s · %4$d min</string>
+    <string name="replay_trip_gone">This trip is no longer saved</string>
+    <string name="replay_start">Start</string>
+    <string name="replay_end">End</string>
+    <string name="replay_north">N</string>
+    <string name="replay_legend">Thick green: openpilot. Dashed blue: steering only (MADS). Thin white: you. A break in the line means no position was saved there.</string>
+    <string name="replay_no_route">No route is saved for this trip. Only the newest 15 routes are kept, and only when the comma had GPS.</string>
+    <string name="replay_no_route_location_off">There is no route because location is off. To save routes from now on, turn on parked spot and routes in Settings under Privacy.</string>
+    <string name="replay_speed_fmt">%1$d %2$s</string>
+    <string name="replay_moment_fmt">%1$s · %2$s · %3$s</string>
+    <string name="replay_moment_gap_fmt">%1$s · no position saved here (stopped or no GPS)</string>
+    <string name="replay_who_openpilot">openpilot was driving</string>
+    <string name="replay_who_steering">steering only (MADS)</string>
+    <string name="replay_who_driver">you were driving</string>
+    <string name="replay_who_stopped">openpilot had just stopped</string>
+    <string name="replay_play">Play at 20× speed</string>
+    <string name="replay_pause">Pause</string>
+    <string name="replay_open_maps">Open this spot in Maps</string>
+    <string name="replay_play_recording">Play recording</string>
+    <string name="replay_recording_at_fmt">The video opens at its beginning. This moment is at %1$s.</string>
+    <string name="replay_no_recording_now">No recording of this moment.</string>
+    <string name="replay_no_recordings">No recordings of this trip on this phone.</string>
+    <string name="replay_no_events">No events are saved for this trip.</string>
+    <string name="desc_replay_slider">Time in the trip</string>
+    <string name="desc_replay_route_fmt">Route of this trip, north up, with %1$s marked. The time, speed and driver are below it.</string>
     <string name="chart_engaged">Engaged</string>
     <string name="chart_week">This week</string>
     <string name="chart_marks">Marks</string>
@@ -474,6 +533,7 @@
     <string name="device_action_info">Refresh</string>
     <string name="device_action_status">Check streaming</string>
     <string name="device_action_start">Start streaming</string>
+    <string name="device_action_update_script">Update the script on the comma</string>
     <string name="device_action_stop">Stop streaming</string>
     <string name="device_action_autostart_on">Turn on autostart</string>
     <string name="device_action_autostart_off">Turn off autostart</string>
@@ -506,9 +566,14 @@
     <string name="drive_connecting_fmt">Connecting to %1$s…</string>
     <string name="drive_live_fmt">Live from %1$s</string>
     <string name="drive_paused">Signal paused. The picture may be old.</string>
+    <string name="drive_phone_hot">Phone hot: stats only for now</string>
     <string name="drive_demo">Demo: simulated driving</string>
     <string name="drive_not_found">Can\'t find your comma</string>
     <string name="drive_not_found_help">The car must be on, with both devices on the same network.</string>
+    <string name="drive_no_network">No hotspot or Wi-Fi</string>
+    <string name="drive_no_network_help">Turn on this phone\'s hotspot, or join the Wi-Fi your comma uses.</string>
+    <string name="drive_hot">Your comma got hot</string>
+    <string name="drive_hot_help">It probably stopped streaming for the rest of this drive, to protect openpilot.</string>
     <string name="drive_no_answer">Your comma is not streaming</string>
     <string name="drive_no_answer_help">That is normal while it is parked. Otherwise its address may have changed.</string>
     <string name="drive_needs_key">Your comma wants an access key</string>
@@ -524,6 +589,15 @@
     <string name="action_browser_start">Start Browser view</string>
     <string name="action_browser_stop">Stop Browser view</string>
     <string name="browser_on_message">Anyone with this address on the same network can watch:\n\n%1$s</string>
+
+    <!-- Home screen widget. The preview values are only shown while choosing a widget. -->
+    <string name="widget_description">Shows if your comma is connected, your last drive and where you parked</string>
+    <string name="widget_drive_fmt">Last drive: %1$.1f %2$s · %3$d%% assisted</string>
+    <string name="widget_parked_fmt">Parked %1$s</string>
+    <string name="widget_last_seen_fmt">Car last seen %1$s</string>
+    <string name="widget_parked_desc_fmt">%1$s. Open in a maps app.</string>
+    <string name="widget_preview_drive" formatted="false">Last drive: 12.4 mi · 87% assisted</string>
+    <string name="widget_preview_parked">Parked Jun 3, 5:32 PM</string>
 
     <!-- Library tab -->
     <string name="library_clips">Clips</string>
@@ -545,6 +619,57 @@
     <string name="device_beta_text">Not yet tested on a real comma. Use these only while parked.</string>
     <string name="device_drives">Drives on the comma</string>
     <string name="device_controls">Set up and manage</string>
+
+    <!-- Your car. Say only what openpilot's own files say, and never that emergency braking works. -->
+    <string name="your_car">Your car</string>
+    <string name="car_none">No car seen yet. With the car on, connect over Wi-Fi or the cable with the newest script on the comma. It can take a minute.</string>
+    <string name="car_needs_wifi">Bluetooth sends only the brand and a few details. For the rest, connect over Wi-Fi or the cable with the newest script on the comma. It can take a minute.</string>
+    <string name="car_seen_fmt">As openpilot reported it on %1$s. Changing settings or software on the comma can change this.</string>
+    <string name="car_not_told">openpilot has not told this app yet.</string>
+    <string name="car_model">Car</string>
+    <string name="car_model_brand_only">Only the brand is known.</string>
+    <string name="car_model_fmt">openpilot calls it %1$s. One name can cover several years and models.</string>
+    <string name="car_model_guess_fmt">openpilot\'s best guess from similar cars: %1$s</string>
+    <string name="car_sensors">Sees the car ahead with</string>
+    <string name="car_radar_and_camera">Radar and camera</string>
+    <string name="car_camera_only">Camera only</string>
+    <string name="car_radar_text">openpilot uses this car\'s radar together with its own camera.</string>
+    <string name="car_camera_only_text">openpilot does not use a radar in this car. The car\'s own systems may still have one.</string>
+    <string name="car_speed">Gas and brakes</string>
+    <string name="car_speed_openpilot">openpilot</string>
+    <string name="car_speed_car">The car\'s own cruise control</string>
+    <string name="car_speed_you">You and the car</string>
+    <string name="car_speed_openpilot_text">openpilot controls the speed and brakes while it is engaged.</string>
+    <string name="car_speed_car_text">openpilot steers, but does not control the gas or brakes.</string>
+    <string name="car_speed_alpha_text">An experimental switch on the comma lets it take over the gas and brakes too, but that may turn off the car\'s emergency braking.</string>
+    <string name="car_speed_you_text">openpilot is only watching. It does not steer or brake in this car.</string>
+    <string name="car_from_speed_fmt">From %1$d %2$s</string>
+    <string name="car_no_limit">No lowest speed set</string>
+    <string name="car_steer">Steering works</string>
+    <string name="car_steer_text">Below this speed you have to steer yourself.</string>
+    <string name="car_steer_any_text">Some cars still steer weakly or not at all at low speed.</string>
+    <string name="car_engage">Lowest speed to engage</string>
+    <string name="car_engage_text">You can turn openpilot on from this speed.</string>
+    <string name="car_engage_any_text">openpilot sets no limit for this car.</string>
+    <string name="car_engage_car_text">The car\'s own cruise control decides.</string>
+    <string name="car_aeb">The car\'s own emergency braking</string>
+    <string name="car_aeb_off">Expect it to be off</string>
+    <string name="car_aeb_maybe_off">May be off</string>
+    <string name="car_aeb_unsure">This app can\'t tell</string>
+    <string name="car_aeb_honda_radar">To control the brakes, openpilot switches off this car\'s radar.</string>
+    <string name="car_aeb_honda_camera">openpilot controls the brakes in place of the car\'s own camera.</string>
+    <string name="car_aeb_honda">Its car list says this turns off all of Honda\'s collision braking (CMBS), including emergency braking.</string>
+    <string name="car_aeb_alpha">openpilot controls the brakes. It warns that this is experimental on this car and may turn off automatic emergency braking.</string>
+    <string name="car_aeb_kept">openpilot controls the brakes. Its guide says it should leave the car\'s emergency braking on, but this app can\'t check that.</string>
+    <string name="car_aeb_untouched">openpilot does not control the brakes. Its guide says it should leave the car\'s emergency braking on, but this app can\'t check that.</string>
+    <string name="car_aeb_advice">Never rely on emergency braking because of this page. Look for a warning light in the car, read the car\'s manual, and ask the developers of the software on your comma.</string>
+    <string name="honda_title">Honda and MVL</string>
+    <string name="honda_nidec">openpilot lists your car as a Nidec model. It can read the radar in these cars.</string>
+    <string name="honda_bosch">openpilot lists your car as a Bosch model with a radar.</string>
+    <string name="honda_radarless">openpilot lists your car as a Bosch model without a radar.</string>
+    <string name="honda_mvl">In the versions checked in December 2026, MVL\'s main branches read the radar only in Nidec cars. In Bosch cars they use only the camera. A test branch, sp-radtest, also reads the radar in some Bosch cars. Its code says emergency braking is off there while openpilot controls the brakes.</string>
+
+    <!-- Connection card -->
     <string name="connection_more">More connection options</string>
     <string name="connection_less">Fewer connection options</string>
 
@@ -560,13 +685,13 @@
     <string name="settings_location_on">Parked spot and routes are saved</string>
     <string name="settings_location_off">Location is not saved</string>
     <string name="settings_backup">Backup</string>
-    <string name="settings_backup_summary">Save or restore your settings</string>
+    <string name="settings_backup_summary">Save or restore your settings and trips</string>
     <string name="settings_help">Help</string>
     <string name="settings_help_summary">Guide, connection details and diagnostics</string>
     <string name="overspeed_note">The speed on the HUD changes colour at the same point.</string>
     <string name="privacy_location_note">Kept on this phone only. Turning this off deletes the parked spot and all routes.</string>
     <string name="privacy_comma_note">The driver camera and microphone can only be turned on from the comma itself. The Device tab explains this.</string>
-    <string name="backup_note">A backup holds your settings, saved addresses and places. It leaves out the access key.</string>
+    <string name="backup_note">A backup holds your settings, saved addresses and places, trips and marks. If the app remembers your routes, it holds those too. It leaves out recordings, snapshots, the access key and passwords.</string>
     <string name="action_install_guide">Installation guide</string>
     <string name="msg_no_browser">No app found to open web pages</string>
     <string name="version_fmt">Version %1$s (%2$d)</string>
@@ -576,6 +701,7 @@
     <string name="setup_title">Set up streaming</string>
     <string name="setup_intro">Not yet tested on a real comma. Do this parked, with the car off and SSH turned on in the comma\'s settings.</string>
     <string name="setup_address_fmt">Address: %1$s</string>
+    <string name="setup_address_needed">No address yet. Tap \"Enter address\". The comma shows its IP address in its Wi-Fi settings.</string>
     <string name="setup_no_address">No address yet. Type your comma\'s address on the Device tab and tap Connect.</string>
     <string name="setup_key_missing">1. Key: not made yet</string>
     <string name="setup_key_ready">1. Key: ready</string>
@@ -593,8 +719,14 @@
     <string name="setup_stream_unreadable">3. Streaming: could not be read</string>
     <string name="setup_stream_on">3. Streaming: ready</string>
     <string name="setup_stream_off">3. Streaming: off</string>
+    <string name="setup_stream_hot">3. Streaming: stopped, because the comma got hot. It comes back on the next drive.</string>
+    <string name="setup_stream_starting">3. Streaming: openpilot is still starting or compiling. Nothing to do.</string>
+    <string name="setup_stream_when_off">3. Streaming: starts once the car is off</string>
+    <string name="setup_stream_waits_fmt">3. Streaming: off. Autostart waits: %1$s</string>
+    <string name="setup_stream_problem_fmt">3. Streaming: off. Autostart did not start: %1$s</string>
     <string name="setup_autostart_unknown">4. Autostart: connect to see</string>
     <string name="setup_autostart_off">4. Autostart: off</string>
+    <string name="setup_autostart_gone">4. Autostart: off, but it was on before. Installing another openpilot version removes it.</string>
     <string name="setup_autostart_on">4. Autostart: on</string>
     <string name="setup_autostart_paused">4. Autostart: paused, because the comma restarted while streaming. Start streaming again to continue.</string>
     <string name="setup_autostart_help">Autostart is optional. First test streaming for 15 minutes, parked with the car on.</string>
@@ -603,6 +735,10 @@
     <string name="result_streaming">Streaming is ready. It works whenever the car is on.</string>
     <string name="result_new_key">New key made and saved on this phone. Streaming has stopped: start it again.</string>
     <string name="result_stopped">Done. Streaming is off.</string>
+    <string name="result_updated">The script is up to date.</string>
+    <string name="result_update_check_failed">The new script did not pass its check on the comma, so the old one stays as it was. The comma says:</string>
+    <string name="result_update_new_off">The new script is on the comma, but streaming is off. With the car off, tap \"Start streaming\". The comma says:</string>
+    <string name="result_update_old_off">The script was not replaced, and streaming is off. With the car off, tap \"Start streaming\". The comma says:</string>
     <string name="result_rebooting">The comma is rebooting. Give it a minute or two.</string>
     <string name="pair_replace_message">This phone has another access key saved. Replace it with the one from this comma?</string>
     <string name="info_title">About this comma</string>
@@ -621,12 +757,13 @@
     <string name="info_update_state_fmt">Update: %1$s</string>
     <string name="info_driver_camera_fmt">Driver camera for paired phones: %1$s</string>
     <string name="info_microphone_fmt">Microphone for paired phones: %1$s</string>
-    <string name="info_other_script">The comma has another version of the streaming script than this app. To replace it, turn off autostart, reboot, then start streaming.</string>
+    <string name="info_other_script">The comma has another version of the streaming script than this app.</string>
     <string name="controls_title">Controls</string>
     <string name="controls_need_parked">These work once the comma confirms the car is off. Connect first.</string>
     <string name="controls_parked">The car is off, so changes are possible.</string>
     <string name="controls_driving">The car is on, so nothing can be changed.</string>
     <string name="confirm_start">This puts the streaming script on the comma, if it is not there yet, and starts it. No openpilot files are changed.\n\nStreaming while driving is experimental and adds heat and work to the comma. Test it parked with the car on for 15 minutes first.</string>
+    <string name="confirm_update_script">This puts this app\'s version of the script on the comma. It is checked there before the old one is replaced. If streaming was on, it stops and starts again, which can take a few minutes.\n\nYour access key, permissions and autostart stay as they are. No openpilot files are changed.</string>
     <string name="confirm_stop">Phones can\'t connect until you start it again.</string>
     <string name="confirm_new_key">Streaming stops and every paired phone has to be paired again. Use this if you lost a phone.</string>
     <string name="confirm_reboot">The comma restarts. If autostart is off, you have to start streaming again.</string>
@@ -670,6 +807,7 @@
     <!-- Car screens -->
     <string name="car_setup">Setup</string>
     <string name="car_status">Status</string>
+    <string name="car_status_car_fmt">%1$s · Gas and brakes: %2$s</string>
     <string name="car_sound">Sound and recording</string>
     <string name="car_units_text">Off shows mph</string>
     <string name="car_demo">Demo mode</string>
@@ -677,8 +815,12 @@
     <string name="car_camera_fmt">Camera: %1$s</string>
     <string name="car_reconnect">Reconnect</string>
     <string name="car_reconnecting">Reconnecting…</string>
+    <string name="car_waiting">Waiting for your comma</string>
+    <string name="car_waiting_text">After it starts up, this can take about 2 minutes.</string>
+    <string name="car_alerts_paused_text">This app lost the connection. Watch the comma\'s screen.</string>
+    <string name="car_needs_key">Needs an access key. Pair on the phone while parked.</string>
     <string name="car_rates_fmt">%1$d pictures and %2$d updates a second</string>
-    <string name="car_loop_text">Adds a save button to the road view</string>
+    <string name="car_loop_text">Mark then also saves the last 20 seconds</string>
     <string name="car_browser_off">Off. Watch in a web browser on the same network.</string>
     <string name="car_hud_extras">Extra HUD items</string>
     <string name="car_hud_extras_text">sunnypilot, time to the car ahead, connection</string>
@@ -920,7 +1062,7 @@
     <string name="step_join">Connect the comma to the hotspot</string>
     <string name="step_join_text">On the comma, open Settings, Network, and choose this phone\'s hotspot. The comma remembers it.</string>
     <string name="step_network">Turn on the comma\'s network</string>
-    <string name="step_network_text">In \"Set up and manage\", turn on \"Automatic network\". The car has to be off, and the phone and the comma have to share a Wi-Fi network.\n\nNo SSH key in the app? The installation guide has the command. It shows a new code on your computer: leave that window open, you need it soon.</string>
+    <string name="step_network_text">In \"Set up and manage\", turn on \"Automatic network\". The car has to be off, and the phone and the comma have to share a Wi-Fi network. It first asks for the comma\'s IP address, which is in the comma\'s Wi-Fi settings.\n\nNo SSH key in the app? The installation guide has the command. It shows a new code on your computer: leave that window open, you need it soon.</string>
     <string name="step_car">Turn the car on</string>
     <string name="step_car_text">Stay parked. The comma streams only while the car is on, and needs about a minute.</string>
     <string name="step_free_wifi">Free this phone\'s Wi-Fi</string>
@@ -933,7 +1075,7 @@
     <string name="step_wireless">Test it with wireless Android Auto</string>
     <string name="step_wireless_text">Turn this phone\'s Bluetooth on again if you turned it off. Stay parked, with wireless Android Auto running and music playing. Open the setup below and tap \"Test with wireless Android Auto\". It takes two minutes. Don\'t skip it: without it, the link stays off with wireless Android Auto.</string>
     <string name="step_cable">Allow the cable on the comma</string>
-    <string name="step_cable_text">With the car off, open \"Set up and manage\" and turn on \"Allow the USB cable\". It needs the newest streaming script, and streaming has to be started. This also blocks the comma\'s uploads over the cable. Don\'t skip it: without the block, the comma may use your mobile data.\n\nNo SSH key in the app? The installation guide has the command.</string>
+    <string name="step_cable_text">With the car off, open \"Set up and manage\" and turn on \"Allow the USB cable\". It first asks for the comma\'s IP address, which is in the comma\'s Wi-Fi settings. It needs the newest streaming script, and streaming has to be started. This also blocks the comma\'s uploads over the cable. Don\'t skip it: without the block, the comma may use your mobile data.\n\nNo SSH key in the app? The installation guide has the command.</string>
     <string name="step_plug">Plug in the cable</string>
     <string name="step_plug_text">Connect this phone to the comma\'s spare USB port. Leave the cable that goes to the car where it is.</string>
     <string name="step_tether">Turn on USB tethering</string>

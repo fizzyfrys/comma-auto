@@ -155,6 +155,10 @@ class CarSurfaceRenderer(
             val bitmap = orchestrator.currentVideoBitmap()?.takeUnless { it.isRecycled }
             val showBadges = orchestrator.currentSettings().showTelemetryBadges
 
+            val waiting = if (snapshot.isConnected) null else orchestrator.run {
+                carContext.waitingText(snapshot, connectProblem, sinceDataMs, searchingMs, alertsJustLost)
+            }
+
             val canvas = try {
                 targetSurface.lockHardwareCanvas()
             } catch (_: Throwable) {
@@ -177,6 +181,8 @@ class CarSurfaceRenderer(
                     stableArea = stableArea,
                     systemNightMode = carContext.isDarkMode,
                     density = surfaceDensity,
+                    waitingTitle = waiting?.title,
+                    waitingText = waiting?.text,
                 )
             } catch (t: Throwable) {
                 // Never let one bad frame (e.g. a bitmap swapped mid-draw) take down the

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +24,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 
 @RunWith(RobolectricTestRunner::class)
@@ -48,6 +51,15 @@ class DeviceControlTest {
         comma.setParam("IsOffroad", "1")
         File(temp.root, "data/params/.lock").createNewFile()
         keys.createKey()
+    }
+
+    /** The tests of the update leave real supervisors behind. */
+    @After
+    fun stopStreaming() {
+        val pid = File(temp.root, "tmp/commaauto_stream.pid").takeIf { it.exists() }?.readText()?.trim() ?: return
+        if (runCatching { temp.root.path in File("/proc/$pid/cmdline").readText() }.getOrDefault(false)) {
+            ProcessBuilder("kill", pid).start().waitFor()
+        }
     }
 
     private fun run(action: DeviceAction, transport: SshTransport = comma): DeviceOutcome =
@@ -228,6 +240,175 @@ class DeviceControlTest {
         assertEquals(made.accessKey, shown.accessKey)
         assertEquals(shown.networkLogin!!.name, shown.info.name)
         assertEquals(false, shown.info.automatic)
+    }
+
+    private val older by lazy { bundled + "\n# older\n".toByteArray() }
+    private val inData by lazy { File(temp.root, "data/commaauto_stream.py") }
+
+    private fun streamerPid() = File(temp.root, "tmp/commaauto_stream.pid").readText().trim()
+    private fun isAlive(pid: String) = File("/proc/$pid/cmdline").run { exists() && readText().isNotEmpty() }
+    private fun leftovers() = comma.snapshot().keys.filter { Regex("commaauto_stream\\.\\w{6}$").containsMatchIn(it) && !it.endsWith(".sha256") }
+
+    private fun update() = run(DeviceAction.UpdateStreamer)
+
+    /** The real script and the real command, with a real supervisor. */
+    @Test
+    fun aRunningScriptIsSwappedWhereItIsAndStartedAgain() {
+        comma.installOpenpilot()
+        for (file in listOf(inData, comma.script)) {
+            inData.delete()
+            file.writeBytes(older)
+            Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rwxr-x--x"))
+            val started = run(DeviceAction.StartStreamer) as DeviceOutcome.Streamer
+            assertTrue(started.info.running && !started.info.matchesApp)
+            val old = streamerPid()
+            val key = File(temp.root, "data/commaauto.key").readText()
+            val permission = File(temp.root, "data/commaauto.key.allowed").apply { writeText("microphone") }
+
+            val outcome = update() as DeviceOutcome.Updated
+            assertEquals(outcome.toString(), UpdateResult.DONE, outcome.result)
+            assertTrue(outcome.now.info.running && outcome.now.info.matchesApp && outcome.now.info.soundAllowed)
+            assertArrayEquals(bundled, file.readBytes())
+            assertEquals("rwxr-x--x", PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath())))
+            assertFalse("the old supervisor is gone", isAlive(old))
+            assertTrue(file.path in File("/proc/${streamerPid()}/cmdline").readText())
+            assertEquals(comma.shell("sha256sum < ${file.path.removePrefix(temp.root.path)}").take(64), File(temp.root, "tmp/commaauto_stream.sha256").readText())
+            assertEquals(key, File(temp.root, "data/commaauto.key").readText())
+            assertEquals("microphone", permission.readText())
+            assertEquals(key, outcome.accessKey?.value)
+            assertFalse(key in outcome.toString() || key.chunked(4).joinToString("-") in outcome.toString())
+            assertEquals(emptyList<String>(), leftovers())
+            assertFalse((run(DeviceAction.StopStreamer) as DeviceOutcome.Streamer).info.running)
+        }
+    }
+
+    @Test
+    fun aStoppedScriptIsSwappedAndNotStarted() {
+        comma.installOpenpilot()
+        comma.script.writeBytes(older)
+        val outcome = update() as DeviceOutcome.Updated
+        assertEquals(outcome.toString(), UpdateResult.DONE, outcome.result)
+        assertFalse(outcome.now.info.running)
+        assertNull(outcome.accessKey)
+        assertArrayEquals(bundled, comma.script.readBytes())
+        assertFalse(File(temp.root, "tmp/commaauto_stream.pid").exists())
+        assertFalse("not moved to where autostart looks", inData.exists())
+    }
+
+    @Test
+    fun aDamagedScriptIsRepaired() {
+        comma.installOpenpilot()
+        comma.script.writeBytes(older.copyOf(5000))
+        assertEquals(UpdateResult.DONE, (update() as DeviceOutcome.Updated).result)
+        assertArrayEquals(bundled, comma.script.readBytes())
+    }
+
+    /** The waiting process has the old code in memory and would start its next process from the new file. */
+    @Test
+    fun aWaitingAutostartIsReplacedByTheNewScript() {
+        comma.installOpenpilot()
+        inData.writeBytes(older)
+        val startup = "#!/usr/bin/bash\ncd /data/openpilot\n(python3 ${inData.path} boot > /dev/null 2>&1 &)  # CommaAuto autostart\nexec ./launch_openpilot.sh\n"
+        File(temp.root, "data/continue.sh").writeText(startup)
+        comma.shell("(python3 /data/commaauto_stream.py boot > /dev/null 2>&1 &)")
+        val note = File(temp.root, "tmp/commaauto_stream.waiting")
+        val end = System.currentTimeMillis() + 20_000
+        while (!note.exists() || note.length() == 0L) check(System.currentTimeMillis() < end).also { Thread.sleep(20) }
+        val waiting = (run(DeviceAction.StreamerStatus) as DeviceOutcome.Streamer).info
+        assertEquals("openpilot is still starting", waiting.waitingFor)
+        assertFalse(waiting.running)
+        val old = streamerPid()
+
+        val outcome = update() as DeviceOutcome.Updated
+        assertEquals(outcome.toString(), UpdateResult.DONE, outcome.result)
+        assertTrue(outcome.now.info.running)
+        assertEquals(Autostart.ON, outcome.now.info.autostart)
+        assertNull(outcome.now.info.waitingFor)
+        assertFalse(isAlive(old))
+        assertTrue("supervise" in File("/proc/${streamerPid()}/cmdline").readText())
+        assertEquals(startup, File(temp.root, "data/continue.sh").readText())
+    }
+
+    @Test
+    fun aFailedCheckLeavesTheOldScriptRunning() {
+        comma.installOpenpilot()
+        comma.script.writeBytes(older)
+        run(DeviceAction.StartStreamer)
+        val pid = streamerPid()
+        File(temp.root, "data/openpilot/msgq_repo/msgq/msgq.h").delete()
+        val outcome = update() as DeviceOutcome.Updated
+        assertEquals(UpdateResult.CHECK_FAILED, outcome.result)
+        assertTrue(outcome.detail, outcome.detail!!.startsWith("Not started: this openpilot version is not supported"))
+        assertTrue(outcome.now.info.running)
+        assertArrayEquals(older, comma.script.readBytes())
+        assertEquals(pid, streamerPid())
+        assertTrue(isAlive(pid))
+        assertEquals(emptyList<String>(), leftovers())
+    }
+
+    private fun startCarAt(line: String) {
+        comma.rewrite = { if (line in it) it.replaceFirst(line, "printf 0 > /data/params/d/IsOffroad\n$line") else it }
+    }
+
+    @Test
+    fun theCarIsCheckedAgainBeforeTheStopAndBeforeTheSwap() {
+        comma.installOpenpilot()
+        comma.script.writeBytes(older)
+        run(DeviceAction.StartStreamer)
+        val pid = streamerPid()
+
+        startCarAt("say active ")
+        assertEquals(DeviceOutcome.NotParked(CarState.DRIVING), update())
+        assertArrayEquals(older, comma.script.readBytes())
+        assertTrue(isAlive(pid) && pid == streamerPid())
+        assertEquals(emptyList<String>(), leftovers())
+
+        comma.setParam("IsOffroad", "1")
+        startCarAt("printf '\\''%s\\n'\\'' \"\$o\"")
+        val stopped = update() as DeviceOutcome.Updated
+        assertEquals(UpdateResult.OLD_BUT_OFF, stopped.result)
+        assertEquals("Turn the car off, wait for the comma's home screen, then try again.", stopped.detail)
+        assertFalse(stopped.now.info.running)
+        assertArrayEquals(older, comma.script.readBytes())
+        assertEquals(emptyList<String>(), leftovers())
+
+        // The same without streaming: nothing was stopped, so it is a plain refusal
+        comma.setParam("IsOffroad", "1")
+        assertEquals(DeviceOutcome.NotParked(CarState.DRIVING), update())
+
+        comma.setParam("IsOffroad", "1")
+        comma.rewrite = { it }
+        run(DeviceAction.StartStreamer)
+        startCarAt("[ \"\$active\" = no ] || python3 \"\$f\" start")
+        val swapped = update() as DeviceOutcome.Updated
+        assertEquals(UpdateResult.NEW_BUT_OFF, swapped.result)
+        assertArrayEquals(bundled, comma.script.readBytes())
+    }
+
+    @Test
+    fun anUpdateFinishesWhenThePhoneIsGone() {
+        comma.installOpenpilot()
+        comma.script.writeBytes(older)
+        run(DeviceAction.StartStreamer)
+        val old = streamerPid()
+        // Nobody reads the answer any more from the moment the check is done
+        comma.rewrite = {
+            if ("say active " in it) it.replaceFirst("say active ", "exec > >(exec true) 2>&1; sleep 0.5\nsay active ") else it
+        }
+        update()
+        comma.rewrite = { it }
+        val now = (run(DeviceAction.StreamerStatus) as DeviceOutcome.Streamer).info
+        assertTrue(now.running && now.matchesApp)
+        assertFalse(isAlive(old))
+    }
+
+    @Test
+    fun aDamagedUpdateChangesNothing() {
+        comma.script.writeBytes(older)
+        comma.rewrite = { it.replace("cat > \"\$t\"", "head -c 100 > \"\$t\"") }
+        val before = comma.snapshot()
+        assertEquals(DeviceOutcome.Failed(DeviceProblem.WRITE_FAILED), update())
+        assertEquals(before, comma.snapshot())
     }
 
     @Test

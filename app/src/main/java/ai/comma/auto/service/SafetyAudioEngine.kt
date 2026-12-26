@@ -1,10 +1,8 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
-import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
 import java.util.Locale
 
 enum class SafetyCue {
@@ -120,6 +118,9 @@ class SafetyCueDetector {
     private var lastOverspeedMs: Long = Long.MIN_VALUE
     private var lastThermalMs: Long = Long.MIN_VALUE
 
+    /** Once per drive is enough, so [reset] keeps this. Set only when it was heard, or a call could swallow it for good. */
+    var heatSaid: Boolean = false
+
     fun evaluate(
         snap: OpenpilotUiSnapshot,
         nowMs: Long = System.currentTimeMillis(),
@@ -129,7 +130,7 @@ class SafetyCueDetector {
         if (!seenTelemetry) {
             seenTelemetry = true
             prevEngaged = snap.isEngaged
-            prevCritical = snap.fcw || snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_CRITICAL
+            // prevCritical stays false: an alert that began while the connection was down must still be heard.
             prevOverspeed = snap.isOverspeed
             prevGreenLight = snap.greenLightAlert
             prevSpLeadDepart = snap.spLeadDepartAlert
@@ -205,10 +206,7 @@ class SafetyCueDetector {
         }
         prevOverspeed = overspeedNow
 
-        val hot = snap.maxTempC >= 85.0 ||
-            snap.thermalStatus.equals("red", ignoreCase = true) ||
-            snap.thermalStatus.equals("danger", ignoreCase = true)
-        if (hot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
+        if (snap.isDeviceHot && !heatSaid && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             cues.add(SafetyCue.THERMAL_WARN)
         }
@@ -275,6 +273,39 @@ class SafetyCueDetector {
     }
 }
 
+/** What still sounds in Warnings only and during a phone call. */
+internal val WARNING_CUES = setOf(
+    SafetyCue.CRITICAL_ALERT,
+    SafetyCue.CLOSING_FAST,
+    SafetyCue.BLINDSPOT_DANGER,
+    SafetyCue.ROAD_EDGE_BLOCK,
+    SafetyCue.MADS_PAUSED,
+)
+
+/** The cues that may sound now. Everything else is only shown. */
+internal fun audibleCues(mode: AudioCopilotMode, inCall: Boolean, spokenDirections: Boolean): Set<SafetyCue> = when {
+    // Spoken directions also read out a critical alert, even without alert sounds. A call must not take that away.
+    mode == AudioCopilotMode.OFF -> if (inCall && spokenDirections) setOf(SafetyCue.CRITICAL_ALERT) else emptySet()
+    mode == AudioCopilotMode.WARNINGS || inCall -> WARNING_CUES
+    else -> SafetyCue.entries.toSet()
+}
+
+/** What to say about [cues], or null. Nothing talks over a phone call; the chime of a warning still sounds then. */
+internal fun spokenPhrase(
+    cues: List<SafetyCue>,
+    audible: Set<SafetyCue>,
+    mode: AudioCopilotMode,
+    inCall: Boolean,
+    spokenDirections: Boolean,
+    snap: OpenpilotUiSnapshot,
+): String? = when {
+    inCall -> null
+    mode == AudioCopilotMode.VOICE_COPILOT ->
+        selectPrimaryCue(cues.filter { it in audible })?.let { SafetyCueDetector.spokenPhraseFor(it, snap) }
+    spokenDirections && SafetyCue.CRITICAL_ALERT in cues -> snap.effectiveAlertText1
+    else -> null
+}
+
 internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
     if (cues.isEmpty()) return null
     return cues.minByOrNull { cue ->
@@ -294,21 +325,26 @@ internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
     }
 }
 
-class SafetyAudioEngine(
-    @Suppress("UNUSED_PARAMETER") context: Context,
-) {
+class SafetyAudioEngine(private val audio: AlertAudio) {
     private val lock = Any()
     private val detector = SafetyCueDetector()
-    private var toneGenerator: ToneGenerator? = null
 
+    /**
+     * Returns every cue, but plays only the most important one of [audible]. It must be chosen from those alone, or a
+     * cue that stays silent could take the place of a warning. [audible] is only asked for when there is a cue.
+     */
     fun evaluate(
         snap: OpenpilotUiSnapshot,
-        chimesEnabled: Boolean,
+        audible: () -> Set<SafetyCue>,
         nowMs: Long = System.currentTimeMillis(),
     ): List<SafetyCue> = synchronized(lock) {
         val cues = detector.evaluate(snap, nowMs)
-        if (chimesEnabled && cues.isNotEmpty()) {
-            selectPrimaryCue(cues)?.let { playCue(it) }
+        if (cues.isNotEmpty()) {
+            val allowed = audible()
+            selectPrimaryCue(cues.filter { it in allowed })?.let {
+                playCue(it)
+                if (it == SafetyCue.THERMAL_WARN) detector.heatSaid = true
+            }
         }
         return cues
     }
@@ -321,30 +357,34 @@ class SafetyAudioEngine(
         detector.reset()
     }
 
-    fun release() = synchronized(lock) {
-        detector.reset()
-        runCatching { toneGenerator?.release() }
-        toneGenerator = null
+    /** From now on a hot comma is news again. */
+    fun endDrive() = synchronized(lock) {
+        detector.heatSaid = false
     }
 
-    private fun playCue(cue: SafetyCue) {
-        runCatching {
-            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75).also {
-                toneGenerator = it
-            }
-            when (cue) {
-                SafetyCue.ENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 110)
-                SafetyCue.DISENGAGED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 140)
-                SafetyCue.BLINDSPOT_DANGER -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 180)
-                SafetyCue.ROAD_EDGE_BLOCK -> tg.startTone(ToneGenerator.TONE_SUP_ERROR, 160)
-                SafetyCue.LEAD_DEPARTED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
-                SafetyCue.GREEN_LIGHT -> tg.startTone(ToneGenerator.TONE_PROP_ACK, 150)
-                SafetyCue.CLOSING_FAST -> tg.startTone(ToneGenerator.TONE_CDMA_ABBR_ALERT, 180)
-                SafetyCue.MADS_PAUSED -> tg.startTone(ToneGenerator.TONE_PROP_NACK, 100)
-                SafetyCue.CRITICAL_ALERT -> tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 240)
-                SafetyCue.OVERSPEED -> tg.startTone(ToneGenerator.TONE_PROP_BEEP, 100)
-                SafetyCue.THERMAL_WARN -> tg.startTone(ToneGenerator.TONE_SUP_PIP, 180)
-            }
-        }
+    fun release() = synchronized(lock) {
+        detector.reset()
+        detector.heatSaid = false
+        audio.stopChime()
     }
+
+    /** Low and slow, so that it is not taken for one of the cues below. */
+    fun playAlertsLost(lost: Boolean) = audio.playChime(if (lost) intArrayOf(392, 294) else intArrayOf(294, 392))
+
+    /** Tones in Hz, 0 for a pause. The more urgent, the higher and the more beeps. */
+    private fun playCue(cue: SafetyCue) = audio.playChime(
+        when (cue) {
+            SafetyCue.ENGAGED -> intArrayOf(660, 880)
+            SafetyCue.DISENGAGED -> intArrayOf(880, 587)
+            SafetyCue.BLINDSPOT_DANGER -> intArrayOf(1175, 0, 1175)
+            SafetyCue.ROAD_EDGE_BLOCK -> intArrayOf(988, 0, 988)
+            SafetyCue.LEAD_DEPARTED -> intArrayOf(784, 1047)
+            SafetyCue.GREEN_LIGHT -> intArrayOf(784, 1047, 1319)
+            SafetyCue.CLOSING_FAST -> intArrayOf(1319, 0, 1319, 0, 1319)
+            SafetyCue.MADS_PAUSED -> intArrayOf(698, 523)
+            SafetyCue.CRITICAL_ALERT -> intArrayOf(1568, 0, 1568, 0, 1568, 0, 1568)
+            SafetyCue.OVERSPEED -> intArrayOf(880)
+            SafetyCue.THERMAL_WARN -> intArrayOf(587, 0, 587)
+        },
+    )
 }

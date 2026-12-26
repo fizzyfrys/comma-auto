@@ -10,6 +10,7 @@ import ai.comma.auto.service.ReadinessStatus
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.view.View
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -22,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal class DriveTab(private val shell: PhoneShell, private val destinations: Destinations) {
+internal class DriveTab(private val shell: PhoneShell) {
     private val activity = shell.activity
     private val orchestrator = shell.orchestrator
 
@@ -63,14 +64,14 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
             shell.refresh()
         }
         btnMark.setOnClickListener {
-            orchestrator.bookmarkMoment()
-            activity.toast(R.string.msg_marked)
+            activity.mark(orchestrator)
             shell.refresh()
         }
         btnSaveLoop.setOnClickListener {
             activity.saveLastSeconds(orchestrator, "Phone Companion") { shell.refresh() }
         }
         btnBrowserOn.setOnClickListener { showBrowserView() }
+        txtTrip.setOnClickListener { activity.startActivity(Intent(activity, TripHistoryActivity::class.java)) }
     }
 
     fun showMenu(anchor: View) {
@@ -89,7 +90,6 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
                 activity.toggleBrowserView(orchestrator, shell.notifications)
                 shell.refresh()
             }
-            item(R.string.action_navigate) { destinations.showList() }
             item(R.string.checks_title) { showChecks() }
         }.show()
     }
@@ -104,7 +104,7 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
         captureControls.isVisible = !welcome || snap.isRecording
 
         val status = currentStatus()
-        val statsOnly = settings.statsOnly && snap.canCapture
+        val statsOnly = snap.statsOnly && !snap.phoneHot && snap.canCapture
         txtStatus.setTextIfChanged(
             if (statsOnly) activity.getString(R.string.drive_stats_only_fmt, status.line(activity)) else status.line(activity),
         )
@@ -149,8 +149,10 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
             DriveAction.ENTER_ADDRESS -> shell.openDevice(R.id.editHost)
             DriveAction.ENTER_KEY -> shell.openDevice(R.id.editAccessKey)
             DriveAction.CHECK_COMMA -> shell.openDevice()
+            DriveAction.OPEN_HOTSPOT -> activity.openHotspotSettings()
             DriveAction.TRY_AGAIN -> orchestrator.reconnectNow()
-            DriveAction.EXIT_DEMO -> orchestrator.updateSettings { it.copy(demoMode = false) }
+            DriveAction.SHOW_VIDEO -> orchestrator.showVideoAnyway()
+            DriveAction.EXIT_DEMO -> orchestrator.setDemoUnlocked(false)
             null -> return
         }
         shell.refresh()
@@ -210,7 +212,7 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
             activity.getString(R.string.link_rtt_pending)
         }
         val host = snap.activeHost ?: activity.getString(snap.statusRes())
-        if (orchestrator.currentSettings().telemetryOnly) return activity.getString(R.string.drive_link_stats_only_fmt, host, snap.telemetryFps, delay)
+        if (snap.statsOnly) return activity.getString(R.string.drive_link_stats_only_fmt, host, snap.telemetryFps, delay)
         return activity.getString(R.string.drive_link_stats_fmt, host, snap.videoFps, delay)
     }
 
@@ -233,7 +235,16 @@ internal class DriveTab(private val shell: PhoneShell, private val destinations:
 
     private fun tripLine(snap: OpenpilotUiSnapshot, isMetric: Boolean): String {
         val trip = snap.liveTrip
-        if (!trip.active) return activity.getString(R.string.drive_trip_summary_idle)
+        if (!trip.active) {
+            val last = orchestrator.driveInsights.listRecentTrips(1).firstOrNull() ?: return activity.getString(R.string.drive_trip_summary_idle)
+            return activity.getString(
+                R.string.drive_trip_summary_last_fmt,
+                if (isMetric) last.distanceKm else last.distanceMiles,
+                activity.getString(if (isMetric) R.string.unit_km else R.string.unit_mi),
+                last.assistedPercent,
+                activity.resources.getQuantityString(R.plurals.count_disengagements, last.disengagements, last.disengagements),
+            )
+        }
         return activity.getString(
             R.string.drive_trip_summary_fmt,
             if (isMetric) trip.distanceKm else trip.distanceMiles,

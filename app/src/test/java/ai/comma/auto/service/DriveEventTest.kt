@@ -154,6 +154,30 @@ class DriveEventTest {
     }
 
     @Test
+    fun marksStayWhenManyWarningsFollow() {
+        fun event(n: Int, type: DriveEventType) = DriveEvent("$type$n", 1_000_000L + n, type, "", "", 0.0, "")
+        fun JSONArray.add(n: Int, type: DriveEventType) = put(DriveEventRepository.encodeEvent(event(n, type), includeLocation = true))
+        val file = java.io.File.createTempFile("drive_events_marks_", ".json")
+        try {
+            // As earlier versions wrote it
+            file.writeText(JSONArray().apply { add(0, DriveEventType.MANUAL_BOOKMARK) }.toString(2))
+            val repo = DriveEventRepository(file)
+            repo.merge(List(250) { event(it + 1, DriveEventType.HARD_BRAKE) })
+            repo.addEvent(event(300, DriveEventType.HARD_BRAKE))
+            assertEquals(201, repo.listEvents().size)
+            assertEquals(DriveEventType.MANUAL_BOOKMARK, repo.listEvents().last().type)
+
+            repo.merge(List(1000) { event(it + 1, DriveEventType.MANUAL_BOOKMARK) })
+            val marks = DriveEventRepository(file).listEvents(setOf(DriveEventType.MANUAL_BOOKMARK))
+            assertEquals(1000, marks.size)
+            assertEquals("the oldest went", 1_000_001L, marks.last().timestampMs)
+            assertFalse(java.io.File("${file.path}.tmp").exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun emitsEventsNearEpochZeroAndExportsUtcCsvTimestamps() {
         val detector = DriveEventDetector()
         val state = OpenpilotUiState()
@@ -184,5 +208,42 @@ class DriveEventTest {
         } finally {
             tempFile.delete()
         }
+    }
+
+    @Test
+    fun tellsWhenOpenpilotEndedTheEngagementItself() {
+        fun ended(before: String, alertBefore: String, alertAfter: String, typeAfter: String, brake: Boolean = false): DriveEvent {
+            val state = OpenpilotUiState()
+            val detector = DriveEventDetector()
+            state.applyCarState(vEgo = 25.0, vEgoCluster = 25.0, vCruiseCluster = 112.0, brakePressed = brake)
+            state.applySelfdriveState(true, false, "TAKE CONTROL", alertBefore, 2, 1, before)
+            detector.evaluate(state.snapshot(), nowMs = 1_000L)
+            state.applySelfdriveState(false, false, "", alertAfter, 0, 0, "disabled", alertType = typeAfter)
+            return detector.evaluate(state.snapshot(), nowMs = 2_000L).single { it.type == DriveEventType.DISENGAGEMENT }
+        }
+        val fault = ended("enabled", "", "LKAS Fault", "steerUnavailable/immediateDisable")
+        assertEquals("openpilot Stopped Itself", fault.title)
+        assertTrue(fault.detail.endsWith("LKAS Fault"))
+        assertTrue(ended("softDisabling", "Radar Error", "", "").detail.endsWith("Radar Error"))
+
+        val braked = ended("enabled", "", "", "pedalPressed/userDisable", brake = true)
+        assertEquals("openpilot Disengaged", braked.title)
+        assertTrue(braked.detail.endsWith("Brake"))
+    }
+
+    @Test
+    fun bookmarkOnTheCommaCountsOnce() {
+        val detector = DriveEventDetector()
+        val quiet = OpenpilotUiState().snapshot()
+        val confirmed = quiet.copy(alertType = "userBookmark/permanent")
+        assertFalse(detector.commaBookmarked(quiet, 1_000L))
+        assertTrue(detector.commaBookmarked(confirmed, 2_000L))
+        assertFalse(detector.commaBookmarked(confirmed, 2_100L))
+        assertFalse(detector.commaBookmarked(quiet, 4_000L))
+
+        detector.createManualBookmark(quiet, nowMs = 5_000L)
+        assertFalse(detector.commaBookmarked(confirmed, 6_000L))
+        assertFalse(detector.commaBookmarked(quiet, 7_500L))
+        assertTrue(detector.commaBookmarked(confirmed, 9_000L))
     }
 }

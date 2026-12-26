@@ -66,4 +66,50 @@ class ClipStoreTest {
         assertTrue(store.deleteClip("clip_new"))
         assertEquals(listOf("clip_star"), store.listClips().map { it.id })
     }
+
+    private fun save(id: String, createdAtMs: Long, starred: Boolean = false, autoStarred: Boolean = false) {
+        val file = store.allocateClipFile(id).apply { writeBytes(ByteArray(600)) }
+        store.saveMetadata(
+            RecordedClip(id, file.absolutePath, file.name, createdAtMs, 10, 600L, 1280, 720, "comma 4", starred, autoStarred = autoStarred),
+        )
+    }
+
+    private fun ids() = store.listClips().map { it.id }
+
+    @Test
+    fun automaticStarsGoLastAndTheUsersStarsAndTheNewClipStay() {
+        save("mine", 1L, starred = true)
+        save("auto_old", 2L, autoStarred = true)
+        save("auto_new", 3L, autoStarred = true)
+        save("plain", 4L)
+        save("new", 5L)
+
+        store.enforceStorageLimit(2_400L, justSavedId = "new")
+        assertEquals(listOf("new", "auto_new", "auto_old", "mine"), ids())
+        store.enforceStorageLimit(1_800L, justSavedId = "new")
+        assertEquals(listOf("new", "auto_new", "mine"), ids())
+        store.setStarred("auto_new", true) // from now on the user's own
+        store.enforceStorageLimit(1L, justSavedId = "new")
+        assertEquals(listOf("new", "auto_new", "mine"), ids())
+    }
+
+    @Test
+    fun starsFromBeforeTheAppMarkedItsOwnAreTheUsers() {
+        store.allocateClipFile("old").writeBytes(ByteArray(600))
+        File(tempDir, "old.json").writeText("""{"id":"old","starred":true}""")
+        store.enforceStorageLimit(1L)
+        assertTrue(store.listClips().single().run { starred && !autoStarred })
+    }
+
+    @Test
+    fun onlyTheAppsOwnUnfinishedVideosAreFound() {
+        save("comma_20260101_120000_1767268800000", 1L)
+        for (name in listOf("comma_20260101_130000_1767272400000.mp4", "loop_20260101_130000_1767272400000.mp4", "holiday.mp4", "comma_notes.txt")) {
+            File(tempDir, name).writeBytes(ByteArray(10))
+        }
+        assertEquals(
+            setOf("comma_20260101_130000_1767272400000.mp4", "loop_20260101_130000_1767272400000.mp4"),
+            store.unfinishedFiles().map { it.name }.toSet(),
+        )
+    }
 }

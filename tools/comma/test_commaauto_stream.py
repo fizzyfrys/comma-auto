@@ -112,13 +112,16 @@ class StreamTest(unittest.TestCase):
     encoder.parent.mkdir(parents=True)
     encoder.write_text(f"#!/bin/sh\necho x >> {self.run}/encoded\nexec sleep 60\n")
     encoder.chmod(0o755)
+    self.shm = base / "shm"
+    self.shm.mkdir()
+    (self.shm / "msgq_deviceState").touch()  # openpilot is running
     with socket.socket() as s:
       s.bind(("127.0.0.1", 0))
       self.port = s.getsockname()[1]
     self.env = {**os.environ, "COMMAAUTO_ROOT": str(self.root), "COMMAAUTO_PARAMS": str(self.params),
                 "COMMAAUTO_KEY": str(base / "key"), "COMMAAUTO_PORT": str(self.port),
                 "COMMAAUTO_INSTALLED": str(base / "commaauto_stream.py"), "COMMAAUTO_CONTINUE": str(base / "continue.sh"),
-                "COMMAAUTO_BOOT_DELAY": "0", "COMMAAUTO_MAX_MEMORY": "101",
+                "COMMAAUTO_BOOT_DELAY": "0", "COMMAAUTO_SHM": str(self.shm), "COMMAAUTO_MAX_MEMORY": "101",
                 "COMMAAUTO_RUN": str(self.run), "PYTHONDONTWRITEBYTECODE": "1"}
     library = base / "library/jeepney"
     (library / "io").mkdir(parents=True)
@@ -302,6 +305,138 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(self.command("autostart", "on").returncode, 1)
     self.assertEqual(startup.read_text(), original + "echo custom\n")
 
+  def boot_after_update(self, **env):
+    """Boots with autostart on, the cable allowed and a phone plugged in. Returns how often the cable was set up."""
+    base = Path(self.tmp.name)
+    (base / "key").write_text("K" * 16)
+    (base / "key.cable").write_text("on")
+    (base / "continue.sh").write_text("# CommaAuto autostart\n")
+    (base / "interfaces").mkdir(exist_ok=True)
+    self.phone = self.plug_in("usb0", "rndis_host", 5)
+    self.env |= {"COMMAAUTO_INTERFACES": str(base / "interfaces"), "COMMAAUTO_BOOT_RETRY": "1", **env}
+    # as at boot, nothing waits for it, and it is not a child that stays behind when it ends
+    subprocess.run(["bash", "-c", f"({sys.executable} {SCRIPT} boot > /dev/null 2>&1 &)"], env=self.env, timeout=10)
+    return lambda: sum("cable-helper" in line for line in self.lines("sudo"))
+
+  def test_autostart_waits_while_openpilot_compiles(self):
+    encoder = self.root / "openpilot/system/loggerd/encoderd"
+    (self.shm / "msgq_deviceState").unlink()
+    self.onroad(True)  # left over from before the reboot
+    blocked = self.boot_after_update()
+    self.wait(lambda: "still waiting: openpilot is not running yet" in self.command("status").stdout)
+    self.assertTrue(self.command("status").stdout.startswith("Not streaming.\nAutostart is on.\n"))
+    self.assertEqual(blocked(), 1)
+    self.assertNotIn("not blocked", self.command("status").stdout)
+
+    encoder.rename(encoder.with_suffix(".later"))
+    (self.shm / "msgq_deviceState").touch()
+    self.wait(lambda: "once the car is off" in self.command("status").stdout)  # it may be moving by now
+    self.assertEqual(self.lines("encoded"), [])
+    self.onroad(False)
+    self.wait(lambda: "encoder was not found" in self.command("status").stdout)
+    encoder.with_suffix(".later").rename(encoder)
+    self.wait(lambda: "Streaming is ready" in self.command("status").stdout)
+    self.assertNotIn("waiting", self.command("status").stdout)
+    self.onroad(True)
+    self.wait(lambda: len(self.lines("encoded")) == 1)
+
+  def test_start_takes_over_from_a_waiting_autostart(self):
+    (self.shm / "msgq_deviceState").unlink()
+    self.onroad(False)
+    self.boot_after_update()
+    self.wait(lambda: "still waiting" in self.command("status").stdout)
+    waiting = (self.run / "commaauto_stream.pid").read_text()
+    self.assertIn("Ready.", self.command("start").stdout)
+    self.assertNotEqual((self.run / "commaauto_stream.pid").read_text(), waiting)
+    self.assertFalse(Path(f"/proc/{waiting}").exists())
+    self.assertIn("Streaming is ready", self.command("status").stdout)
+
+  def test_the_cable_stays_blocked_when_autostart_does_not_stream(self):
+    encoder = self.root / "openpilot/system/loggerd/encoderd"
+    encoder.rename(encoder.with_suffix(".later"))
+    self.onroad(False)
+    blocked = self.boot_after_update(COMMAAUTO_BOOT_TRIES="1")
+    self.wait(lambda: "Autostart did not start: the video encoder was not found." in self.command("status").stdout)
+    self.assertNotIn("not blocked", self.command("status").stdout)
+    (self.phone / "ifindex").write_text("6")
+    self.wait(lambda: blocked() == 2)
+    encoder.with_suffix(".later").rename(encoder)
+    self.command("start")
+    self.wait(lambda: len(self.children()) == 1)  # the guard ends, and the stream guards the cable
+    self.assertNotIn("Autostart did not", self.command("status").stdout)
+    self.command("stop")
+    self.assertIn("USB cable: on\nThe comma's uploads over the cable are not blocked", self.command("status").stdout)
+
+    shutil.rmtree(self.phone)
+    (Path(self.tmp.name) / "key.streaming").touch()  # restarted in the middle of a drive
+    before = blocked()
+    self.boot_after_update()
+    self.wait(lambda: blocked() == before + 1)
+    status = self.command("status").stdout
+    self.assertIn("Not streaming", status)
+    self.assertIn("paused", status)
+    self.assertNotIn("not blocked", status)
+    self.command("cable", "off")
+    self.wait(lambda: self.children() == [])
+
+  def test_an_older_version_is_told_apart_by_its_content(self):
+    base = Path(self.tmp.name)
+    copy = base / "copy/commaauto_stream.py"
+    copy.parent.mkdir()
+    shutil.copyfile(SCRIPT, copy)
+    os.utime(copy, (time.time() + 1000,) * 2)
+    self.onroad(False)
+    self.command("start")
+    cable_on = lambda: subprocess.run([sys.executable, str(copy), "cable", "on"], env=self.env, capture_output=True, text=True, timeout=60).stdout
+    self.assertNotIn("another version", cable_on())
+    with open(copy, "a") as f:
+      f.write("# newer\n")
+    os.utime(copy, (1, 1))
+    self.assertIn("another version", cable_on())
+
+  def test_heat_keeps_streaming_off_for_the_drive(self):
+    (self.root / "openpilot/cereal/messaging.py").write_text(STATS_MESSAGING)
+    self.env |= {"COMMAAUTO_HOT_SECONDS": "2", "COMMAAUTO_NETWORK_OFF_AFTER": "4"}
+    self.temperature = 89.0
+    header, size = (3 + 3 * 15) * 8, 65536
+    path = self.shm / "msgq_deviceState"
+    path.write_bytes(bytes(header + size))
+    stop = threading.Event()
+
+    def publish():
+      offset = 0
+      with open(path, "r+b", buffering=0) as f:
+        while not stop.wait(0.2):
+          raw = json.dumps({"deviceState": {"maxTempC": self.temperature}, "valid": True, "logMonoTime": 1}).encode()
+          os.pwrite(f.fileno(), struct.pack("<q", len(raw)) + raw, header + offset)
+          offset = (offset + 8 + len(raw) + 7) & ~7
+          os.pwrite(f.fileno(), struct.pack("<Q", offset), 8)
+
+    thread = threading.Thread(target=publish)
+    thread.start()
+    self.addCleanup(thread.join)
+    self.addCleanup(stop.set)
+    self.onroad(False)
+    self.command("start")
+    self.onroad(True)
+    self.wait(lambda: len(self.lines("served")) == 1)
+    time.sleep(4)
+    self.assertNotIn("hot", self.command("status").stdout)
+    self.temperature = 90.0
+    self.wait(lambda: "because the comma got hot" in self.command("status").stdout)
+    self.wait(lambda: len(self.children()) == 1)
+    self.temperature = 60.0
+    self.onroad(False)  # openpilot itself can stop for a moment because of heat
+    time.sleep(1.5)
+    self.onroad(True)
+    time.sleep(2.5)
+    self.assertEqual(len(self.lines("encoded")), 1)
+    self.assertEqual((self.run / "commaauto_stream.log").read_text().count("getting hot"), 1)
+    self.onroad(False)
+    self.wait(lambda: "hot" not in self.command("status").stdout)
+    self.onroad(True)
+    self.wait(lambda: len(self.lines("encoded")) == 2)
+
   def test_messages_are_read_without_touching_the_queue(self):
     sys.path.insert(0, str(SCRIPT.parent))
     import commaauto_stream as c
@@ -312,6 +447,9 @@ class StreamTest(unittest.TestCase):
     c.SHM, old = self.tmp.name, c.SHM
     self.addCleanup(setattr, c, "SHM", old)
     queue = c.PassiveQueue("carState", slots)
+    old_name = Path(self.tmp.name) / "deviceState"  # as openpilot release3 calls it
+    old_name.write_bytes(bytes((3 + 3 * slots) * 8 + size))
+    self.assertTrue(c.PassiveQueue("deviceState", slots).open())
 
     with open(path, "r+b") as f:
       def put(at, data):
@@ -605,6 +743,16 @@ class StreamTest(unittest.TestCase):
     self.assertEqual(interval([], ["carState", "modelV2"]), 0.195)
     self.assertEqual(interval([], ["carState", c.MICROPHONE]), 0.045)
     self.assertEqual(json.dumps({"type": c.restrict(body([], ["carState"])).bridge_services_out[0]}), '{"type": "carState"}')
+
+  def test_car_details_can_be_sent_as_json(self):
+    c = self.script()
+    master = c.passive_sub_master(None, 15, c.SERVICES)([])
+    message = lambda **fields: type("Message", (), {"to_dict": lambda self: fields})()
+    master.data = {"carParams": message(brand="honda", carVin="secret", carFw=[{"fwVersion": b"\xff"}]),
+                   "carControlSP": message(mads={"enabled": True}, params=[{"value": b"\xff"}]), "carState": 1}
+    self.assertEqual(json.loads(json.dumps(master["carParams"])), {"brand": "honda"})
+    self.assertEqual(json.loads(json.dumps(master["carControlSP"])), {"mads": {"enabled": True}})
+    self.assertEqual(master["carState"], 1)
 
   def test_the_stream_goes_back_the_way_the_phone_came(self):
     c = self.script()
@@ -937,21 +1085,23 @@ class BluetoothStatsTest(unittest.TestCase):
       "deviceState": {"deviceType": enum("tizi"), "maxTempC": number, "cpuTempC": [number, number + 5], "thermalStatus": enum("ok"),
                       "networkType": enum("wifi"), "memoryUsagePercent": 55, "freeSpacePercent": 0.0, "networkStrength": enum("good"),
                       "powerDrawW": number, "started": yes},
-      "carParams": {"brand": "honda", "flags": 12, "maxLateralAccel": number},
+      "carParams": {"brand": "honda", "flags": 12, "maxLateralAccel": number, "openpilotLongitudinalControl": yes, "passive": yes, "dashcamOnly": yes},
     }
 
   def test_only_the_agreed_fields(self):
-    self.publish(selfdriveState={"enabled": False, "alertText1": "Größe", "personality": {"enum": "relaxed"}, "secret": 1},
+    self.publish(selfdriveState={"enabled": False, "experimentalMode": False, "alertText1": "Größe", "personality": {"enum": "relaxed"}, "secret": 1},
                  carState={"vEgo": 12.3456, "aEgo": -0.001, "vCruiseCluster": float("nan"), "leftBlinker": False, "rightBlinker": True,
                            "gearShifter": {"enum": "drive"}, "cruiseState": {"enabled": False, "speed": 5}, "canValid": True},
                  radarState={"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {"present": False}},
-                 deviceState={"cpuTempC": [50.0, 61.26], "freeSpacePercent": 0.0, "started": False})
+                 deviceState={"cpuTempC": [50.0, 61.26], "freeSpacePercent": 0.0, "started": False},
+                 carParams={"brand": "nissan", "flags": 0, "openpilotLongitudinalControl": False, "carVin": "secret"})
     message, _ = self.message(10)
     self.assertEqual(message, {
-      "selfdriveState": {"alertText1": "Größe", "personality": "relaxed"},
+      "selfdriveState": {"alertText1": "Größe", "experimentalMode": False, "personality": "relaxed"},
       "carState": {"vEgo": 12.35, "rightBlinker": True, "gearShifter": "drive", "cruiseState": {}},
       "radarState": {"leadOne": {"present": True, "dRel": 40.0}, "leadTwo": {}},
-      "deviceState": {"cpuTempC": 61.26, "freeSpacePercent": 0.0, "started": False}})
+      "deviceState": {"cpuTempC": 61.26, "freeSpacePercent": 0.0, "started": False},
+      "carParams": {"brand": "nissan", "flags": 0, "openpilotLongitudinalControl": False}})
     self.assertTrue(set(self.c.BLUETOOTH_FIELDS) <= self.c.SERVICES)
 
   def test_silence_instead_of_old_data(self):
@@ -1147,12 +1297,10 @@ class BluetoothTest(StreamTest):
       (system / part).touch()
     self.system = system
     (self.root / "openpilot/cereal/messaging.py").write_text(STATS_MESSAGING)
-    shm = base / "shm"
-    shm.mkdir()
     for name, text in (("systemctl", SYSTEMCTL), ("sudo", SUDO)):
       (base / name).write_text(text)
       (base / name).chmod(0o755)
-    self.env |= {"COMMAAUTO_SYSTEM": str(system), "COMMAAUTO_SHM": str(shm), "COMMAAUTO_BLUETOOTH_RETRY": "1", "COMMAAUTO_BLUETOOTH_LIMIT": "2"}
+    self.env |= {"COMMAAUTO_SYSTEM": str(system), "COMMAAUTO_BLUETOOTH_RETRY": "1", "COMMAAUTO_BLUETOOTH_LIMIT": "2"}
     self.marker = base / "key.bluetooth-found"
     self.log = self.run / "commaauto_stream.log"
 

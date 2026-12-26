@@ -78,7 +78,84 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
-    fun restoringBackupWithLocationOffPurgesRoutes() {
+    fun videoIsOnlyConvertedWhileSomethingUsesIt() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        val screen = {}
+        assertFalse(orchestrator.isVideoWanted())
+        orchestrator.uiState.addFrameListener(screen)
+        assertTrue(orchestrator.isVideoWanted())
+        orchestrator.uiState.removeFrameListener(screen)
+        assertFalse(orchestrator.isVideoWanted())
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+        assertTrue(orchestrator.isVideoWanted())
+    }
+
+    @Test
+    fun aHotPhoneRestsTheVideoWithoutTouchingTheUsersChoice() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        fun snap() = orchestrator.uiState.snapshot()
+        assertTrue(orchestrator.setResting(VideoRest.State.UNSEEN))
+        assertTrue(snap().statsOnly && !snap().phoneHot)
+        assertFalse("the video is off already", orchestrator.setResting(VideoRest.State.HOT))
+        assertTrue(snap().statsOnly && snap().phoneHot)
+        assertFalse(orchestrator.currentSettings().statsOnly)
+        assertFalse(CommaSettingsRepository(RuntimeEnvironment.getApplication()).load().statsOnly)
+
+        orchestrator.setStatsOnly(true)
+        assertFalse("then the user is the reason", snap().phoneHot)
+        assertFalse("and nothing has to start again", orchestrator.setResting(VideoRest.State.NONE))
+        orchestrator.setStatsOnly(false)
+        orchestrator.setResting(VideoRest.State.HOT)
+        orchestrator.showVideoAnyway()
+        assertFalse(snap().statsOnly || snap().phoneHot)
+    }
+
+    @Test
+    fun aCommaThatStaysAwayIsSearchedForLessOften() {
+        assertTrue(CommaConnectionOrchestrator.isSweepDue(emptySearches = 4, sinceSweepMs = 10_000L))
+        assertFalse(CommaConnectionOrchestrator.isSweepDue(emptySearches = 5, sinceSweepMs = 10_000L))
+        assertTrue(CommaConnectionOrchestrator.isSweepDue(emptySearches = 500, sinceSweepMs = 60_000L))
+    }
+
+    @Test
+    fun theDemoNeverCountsAsADrive() {
+        val orchestrator = demoOrchestrator()
+        orchestrator.acquireClient()
+        try {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (orchestrator.uiState.snapshot().vEgo < 1.0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            assertTrue(orchestrator.uiState.snapshot().vEgo >= 1.0)
+            Thread.sleep(1_000) // longer than two samples of a real drive
+            assertFalse(orchestrator.driveInsights.currentTripMetrics().active)
+        } finally {
+            orchestrator.releaseClient()
+        }
+        assertTrue(orchestrator.driveInsights.listRecentTrips().isEmpty())
+        assertTrue(orchestrator.eventRepo.listEvents().isEmpty())
+    }
+
+    @Test
+    fun aMarkAlsoSavesTheLastSecondsUnlessTheyAreSavedAlready() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        fun fill() = repeat(3) { orchestrator.rollingClipBuffer.pushFrame(ByteArray(10), 320, 180) }
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        fill()
+        assertFalse("off", orchestrator.bookmarkMoment())
+        orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
+        orchestrator.rollingClipBuffer.clear()
+        assertFalse("nothing to save yet", orchestrator.bookmarkMoment())
+        fill()
+        assertTrue(orchestrator.bookmarkMoment())
+        assertFalse("just saved", orchestrator.bookmarkMoment())
+        assertEquals(4, orchestrator.eventRepo.listEvents().size)
+
+        val offline = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        repeat(3) { offline.rollingClipBuffer.pushFrame(ByteArray(10), 320, 180) }
+        assertFalse("the picture may be old", offline.bookmarkMoment())
+    }
+
+    @Test
+    fun restoringBackupWithLocationOffKeepsRoutes() {
         val orchestrator = demoOrchestrator()
         val backup = orchestrator.exportSettingsBackup() // location is off by default
         orchestrator.updateSettings { it.copy(vehicleLocationEnabled = true) }
@@ -88,6 +165,9 @@ class BackgroundWorkLifecycleTest {
         assertEquals(1, orchestrator.tripRouteStore.listRoutes().size)
 
         assertTrue(orchestrator.importSettingsBackup(backup))
+        assertEquals(1, orchestrator.tripRouteStore.listRoutes().size)
+        assertTrue(orchestrator.currentSettings().vehicleLocationEnabled)
+        orchestrator.updateSettings { it.copy(vehicleLocationEnabled = false) }
         assertTrue(orchestrator.tripRouteStore.listRoutes().isEmpty())
     }
 }
