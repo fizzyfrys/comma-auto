@@ -66,9 +66,8 @@ class WeekSummaryTest {
 
         assertTrue(summary(listOf(trip(1, 10.0, stops = 1)), listOf(event(1))).eventsComplete)
         assertFalse("cleared by the user", summary(listOf(trip(1, 10.0, stops = 2)), listOf(event(1))).eventsComplete)
-        val full = List(200) { event(2, type = DriveEventType.HARD_BRAKE) }
-        assertFalse(summary(emptyList(), full).eventsComplete)
-        assertTrue(summary(emptyList(), full + event(8)).eventsComplete)
+        assertTrue("others do not push them out", summary(emptyList(), List(200) { event(2, type = DriveEventType.HARD_BRAKE) }).eventsComplete)
+        assertFalse(summary(emptyList(), List(400) { event(2) }).eventsComplete)
     }
 
     @Test
@@ -105,7 +104,7 @@ class WeekSummaryTest {
             repeat(200) { repo.addEvent(event(1, type = DriveEventType.THERMAL_WARNING)) }
             repo.addEvent(event(0, type = DriveEventType.MANUAL_BOOKMARK))
             val events = DriveEventRepository(file).listEvents()
-            assertEquals(201, events.size)
+            assertEquals(202, events.size)
             assertEquals(kept, events.last())
             assertEquals(DriveEventType.MANUAL_BOOKMARK, events.first().type)
         } finally {

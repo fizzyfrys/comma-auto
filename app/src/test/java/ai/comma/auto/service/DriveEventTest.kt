@@ -154,6 +154,30 @@ class DriveEventTest {
     }
 
     @Test
+    fun marksStayWhenManyWarningsFollow() {
+        fun event(n: Int, type: DriveEventType) = DriveEvent("$type$n", 1_000_000L + n, type, "", "", 0.0, "")
+        fun JSONArray.add(n: Int, type: DriveEventType) = put(DriveEventRepository.encodeEvent(event(n, type), includeLocation = true))
+        val file = java.io.File.createTempFile("drive_events_marks_", ".json")
+        try {
+            // As earlier versions wrote it
+            file.writeText(JSONArray().apply { add(0, DriveEventType.MANUAL_BOOKMARK) }.toString(2))
+            val repo = DriveEventRepository(file)
+            repo.merge(List(250) { event(it + 1, DriveEventType.HARD_BRAKE) })
+            repo.addEvent(event(300, DriveEventType.HARD_BRAKE))
+            assertEquals(201, repo.listEvents().size)
+            assertEquals(DriveEventType.MANUAL_BOOKMARK, repo.listEvents().last().type)
+
+            repo.merge(List(1000) { event(it + 1, DriveEventType.MANUAL_BOOKMARK) })
+            val marks = DriveEventRepository(file).listEvents(setOf(DriveEventType.MANUAL_BOOKMARK))
+            assertEquals(1000, marks.size)
+            assertEquals("the oldest went", 1_000_001L, marks.last().timestampMs)
+            assertFalse(java.io.File("${file.path}.tmp").exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun emitsEventsNearEpochZeroAndExportsUtcCsvTimestamps() {
         val detector = DriveEventDetector()
         val state = OpenpilotUiState()

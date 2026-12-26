@@ -22,7 +22,7 @@ class CommaCarScreen(
 ) : Screen(carContext) {
 
     /** Which buttons come and go. The template is only sent again when this changes. */
-    private data class Buttons(val saveClip: Boolean, val reconnect: Boolean)
+    private data class Buttons(val reconnect: Boolean)
 
     @Volatile
     private var shown: Buttons? = null
@@ -47,7 +47,6 @@ class CommaCarScreen(
     private fun buttons(): Buttons {
         val phase = orchestrator.uiState.snapshot().phase
         return Buttons(
-            saveClip = orchestrator.currentSettings().dashcamLoopBuffer,
             reconnect = phase != ConnectionPhase.CONNECTED && phase != ConnectionPhase.DEMO_SIMULATION,
         )
     }
@@ -60,11 +59,9 @@ class CommaCarScreen(
             .addAction(
                 iconAction(R.drawable.ic_bookmark) {
                     if (!orchestrator.uiState.snapshot().canCapture) return@iconAction carContext.carToast(R.string.status_disconnected)
-                    orchestrator.bookmarkMoment()
-                    carContext.carToast(R.string.msg_marked)
+                    carContext.carToast(if (orchestrator.bookmarkMoment()) R.string.msg_marked_clip else R.string.msg_marked)
                 },
             )
-            .apply { if (buttons.saveClip) addAction(iconAction(R.drawable.ic_save_clip) { saveClip() }) }
             .addAction(
                 Action.Builder()
                     .setTitle(carContext.getString(R.string.label_camera))
@@ -127,14 +124,4 @@ class CommaCarScreen(
 
     private fun iconAction(icon: Int, onClick: () -> Unit): Action =
         Action.Builder().setIcon(carContext.icon(icon)).setOnClickListener(onClick).build()
-
-    private fun saveClip() {
-        orchestrator.saveDashcamLoopClipAsync("Android Auto") { clip ->
-            if (clip != null) {
-                carContext.carToast(R.string.msg_loop_saved_fmt, clip.durationSec)
-            } else {
-                carContext.carToast(R.string.msg_loop_empty)
-            }
-        }
-    }
 }

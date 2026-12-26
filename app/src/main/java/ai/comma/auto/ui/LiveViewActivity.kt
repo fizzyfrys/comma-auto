@@ -123,8 +123,7 @@ class LiveViewActivity : AppCompatActivity() {
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
                     if (!orchestrator.uiState.snapshot().canCapture) return true
-                    orchestrator.bookmarkMoment()
-                    toast(R.string.msg_marked)
+                    mark(orchestrator)
                     refreshOverlayLabels()
                     return true
                 }
@@ -201,8 +200,7 @@ class LiveViewActivity : AppCompatActivity() {
         }
 
         btnLiveBookmark.setOnClickListener {
-            orchestrator.bookmarkMoment()
-            toast(R.string.msg_marked)
+            mark(orchestrator)
             refreshOverlayLabels()
             scheduleControlsHide()
         }

@@ -145,9 +145,9 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
             ) { picked -> change { it.copy(overspeedTolerance = picked) } }
         }
         btnStorageLimit.setOnClickListener { activity.showStorageLimitChoices(orchestrator) { shell.refresh() } }
-        activity.findViewById<View>(R.id.btnBackupShare).setOnClickListener { backup.share() }
-        activity.findViewById<View>(R.id.btnBackupCopy).setOnClickListener { backup.copy() }
-        activity.findViewById<View>(R.id.btnBackupRestore).setOnClickListener { backup.restore() }
+        activity.findViewById<View>(R.id.btnBackupSave).setOnClickListener { backup.save() }
+        activity.findViewById<View>(R.id.btnBackupOpen).setOnClickListener { backup.open() }
+        activity.findViewById<View>(R.id.btnBackupRestore).setOnClickListener { backup.paste() }
         activity.findViewById<View>(R.id.btnInstallGuide).setOnClickListener {
             val guide = Intent(Intent.ACTION_VIEW, Uri.parse(activity.getString(R.string.install_guide_url)))
             runCatching { activity.startActivity(guide) }.onFailure { activity.toast(R.string.msg_no_browser) }

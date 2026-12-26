@@ -59,6 +59,9 @@ internal fun Context.toggleBrowserView(orchestrator: CommaConnectionOrchestrator
     if (url != null) notifications.askOnce()
 }
 
+internal fun Context.mark(orchestrator: CommaConnectionOrchestrator) =
+    toast(if (orchestrator.bookmarkMoment()) R.string.msg_marked_clip else R.string.msg_marked)
+
 /** Returns the dialog offering to turn the buffer on, or null when there was a buffer to save from. */
 internal fun Context.saveLastSeconds(
     orchestrator: CommaConnectionOrchestrator,

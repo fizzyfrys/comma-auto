@@ -129,6 +129,7 @@ class CommaConnectionOrchestrator(
     private val takeoverPauseUntilMs = AtomicLong(0L)
     private val standstillStartMs = AtomicLong(0L)
     private val lastLoopAutoSaveMs = AtomicLong(0L)
+    private val lastMarkClipMs = AtomicLong(0L)
     private var dashcamLoopJob: Job? = null
 
     private val videoRest = VideoRest()
@@ -810,7 +811,8 @@ class CommaConnectionOrchestrator(
         return next
     }
 
-    fun bookmarkMoment(note: String = ""): DriveEvent {
+    /** True when this also started saving the last seconds as a clip. */
+    fun bookmarkMoment(note: String = ""): Boolean {
         val snap = uiState.snapshot()
         val now = System.currentTimeMillis()
         val activeClipId = videoRecorder.activeClipId()
@@ -834,7 +836,18 @@ class CommaConnectionOrchestrator(
             accentColor = 0xFFFFD54F.toInt(),
         )
         logStatus("Bookmarked drive moment")
-        return ev
+        return saveClipOfMark(snap, now)
+    }
+
+    /** A recording already holds the moment, and so does the clip of a mark made just before. */
+    private fun saveClipOfMark(snap: OpenpilotUiSnapshot, nowMs: Long): Boolean {
+        if (!activeSettings.dashcamLoopBuffer || videoRecorder.isRecording()) return false
+        if (!snap.isConnected && snap.phase != ConnectionPhase.DEMO_SIMULATION) return false // the buffer may be old
+        if (rollingClipBuffer.bufferedSeconds() == 0) return false
+        val previous = lastMarkClipMs.get()
+        if (nowMs - previous in 0 until 10_000L || !lastMarkClipMs.compareAndSet(previous, nowMs)) return false
+        saveDashcamLoopClipAsync("Mark")
+        return true
     }
 
     fun captureHudSnapshot(exportToGallery: Boolean = false): CapturedSnapshot? {
@@ -863,23 +876,41 @@ class CommaConnectionOrchestrator(
     }
 
     fun exportSettingsBackup(): String {
+        val totals = driveInsights.summary()
         return SettingsBackupCodec.exportJson(
             settings = activeSettings,
             hosts = settingsRepo.getSavedHosts(),
             home = settingsRepo.getHomePlace(),
             work = settingsRepo.getWorkPlace(),
             savedPlaces = settingsRepo.getSavedPlaces(),
+            customStyle = settingsRepo.customStyle(),
+            drives = DriveData(
+                trips = driveInsights.listRecentTrips(),
+                events = eventRepo.listEvents(),
+                routes = tripRouteStore.listRoutes(),
+                lifetimeDrives = totals.lifetimeDrives,
+                lifetimeDistanceMeters = totals.lifetimeDistanceMeters,
+            ),
         )
     }
 
+    /** Writes files, so call it off the main thread. Throws when the disk is full; trying again is safe. */
     fun importSettingsBackup(rawJson: String): Boolean {
         val restored = SettingsBackupCodec.importJson(rawJson, activeSettings) ?: return false
+        // First what can fail, so that a failure leaves the settings alone
+        restored.drives.run {
+            if (events.isNotEmpty()) eventRepo.merge(events)
+            if (routes.isNotEmpty()) tripRouteStore.merge(routes)
+            driveInsights.merge(trips, lifetimeDrives, lifetimeDistanceMeters)
+        }
         val prev = activeSettings
         val updated = synchronized(settingsLock) {
             settingsRepo.update { restored.settings }.also { activeSettings = it }
         }
         applySettingsSideEffects(prev, updated)
-        for (h in restored.hosts.reversed()) {
+        restored.customStyle?.let { settingsRepo.saveCustomStyle(it) }
+        // The addresses already here go in last, because only the first few are kept
+        for (h in restored.hosts.reversed() + settingsRepo.getSavedHosts().reversed()) {
             settingsRepo.saveHost(h)
         }
         restored.home?.let { settingsRepo.setHomePlace(it) }
@@ -887,7 +918,7 @@ class CommaConnectionOrchestrator(
         for (p in restored.savedPlaces.reversed()) {
             settingsRepo.addSavedPlace(p)
         }
-        logStatus("Restored settings backup (${restored.hosts.size} hosts, ${restored.savedPlaces.size} places)")
+        logStatus("Restored settings backup (${restored.hosts.size} hosts, ${restored.savedPlaces.size} places, ${restored.drives.trips.size} trips)")
         if (clientRefCount.get() > 0) {
             reconnectNow()
         }
@@ -1021,7 +1052,7 @@ class CommaConnectionOrchestrator(
             saveDashcamLoopClipAsync("Browser Cockpit")
             "saving (${rollingClipBuffer.bufferedSeconds()}s)"
         }
-        "bookmark" -> bookmarkMoment().title
+        "bookmark" -> if (bookmarkMoment()) "marked, saving the last 20 s" else "marked"
         "snapshot" -> captureHudSnapshot()?.fileName ?: "failed"
         "preset" -> cyclePreset()?.displayName ?: "Custom"
         "preset_sunny" -> {

@@ -404,7 +404,7 @@ class CommaSettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_FRAMING_HINT_DISMISSED, true).apply()
     }
 
-    // --- The user's own style, kept while a built-in one is used (this phone only, so not part of settings backups) ---
+    // --- The user's own style, kept while a built-in one is used ---
 
     fun customStyle(): CommaSettings? =
         prefs.getString(KEY_CUSTOM_STYLE, null)?.let { SettingsBackupCodec.importJson(it)?.settings }

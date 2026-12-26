@@ -136,6 +136,7 @@
     <string name="msg_recording_stopped">Saving the recording</string>
     <string name="msg_recording_failed">Recording could not start</string>
     <string name="msg_marked">Marked</string>
+    <string name="msg_marked_clip">Marked. The last 20 s are saved too.</string>
     <string name="msg_snapshot_saved">Snapshot saved</string>
     <string name="msg_snapshot_failed">Snapshot could not be saved</string>
     <string name="msg_browser_on_fmt">Browser view: %1$s</string>
@@ -278,15 +279,24 @@
     <string name="switch_dashcam_loop">Keep the last 20 s ready to save</string>
     <string name="switch_spoken_nav">Speak directions and urgent alerts</string>
     <string name="switch_auto_star_event">Star recordings that contain an event</string>
-    <string name="backup_share">Share a backup</string>
-    <string name="backup_copy">Copy a backup</string>
+    <string name="backup_save">Save a backup file</string>
+    <string name="backup_save_message">This file can show where and when you drove, and your saved places. Keep it somewhere private.</string>
+    <string name="backup_open">Restore a backup file</string>
     <string name="backup_restore">Restore from pasted text</string>
-    <string name="backup_subject">CommaAuto settings backup</string>
     <string name="backup_restore_title">Paste a CommaAuto backup</string>
     <string name="backup_restore_hint">Backup text</string>
     <string name="backup_restore_confirm">Restore</string>
-    <string name="msg_backup_copied">Backup copied</string>
-    <string name="msg_backup_restored">Settings restored</string>
+    <string name="backup_confirm_title">Restore this backup?</string>
+    <string name="backup_replaces">It replaces your settings.</string>
+    <string name="backup_adds_fmt">It adds its %1$s and %2$s to the ones here. Marks count as events.</string>
+    <string name="backup_turns_on_location">It also turns on remembering where you parked and your routes.</string>
+    <string name="backup_step_pair">Still to do: pair this phone with your comma again.</string>
+    <string name="backup_step_ssh">If you use Set up and manage: create a new SSH key there.</string>
+    <string name="msg_backup_saved">Backup saved</string>
+    <string name="msg_backup_save_failed">Couldn\'t save the backup</string>
+    <string name="msg_backup_restored">Backup restored</string>
+    <string name="msg_backup_restore_failed">Couldn\'t restore the backup. Is the phone\'s storage full?</string>
+    <string name="msg_no_file_app">No app found to choose a file</string>
     <string name="msg_backup_invalid">That is not a CommaAuto backup</string>
 
     <!-- Library tab and diagnostics -->
@@ -669,13 +679,13 @@
     <string name="settings_location_on">Parked spot and routes are saved</string>
     <string name="settings_location_off">Location is not saved</string>
     <string name="settings_backup">Backup</string>
-    <string name="settings_backup_summary">Save or restore your settings</string>
+    <string name="settings_backup_summary">Save or restore your settings and trips</string>
     <string name="settings_help">Help</string>
     <string name="settings_help_summary">Guide, connection details and diagnostics</string>
     <string name="overspeed_note">The speed on the HUD changes colour at the same point.</string>
     <string name="privacy_location_note">Kept on this phone only. Turning this off deletes the parked spot and all routes.</string>
     <string name="privacy_comma_note">The driver camera and microphone can only be turned on from the comma itself. The Device tab explains this.</string>
-    <string name="backup_note">A backup holds your settings, saved addresses and places. It leaves out the access key.</string>
+    <string name="backup_note">A backup holds your settings, saved addresses and places, trips and marks. If the app remembers your routes, it holds those too. It leaves out recordings, snapshots, the access key and passwords.</string>
     <string name="action_install_guide">Installation guide</string>
     <string name="msg_no_browser">No app found to open web pages</string>
     <string name="version_fmt">Version %1$s (%2$d)</string>
@@ -793,7 +803,7 @@
     <string name="car_alerts_paused_text">This app lost the connection. Watch the comma\'s screen.</string>
     <string name="car_needs_key">Needs an access key. Pair on the phone while parked.</string>
     <string name="car_rates_fmt">%1$d pictures and %2$d updates a second</string>
-    <string name="car_loop_text">Adds a save button to the road view</string>
+    <string name="car_loop_text">Mark then also saves the last 20 seconds</string>
     <string name="car_browser_off">Off. Watch in a web browser on the same network.</string>
     <string name="car_hud_extras">Extra HUD items</string>
     <string name="car_hud_extras_text">sunnypilot, time to the car ahead, connection</string>

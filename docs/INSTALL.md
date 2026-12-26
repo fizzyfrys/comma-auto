@@ -271,7 +271,8 @@ The demo draws a synthetic road, not camera video, and doesn't test the connecti
 | A short gap every five minutes | Normal: newer openpilot versions end a stream after five minutes and the app reconnects. |
 | The road camera never switches to wide | Normal on openpilot `release3` and sunnypilot 0.11 while connected. Pick the camera yourself and the app reconnects with it. |
 | Not on the car screen | Repeat step 4, including reconnecting the phone. |
-| "App not installed" when updating | GitHub Actions builds are signed with a different key each time unless [signing is set up](#keep-the-same-signature-between-builds). In **Settings → Backup**, share or copy a backup, uninstall the old app, install the new one, then use **Restore from pasted text** and pair again. Uninstalling deletes recordings and trips stored in the app, so export those first. |
+| "App not installed" when updating | New builds from this repository install over the old one and keep your data, because they have the same signature. This message means that the installed app has another one: you [built it yourself](#build-the-app-yourself), it is from a fork, or you are moving between a debug and a release build. In **Settings → Backup**, tap **Save a backup file**, and in **Library → Recordings** save the recordings worth keeping to the gallery. Uninstall the old app, install the new one, tap **Restore a backup file** and pair again. |
+| A new phone, or the phone was reset | Before you switch, save a backup file and keep it off the phone. After installing the app, use **Settings → Backup → Restore a backup file** and pair again. The backup has no recordings, snapshots, access key or passwords. |
 
 ## Stop or remove everything
 

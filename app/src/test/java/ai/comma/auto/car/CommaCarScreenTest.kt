@@ -50,7 +50,7 @@ class CommaCarScreenTest {
         orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
 
         val nav = CommaCarScreen(testCarContext, orchestrator).onGetTemplate() as NavigationTemplate
-        assertEquals(4, nav.actionStrip!!.actions.size)
+        assertEquals(3, nav.actionStrip!!.actions.size)
         assertEquals(3, nav.mapActionStrip!!.actions.size)
 
         assertEquals(6, rows(CommaCarSettingsScreen(testCarContext, orchestrator)).size)
@@ -93,7 +93,7 @@ class CommaCarScreenTest {
         (screen.onGetTemplate() as ListTemplate).singleList!!.items.map { it as Row }
 
     @Test
-    fun saveClipAndReconnectAppearOnlyWhenTheyCanWork() {
+    fun reconnectAppearsOnlyWhenItCanWork() {
         val carContext = TestCarContext.createCarContext(RuntimeEnvironment.getApplication())
         val orchestrator = CommaAutoApp.orchestrator(RuntimeEnvironment.getApplication())
         val screen = CommaCarScreen(carContext, orchestrator)
@@ -105,10 +105,10 @@ class CommaCarScreenTest {
         assertEquals(listOf("Camera", "Setup"), titles())
 
         orchestrator.updateSettings { it.copy(dashcamLoopBuffer = true) }
-        assertEquals(4 to 3, buttons())
+        assertEquals(3 to 3, buttons())
 
         orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
-        assertEquals(4 to 2, buttons())
+        assertEquals(3 to 2, buttons())
         orchestrator.cycleCameraMode()
         assertEquals(listOf("Camera", "Setup"), titles())
     }

@@ -138,18 +138,18 @@
             android:text="@string/backup_note" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnBackupShare"
+            android:id="@+id/btnBackupSave"
             style="@style/Widget.CommaAuto.Row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/backup_share" />
+            android:text="@string/backup_save" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnBackupCopy"
+            android:id="@+id/btnBackupOpen"
             style="@style/Widget.CommaAuto.Row"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/backup_copy" />
+            android:text="@string/backup_open" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBackupRestore"

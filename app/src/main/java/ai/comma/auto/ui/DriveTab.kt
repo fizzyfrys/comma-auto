@@ -64,8 +64,7 @@ internal class DriveTab(private val shell: PhoneShell) {
             shell.refresh()
         }
         btnMark.setOnClickListener {
-            orchestrator.bookmarkMoment()
-            activity.toast(R.string.msg_marked)
+            activity.mark(orchestrator)
             shell.refresh()
         }
         btnSaveLoop.setOnClickListener {
