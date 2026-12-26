@@ -131,7 +131,8 @@ class OpenpilotCanvasRenderer {
         systemNightMode: Boolean? = null,
         isPipMode: Boolean = false,
         density: Float? = null,
-        connectionNote: String? = null,
+        waitingTitle: String? = null,
+        waitingText: String? = null,
     ) {
         if (width <= 0 || height <= 0) return
         canvas.drawColor(BACKGROUND)
@@ -160,7 +161,7 @@ class OpenpilotCanvasRenderer {
             }
 
         if (!snapshot.isConnected && !isDemo) {
-            drawConnectingOverlay(canvas, plan, snapshot, connectionNote)
+            drawConnectingOverlay(canvas, plan, waitingTitle ?: WAITING, waitingText.orEmpty())
             return
         }
 
@@ -294,7 +295,7 @@ class OpenpilotCanvasRenderer {
             fillPaint.color = 0xCC06090F.toInt()
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
             textPaint.typeface = typefaceBold
-            drawText(canvas, connectionTitle(snapshot), whole.centerX, whole.centerY, 30f * u, 14f * u, width * 0.9f, Color.WHITE)
+            drawText(canvas, WAITING, whole.centerX, whole.centerY, 30f * u, 14f * u, width * 0.9f, Color.WHITE)
             return
         }
         val speed = "${snapshot.displaySpeed.roundToInt()} ${if (snapshot.isMetric) "km/h" else "mph"}"
@@ -356,12 +357,17 @@ class OpenpilotCanvasRenderer {
     /** Simulated speeds must never be mistaken for real ones, whatever the layout hides. */
     private fun noticeText(snapshot: OpenpilotUiSnapshot, hasVideo: Boolean): String? = when {
         snapshot.phase == ConnectionPhase.DEMO_SIMULATION -> "DEMO \u00B7 NOT LIVE"
+        !hasVideo && snapshot.isConnected && snapshot.phoneHot -> PHONE_HOT
         !hasVideo && !snapshot.statsOnly && snapshot.isConnected -> "NO VIDEO"
         else -> null
     }
 
     private fun drawNotice(canvas: Canvas, rect: RectF, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot) {
-        val texts = if (snapshot.phase == ConnectionPhase.DEMO_SIMULATION) listOf("DEMO \u00B7 NOT LIVE", "DEMO") else listOf("NO VIDEO")
+        val texts = when {
+            snapshot.phase == ConnectionPhase.DEMO_SIMULATION -> listOf("DEMO \u00B7 NOT LIVE", "DEMO")
+            snapshot.phoneHot -> listOf(PHONE_HOT, "NO VIDEO")
+            else -> listOf("NO VIDEO")
+        }
         drawPill(canvas, rect, texts, 20f * plan.unit, plan.minDetail, 0xE6FFFFFF.toInt(), outline = 0)
     }
 
@@ -2172,40 +2178,31 @@ class OpenpilotCanvasRenderer {
         }
     }
 
-    private fun connectionTitle(snapshot: OpenpilotUiSnapshot): String = when (snapshot.phase) {
-        ConnectionPhase.DISCOVERING -> if (snapshot.overBluetooth) "Searching for comma over Bluetooth…" else "Searching for comma on Wi-Fi…"
-        ConnectionPhase.CONNECTING -> if (snapshot.overBluetooth) "Connecting to comma over Bluetooth…" else "Connecting to ${snapshot.activeHost ?: "comma"}:${snapshot.activePort}…"
-        else -> "Waiting for openpilot stream…"
-    }
-
-    private fun drawConnectingOverlay(canvas: Canvas, plan: HudLayoutPlan, snapshot: OpenpilotUiSnapshot, note: String?) {
+    /** Only what the driver can use. The log and the network's name are on the phone, in Settings under Help. */
+    private fun drawConnectingOverlay(canvas: Canvas, plan: HudLayoutPlan, title: String, text: String) {
         val u = plan.unit
         val area = plan.area
         val maxW = area.width - 24f * u
-        textPaint.typeface = typefaceNormal
-        val size = 32f * u
-        val title = note ?: connectionTitle(snapshot)
-        val lines = HudText.wrap(title, maxW) { textPaint.textSize = size; textPaint.measureText(it) } ?: listOf(title)
-        val topology = snapshot.topologySummary
-        val room = area.height - 24f * u - lines.size * 40f * u - (if (topology.isEmpty()) 0f else 30f * u)
-        val logs = snapshot.connectionLog.takeLast((room / (26f * u)).toInt().coerceIn(0, 6))
-        var y = area.centerY - (lines.size * 40f * u + (if (topology.isEmpty()) 0f else 30f * u) + logs.size * 26f * u) / 2f + 20f * u
-        for (line in lines) {
-            drawText(canvas, line, area.centerX, y, size, plan.minDetail, maxW, 0xDDFFFFFF.toInt())
-            y += 40f * u
+        fun measure(typeface: Typeface) = { line: String, size: Float ->
+            textPaint.typeface = typeface
+            textPaint.textSize = size
+            textPaint.measureText(line)
         }
-        if (topology.isNotEmpty()) {
-            val warn = topology.contains("P2P only", ignoreCase = true) || topology.contains("No local Wi-Fi", ignoreCase = true)
-            textPaint.typeface = typefaceBold
-            val color = if (warn) 0xFFFFCA28.toInt() else 0xFF80D8A6.toInt()
-            drawText(canvas, topology, area.centerX, y, 20f * u, plan.minDetail, maxW, color)
-            y += 30f * u
+        val (large, small) = HudText.fitAlert(
+            title, text, 32f * u, 20f * u, maxW, area.height - 24f * u, measure(typefaceBold), measure(typefaceNormal),
+        )
+        val gap = if (small.lines.isEmpty()) 0f else 8f * u
+        var y = area.centerY - (large.lines.size * large.size + small.lines.size * small.size) * HudText.LINE_HEIGHT / 2f - gap / 2f
+        fun draw(part: AlertText, typeface: Typeface, color: Int) {
+            textPaint.typeface = typeface
+            for (line in part.lines) {
+                drawText(canvas, line, area.centerX, y + part.size * HudText.LINE_HEIGHT / 2f, part.size, part.size, maxW, color)
+                y += part.size * HudText.LINE_HEIGHT
+            }
         }
-        textPaint.typeface = typefaceMonoNormal
-        for (line in logs) {
-            drawText(canvas, line, area.centerX, y, HudLayoutPlan.DETAIL_TEXT * u, plan.minDetail, maxW, 0x88FFFFFF.toInt())
-            y += 26f * u
-        }
+        draw(large, typefaceBold, 0xDDFFFFFF.toInt())
+        y += gap
+        draw(small, typefaceNormal, 0xB3FFFFFF.toInt())
     }
 
     private fun drawPolygon(canvas: Canvas, points: List<PointF>, color: Int) {
@@ -2301,6 +2298,8 @@ class OpenpilotCanvasRenderer {
         /** Calm surface around the video. */
         private const val BACKGROUND = 0xFF0B0E14.toInt()
         private const val FROZEN_AFTER_MS = 3_000L
+        private const val PHONE_HOT = "PHONE HOT \u00B7 NO VIDEO"
+        private const val WAITING = "Waiting for your comma"
         private const val WIFI_CELL = "WI-FI"
 
         private const val COLOR_ENGAGED = 0xFF80D8A6.toInt()

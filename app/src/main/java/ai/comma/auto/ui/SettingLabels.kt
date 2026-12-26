@@ -166,8 +166,18 @@ internal val ClockMode.labelRes: Int
 internal val AudioCopilotMode.labelRes: Int
     get() = when (this) {
         AudioCopilotMode.OFF -> R.string.sounds_off
+        AudioCopilotMode.WARNINGS -> R.string.sounds_warnings
         AudioCopilotMode.CHIMES -> R.string.sounds_chimes
         AudioCopilotMode.VOICE_COPILOT -> R.string.sounds_voice
+    }
+
+@get:StringRes
+internal val AudioCopilotMode.helpRes: Int
+    get() = when (this) {
+        AudioCopilotMode.OFF -> R.string.sounds_off_help
+        AudioCopilotMode.WARNINGS -> R.string.sounds_warnings_help
+        AudioCopilotMode.CHIMES -> R.string.sounds_chimes_help
+        AudioCopilotMode.VOICE_COPILOT -> R.string.sounds_voice_help
     }
 
 @get:StringRes

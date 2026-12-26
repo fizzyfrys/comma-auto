@@ -91,6 +91,26 @@ class BackgroundWorkLifecycleTest {
     }
 
     @Test
+    fun aHotPhoneRestsTheVideoWithoutTouchingTheUsersChoice() {
+        val orchestrator = CommaConnectionOrchestrator(RuntimeEnvironment.getApplication())
+        fun snap() = orchestrator.uiState.snapshot()
+        assertTrue(orchestrator.setResting(VideoRest.State.UNSEEN))
+        assertTrue(snap().statsOnly && !snap().phoneHot)
+        assertFalse("the video is off already", orchestrator.setResting(VideoRest.State.HOT))
+        assertTrue(snap().statsOnly && snap().phoneHot)
+        assertFalse(orchestrator.currentSettings().statsOnly)
+        assertFalse(CommaSettingsRepository(RuntimeEnvironment.getApplication()).load().statsOnly)
+
+        orchestrator.setStatsOnly(true)
+        assertFalse("then the user is the reason", snap().phoneHot)
+        assertFalse("and nothing has to start again", orchestrator.setResting(VideoRest.State.NONE))
+        orchestrator.setStatsOnly(false)
+        orchestrator.setResting(VideoRest.State.HOT)
+        orchestrator.showVideoAnyway()
+        assertFalse(snap().statsOnly || snap().phoneHot)
+    }
+
+    @Test
     fun aCommaThatStaysAwayIsSearchedForLessOften() {
         assertTrue(CommaConnectionOrchestrator.isSweepDue(emptySearches = 4, sinceSweepMs = 10_000L))
         assertFalse(CommaConnectionOrchestrator.isSweepDue(emptySearches = 5, sinceSweepMs = 10_000L))

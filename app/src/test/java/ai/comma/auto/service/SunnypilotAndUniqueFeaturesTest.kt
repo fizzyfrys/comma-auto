@@ -309,6 +309,9 @@ class SunnypilotAndUniqueFeaturesTest {
         assertEquals(DemoScenario.CITY_GREEN_LIGHT, restored.settings.demoScenario)
         assertFalse(restored.settings.hudSections.showBlendfulRibbon)
 
+        val warnings = SettingsBackupCodec.exportJson(restored.settings.copy(audioCopilotMode = AudioCopilotMode.WARNINGS), emptyList(), null, null, emptyList())
+        assertEquals(AudioCopilotMode.WARNINGS, SettingsBackupCodec.importJson(warnings, CommaSettings())!!.settings.audioCopilotMode)
+
         val legacyV1 = """{"version":1,"settings":{"audioSafetyChimes":true}}"""
         val migrated = SettingsBackupCodec.importJson(legacyV1)
         assertNotNull(migrated)

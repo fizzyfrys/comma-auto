@@ -101,7 +101,7 @@ internal class SettingsTab(private val shell: PhoneShell, private val onSectionC
         choice(R.id.btnGeneration, R.string.label_generation, OpenpilotGeneration.entries, { it.generation }, { it.labelRes }, { R.string.generation_help }) { s, v ->
             s.copy(generation = v)
         },
-        choice(R.id.btnAudioCopilotMode, R.string.label_sounds, AudioCopilotMode.entries, { it.audioCopilotMode }, { it.labelRes }) { s, v ->
+        choice(R.id.btnAudioCopilotMode, R.string.label_sounds, AudioCopilotMode.entries, { it.audioCopilotMode }, { it.labelRes }, { it.helpRes }) { s, v ->
             s.copy(audioCopilotMode = v)
         },
         choice(R.id.btnClockMode, R.string.label_clock, ClockMode.entries, { it.clockMode }, { it.labelRes }) { s, v ->

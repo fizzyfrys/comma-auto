@@ -44,7 +44,7 @@ class CommaCarStatusScreen(
         val software = if (snap.sunnypilotDetected) "sunnypilot · ${snap.activeDrivingModelLabel}" else snap.activeDrivingModelLabel
         return listOf(
             carContext.connectionText(snap, orchestrator.connectProblem),
-            if (settings.statsOnly) {
+            if (snap.statsOnly) {
                 carContext.getString(R.string.car_stats_only_fmt, snap.telemetryFps)
             } else {
                 carContext.getString(R.string.car_rates_fmt, snap.videoFps, snap.telemetryFps)
@@ -56,7 +56,7 @@ class CommaCarStatusScreen(
 
     override fun onGetTemplate(): Template {
         val settings = orchestrator.currentSettings()
-        val statsOnly = settings.statsOnly
+        val phoneHot = orchestrator.uiState.snapshot().phoneHot
         val texts = texts().also { shown = it }
         val pane = Pane.Builder()
             .addRow(
@@ -83,7 +83,7 @@ class CommaCarStatusScreen(
                     }
                     .build(),
             )
-            .apply { if (!settings.overBluetooth) addAction(videoAction(statsOnly)) }
+            .apply { if (!settings.overBluetooth) addAction(videoAction(settings.statsOnly || phoneHot, phoneHot)) }
             .build()
         return PaneTemplate.Builder(pane)
             .setHeaderAction(Action.BACK)
@@ -91,10 +91,10 @@ class CommaCarStatusScreen(
             .build()
     }
 
-    private fun videoAction(statsOnly: Boolean): Action = Action.Builder()
+    private fun videoAction(statsOnly: Boolean, phoneHot: Boolean): Action = Action.Builder()
         .setTitle(carContext.getString(if (statsOnly) R.string.car_show_video else R.string.stats_only))
         .setOnClickListener {
-            orchestrator.setStatsOnly(!statsOnly)
+            if (phoneHot) orchestrator.showVideoAnyway() else orchestrator.setStatsOnly(!statsOnly)
             carContext.carToast(if (statsOnly) R.string.car_video_on else R.string.car_stats_on)
             screenManager.popToRoot()
         }
