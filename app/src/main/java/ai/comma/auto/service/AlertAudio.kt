@@ -27,6 +27,12 @@ class AlertAudio(context: Context) {
         .setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH))
         .build()
 
+    /** A phone or internet call is going on. False if the phone can't tell. */
+    val inCall: Boolean
+        get() = runCatching {
+            audioManager.mode == AudioManager.MODE_IN_CALL || audioManager.mode == AudioManager.MODE_IN_COMMUNICATION
+        }.getOrDefault(false)
+
     private var chime: Pair<String, AudioTrack>? = null
     private var chimeCount = 0
 

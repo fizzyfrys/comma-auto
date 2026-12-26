@@ -1,5 +1,6 @@
 package ai.comma.auto.service
 
+import ai.comma.auto.model.AudioCopilotMode
 import ai.comma.auto.model.OpenpilotUiSnapshot
 import ai.comma.auto.model.OpenpilotUiState
 import java.util.Locale
@@ -117,6 +118,9 @@ class SafetyCueDetector {
     private var lastOverspeedMs: Long = Long.MIN_VALUE
     private var lastThermalMs: Long = Long.MIN_VALUE
 
+    /** Once per drive is enough, so [reset] keeps this. Set only when it was heard, or a call could swallow it for good. */
+    var heatSaid: Boolean = false
+
     fun evaluate(
         snap: OpenpilotUiSnapshot,
         nowMs: Long = System.currentTimeMillis(),
@@ -202,7 +206,7 @@ class SafetyCueDetector {
         }
         prevOverspeed = overspeedNow
 
-        if (snap.isDeviceHot && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
+        if (snap.isDeviceHot && !heatSaid && (lastThermalMs == Long.MIN_VALUE || nowMs - lastThermalMs >= COOLDOWN_THERMAL_MS)) {
             lastThermalMs = nowMs
             cues.add(SafetyCue.THERMAL_WARN)
         }
@@ -269,6 +273,39 @@ class SafetyCueDetector {
     }
 }
 
+/** What still sounds in Warnings only and during a phone call. */
+internal val WARNING_CUES = setOf(
+    SafetyCue.CRITICAL_ALERT,
+    SafetyCue.CLOSING_FAST,
+    SafetyCue.BLINDSPOT_DANGER,
+    SafetyCue.ROAD_EDGE_BLOCK,
+    SafetyCue.MADS_PAUSED,
+)
+
+/** The cues that may sound now. Everything else is only shown. */
+internal fun audibleCues(mode: AudioCopilotMode, inCall: Boolean, spokenDirections: Boolean): Set<SafetyCue> = when {
+    // Spoken directions also read out a critical alert, even without alert sounds. A call must not take that away.
+    mode == AudioCopilotMode.OFF -> if (inCall && spokenDirections) setOf(SafetyCue.CRITICAL_ALERT) else emptySet()
+    mode == AudioCopilotMode.WARNINGS || inCall -> WARNING_CUES
+    else -> SafetyCue.entries.toSet()
+}
+
+/** What to say about [cues], or null. Nothing talks over a phone call; the chime of a warning still sounds then. */
+internal fun spokenPhrase(
+    cues: List<SafetyCue>,
+    audible: Set<SafetyCue>,
+    mode: AudioCopilotMode,
+    inCall: Boolean,
+    spokenDirections: Boolean,
+    snap: OpenpilotUiSnapshot,
+): String? = when {
+    inCall -> null
+    mode == AudioCopilotMode.VOICE_COPILOT ->
+        selectPrimaryCue(cues.filter { it in audible })?.let { SafetyCueDetector.spokenPhraseFor(it, snap) }
+    spokenDirections && SafetyCue.CRITICAL_ALERT in cues -> snap.effectiveAlertText1
+    else -> null
+}
+
 internal fun selectPrimaryCue(cues: List<SafetyCue>): SafetyCue? {
     if (cues.isEmpty()) return null
     return cues.minByOrNull { cue ->
@@ -292,14 +329,22 @@ class SafetyAudioEngine(private val audio: AlertAudio) {
     private val lock = Any()
     private val detector = SafetyCueDetector()
 
+    /**
+     * Returns every cue, but plays only the most important one of [audible]. It must be chosen from those alone, or a
+     * cue that stays silent could take the place of a warning. [audible] is only asked for when there is a cue.
+     */
     fun evaluate(
         snap: OpenpilotUiSnapshot,
-        chimesEnabled: Boolean,
+        audible: () -> Set<SafetyCue>,
         nowMs: Long = System.currentTimeMillis(),
     ): List<SafetyCue> = synchronized(lock) {
         val cues = detector.evaluate(snap, nowMs)
-        if (chimesEnabled && cues.isNotEmpty()) {
-            selectPrimaryCue(cues)?.let { playCue(it) }
+        if (cues.isNotEmpty()) {
+            val allowed = audible()
+            selectPrimaryCue(cues.filter { it in allowed })?.let {
+                playCue(it)
+                if (it == SafetyCue.THERMAL_WARN) detector.heatSaid = true
+            }
         }
         return cues
     }
@@ -312,10 +357,19 @@ class SafetyAudioEngine(private val audio: AlertAudio) {
         detector.reset()
     }
 
+    /** From now on a hot comma is news again. */
+    fun endDrive() = synchronized(lock) {
+        detector.heatSaid = false
+    }
+
     fun release() = synchronized(lock) {
         detector.reset()
+        detector.heatSaid = false
         audio.stopChime()
     }
+
+    /** Low and slow, so that it is not taken for one of the cues below. */
+    fun playAlertsLost(lost: Boolean) = audio.playChime(if (lost) intArrayOf(392, 294) else intArrayOf(294, 392))
 
     /** Tones in Hz, 0 for a pause. The more urgent, the higher and the more beeps. */
     private fun playCue(cue: SafetyCue) = audio.playChime(

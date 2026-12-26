@@ -14,7 +14,9 @@ internal enum class DriveAction(@StringRes val label: Int) {
     ENTER_KEY(R.string.action_enter_key),
     TRY_AGAIN(R.string.action_try_again),
     CHECK_COMMA(R.string.action_check_comma),
+    OPEN_HOTSPOT(R.string.action_hotspot_settings),
     EXIT_DEMO(R.string.action_exit_demo),
+    SHOW_VIDEO(R.string.car_show_video),
 }
 
 /** The one status line on the Drive tab, with what to do about it. */
@@ -37,6 +39,8 @@ internal fun driveStatus(snap: OpenpilotUiSnapshot, problem: ConnectProblem?): D
         DriveStatus(R.string.drive_demo, color = R.color.comma_amber, action = DriveAction.EXIT_DEMO)
     snap.phase == ConnectionPhase.CONNECTED && snap.telemetryStale ->
         DriveStatus(R.string.drive_paused, color = R.color.comma_amber)
+    snap.phase == ConnectionPhase.CONNECTED && snap.phoneHot ->
+        DriveStatus(R.string.drive_phone_hot, color = R.color.comma_amber, action = DriveAction.SHOW_VIDEO)
     snap.phase == ConnectionPhase.CONNECTED ->
         if (snap.friendlyDeviceName.isBlank()) {
             DriveStatus(R.string.status_live, color = R.color.comma_green_muted)
@@ -47,6 +51,9 @@ internal fun driveStatus(snap: OpenpilotUiSnapshot, problem: ConnectProblem?): D
         DriveStatus(R.string.drive_needs_key, help = R.string.drive_needs_key_help, action = DriveAction.ENTER_KEY)
     problem == ConnectProblem.NO_ANSWER ->
         DriveStatus(R.string.drive_no_answer, help = R.string.drive_no_answer_help, action = DriveAction.CHECK_COMMA)
+    problem == ConnectProblem.NO_NETWORK ->
+        DriveStatus(R.string.drive_no_network, help = R.string.drive_no_network_help, action = DriveAction.OPEN_HOTSPOT)
+    problem == ConnectProblem.HOT -> DriveStatus(R.string.drive_hot, help = R.string.drive_hot_help)
     problem != null -> DriveStatus(
         R.string.drive_not_found,
         help = when (problem) {

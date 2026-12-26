@@ -202,10 +202,15 @@ class MainTabsTest {
         assertEquals(DriveAction.ENTER_KEY, driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.ACCESS_KEY).action)
         assertEquals(DriveAction.CHECK_COMMA, driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.NO_ANSWER).action)
         assertEquals(DriveAction.EXIT_DEMO, driveStatus(snap(ConnectionPhase.DEMO_SIMULATION), ConnectProblem.NOT_FOUND).action)
+        assertEquals(DriveAction.OPEN_HOTSPOT, driveStatus(snap(ConnectionPhase.DISCOVERING), ConnectProblem.NO_NETWORK).action)
+        assertNull(driveStatus(snap(ConnectionPhase.CONNECTING), ConnectProblem.HOT).action)
         // An old problem says nothing about a live picture
         assertNull(driveStatus(snap(ConnectionPhase.CONNECTED, connected = true), ConnectProblem.NO_ANSWER).help)
         orchestrator.uiState.setTelemetryStale(true)
         assertEquals(R.string.drive_paused, driveStatus(orchestrator.uiState.snapshot(), null).text)
+        orchestrator.uiState.setTelemetryStale(false)
+        orchestrator.uiState.setPreferences(phoneHot = true)
+        assertEquals(DriveAction.SHOW_VIDEO, driveStatus(orchestrator.uiState.snapshot(), null).action)
     }
 
     @Test

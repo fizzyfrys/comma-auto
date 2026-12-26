@@ -70,6 +70,14 @@ class CommaCarScreenTest {
         orchestrator.setStatsOnly(true)
         val withoutVideo = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
         assertEquals(listOf("Reconnect", "Show video"), withoutVideo.pane.actions.map { it.title.toString() })
+        orchestrator.setStatsOnly(false)
+        orchestrator.uiState.setConnectionState(ConnectionPhase.CONNECTED, connected = true, host = "192.0.2.1")
+        orchestrator.setResting(ai.comma.auto.service.VideoRest.State.HOT)
+        val hot = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
+        assertEquals("Phone hot: stats only for now", hot.pane.rows.first().texts.first().toString())
+        assertEquals(listOf("Reconnect", "Show video"), hot.pane.actions.map { it.title.toString() })
+        orchestrator.showVideoAnyway()
+        orchestrator.uiState.setConnectionState(ConnectionPhase.DISCONNECTED, connected = false)
         orchestrator.updateSettings { it.copy(telemetryOnly = false, connectivityMode = ConnectivityMode.BLUETOOTH) }
         val bluetooth = CommaCarStatusScreen(testCarContext, orchestrator).onGetTemplate() as PaneTemplate
         assertEquals("there is no video to show", listOf("Reconnect"), bluetooth.pane.actions.map { it.title.toString() })

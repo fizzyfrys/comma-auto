@@ -20,6 +20,7 @@
     <string name="action_enter_address">Enter address</string>
     <string name="action_enter_key">Enter key</string>
     <string name="action_check_comma">Check comma</string>
+    <string name="action_hotspot_settings">Hotspot settings</string>
     <string name="action_exit_demo">Exit demo</string>
     <string name="action_copy_address">Copy address</string>
     <plurals name="count_recordings">
@@ -142,7 +143,7 @@
     <string name="msg_loop_saved_fmt">Saved the last %1$d s</string>
     <string name="msg_loop_empty">Nothing to save yet. Try again in a few seconds.</string>
     <string name="loop_off_title">Keep the last 20 s ready?</string>
-    <string name="loop_off_message">Nothing was saved, because this is off. When on, the phone holds the last 20 seconds of the live view in memory so you can save them after something happens.</string>
+    <string name="loop_off_message">Nothing was saved, because this is off. When on, the phone holds the last 20 seconds of the live view in memory so you can save them after something happens. The video then also keeps running while another app covers the view.</string>
     <string name="loop_off_confirm">Turn on</string>
     <string name="msg_loop_on">On. You can save the last 20 s from now on.</string>
 
@@ -241,8 +242,15 @@
     <string name="overspeed_over_fmt">%1$d %2$s over the limit</string>
     <string name="label_sounds">Alert sounds</string>
     <string name="sounds_off">Off</string>
+    <string name="sounds_off_help">No alert sounds from this app. Your comma still gives its own.</string>
+    <string name="sounds_warnings">Warnings only</string>
+    <string name="sounds_warnings_help">Blind spot, road edge, closing fast, take over and steering paused. No sound for green lights or turning openpilot on or off.</string>
     <string name="sounds_chimes">Chimes</string>
+    <string name="sounds_chimes_help">A chime for every warning, green light, car ahead moving off, and openpilot turning on or off.</string>
     <string name="sounds_voice">Spoken</string>
+    <string name="sounds_voice_help">Like Chimes, and it also says what happened.</string>
+    <string name="say_alerts_paused">App alerts paused</string>
+    <string name="say_alerts_back">App alerts are back</string>
     <string name="action_test_sound">Play a test sound</string>
     <string name="msg_test_sound">Nothing heard? Turn up the volume on the phone and in the car.</string>
     <string name="msg_test_sound_off">Turn on alert sounds or spoken directions first</string>
@@ -542,9 +550,14 @@
     <string name="drive_connecting_fmt">Connecting to %1$s…</string>
     <string name="drive_live_fmt">Live from %1$s</string>
     <string name="drive_paused">Signal paused. The picture may be old.</string>
+    <string name="drive_phone_hot">Phone hot: stats only for now</string>
     <string name="drive_demo">Demo: simulated driving</string>
     <string name="drive_not_found">Can\'t find your comma</string>
     <string name="drive_not_found_help">The car must be on, with both devices on the same network.</string>
+    <string name="drive_no_network">No hotspot or Wi-Fi</string>
+    <string name="drive_no_network_help">Turn on this phone\'s hotspot, or join the Wi-Fi your comma uses.</string>
+    <string name="drive_hot">Your comma got hot</string>
+    <string name="drive_hot_help">It probably stopped streaming for the rest of this drive, to protect openpilot.</string>
     <string name="drive_no_answer">Your comma is not streaming</string>
     <string name="drive_no_answer_help">That is normal while it is parked. Otherwise its address may have changed.</string>
     <string name="drive_needs_key">Your comma wants an access key</string>
@@ -775,6 +788,9 @@
     <string name="car_camera_fmt">Camera: %1$s</string>
     <string name="car_reconnect">Reconnect</string>
     <string name="car_reconnecting">Reconnecting…</string>
+    <string name="car_waiting">Waiting for your comma</string>
+    <string name="car_waiting_text">After it starts up, this can take about 2 minutes.</string>
+    <string name="car_alerts_paused_text">This app lost the connection. Watch the comma\'s screen.</string>
     <string name="car_needs_key">Needs an access key. Pair on the phone while parked.</string>
     <string name="car_rates_fmt">%1$d pictures and %2$d updates a second</string>
     <string name="car_loop_text">Adds a save button to the road view</string>

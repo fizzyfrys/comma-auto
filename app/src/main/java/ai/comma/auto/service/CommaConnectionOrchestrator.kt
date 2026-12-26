@@ -53,6 +53,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.Observer
@@ -111,6 +112,8 @@ class CommaConnectionOrchestrator(
     private val alertAudio = AlertAudio(appContext)
     private val safetyAudio = SafetyAudioEngine(alertAudio)
     private val navSpeechEngine = NavSpeechEngine(appContext, alertAudio)
+    private val alertsLost = AlertsLostTimer()
+    private var alertsLostJob: Job? = null
 
     /** For everything that talks to the comma, so that it follows the direct link. */
     val sockets = CommaSockets()
@@ -127,6 +130,16 @@ class CommaConnectionOrchestrator(
     private val standstillStartMs = AtomicLong(0L)
     private val lastLoopAutoSaveMs = AtomicLong(0L)
     private var dashcamLoopJob: Job? = null
+
+    private val videoRest = VideoRest()
+
+    /** Why the video rests now. Never saved: the user's own Stats only stays as it is. */
+    @Volatile
+    private var resting = VideoRest.State.NONE
+
+    @Volatile
+    private var phoneHeat = PowerManager.THERMAL_STATUS_NONE
+    private val heatListener = PowerManager.OnThermalStatusChangedListener { phoneHeat = it }
 
     @Volatile
     private var activeSettings: CommaSettings =
@@ -194,7 +207,7 @@ class CommaConnectionOrchestrator(
             scheduleReconnect("Disconnected by comma ($disconnectReason)")
         },
         onNavInstructionUpdate = {
-            navSpeechEngine.maybeSpeak(uiState.snapshot(), activeSettings.spokenNavGuidance)
+            navSpeechEngine.maybeSpeak(uiState.snapshot(), activeSettings.spokenNavGuidance && !alertAudio.inCall)
         },
         onMicrophone = { pcm16, sampleRate -> if (listening) microphonePlayer.play(pcm16, sampleRate) },
         onCarFacts = { if (!activeSettings.demoMode) settingsRepo.rememberCar(it) },
@@ -225,6 +238,23 @@ class CommaConnectionOrchestrator(
     @Volatile
     var connectProblem: ConnectProblem? = null
         private set
+
+    /** The comma was nearly too hot at the last data. Kept after that, because the heat explains why it went silent. */
+    @Volatile
+    private var commaNearlyTooHot = false
+
+    /** When the last data arrived and when the first screen opened, in [SystemClock.elapsedRealtime]. 0 for no data yet. */
+    @Volatile
+    private var lastDataMs = 0L
+
+    @Volatile
+    private var clientSinceMs = 0L
+
+    /** How long no data has arrived, or null before the first. */
+    val sinceDataMs: Long? get() = lastDataMs.takeIf { it != 0L }?.let { SystemClock.elapsedRealtime() - it }
+
+    /** How long the app has been looking for the comma. */
+    val searchingMs: Long get() = SystemClock.elapsedRealtime() - maxOf(clientSinceMs, lastDataMs)
     private val sessionEpoch = AtomicInteger(0)
     private var connectionLoopJob: Job? = null
     private var networkCallbackRegistered = false
@@ -390,7 +420,7 @@ class CommaConnectionOrchestrator(
                 prev.port != updated.port ||
                 prev.autoDiscover != updated.autoDiscover ||
                 ((prev.statsOnly != updated.statsOnly || prev.overBluetooth != updated.overBluetooth) && !updated.demoMode)
-            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !updated.statsOnly
+            cameraChanged = !shouldReconnect && prev.cameraMode != updated.cameraMode && !updated.demoMode && !isVideoOff(updated)
         }
         applySettingsSideEffects(prev, updated)
         // Whoever changes the framing has seen the choice.
@@ -482,6 +512,60 @@ class CommaConnectionOrchestrator(
     fun setStatsOnly(on: Boolean) {
         updateSettings { it.copy(telemetryOnly = on) }
         logStatus(if (on) "Stats only, no video" else "Video and stats")
+    }
+
+    private fun isVideoOff(settings: CommaSettings = activeSettings): Boolean =
+        settings.statsOnly || (resting != VideoRest.State.NONE && !settings.demoMode)
+
+    /** The user wants the picture although the phone is hot. It then stays until every screen has closed. */
+    fun showVideoAnyway() {
+        synchronized(lifecycleLock) {
+            videoRest.showAnyway()
+            if (setResting(VideoRest.State.NONE)) reconnectNow()
+        }
+    }
+
+    /** Returns true if the stream has to start again to follow. */
+    internal fun setResting(state: VideoRest.State): Boolean {
+        val wasOff = isVideoOff()
+        resting = state
+        applySettingsToState(activeSettings)
+        return wasOff != isVideoOff()
+    }
+
+    /** Called twice a second while connected. Returns true if the stream started again. */
+    private fun restOrShowVideo(epoch: Int): Boolean = synchronized(lifecycleLock) {
+        if (epoch != sessionEpoch.get()) return true
+        val snap = uiState.snapshot()
+        val state = videoRest.update(
+            nowMs = SystemClock.elapsedRealtime(),
+            heat = phoneHeat,
+            wanted = isVideoWanted(),
+            moving = isCarMoving(),
+            blocked = hasBackgroundWork() || activeSettings.statsOnly,
+            // A new start leaves a few seconds without data, so not in the middle of something
+            quiet = !snap.telemetryStale && snap.effectiveAlertStatus == OpenpilotUiState.ALERT_STATUS_NORMAL &&
+                !snap.leftBlinker && !snap.rightBlinker &&
+                !snap.isBlindspotDangerLeft && !snap.isBlindspotDangerRight && !snap.isClosingFast,
+        )
+        if (state == resting) return false
+        logStatus("Video rest: $resting -> $state (phone heat $phoneHeat)")
+        return setResting(state).also { if (it) reconnectNow() }
+    }
+
+    private fun followPhoneHeat(on: Boolean) {
+        val power = appContext.getSystemService(PowerManager::class.java)
+        if (on) {
+            runCatching {
+                power.addThermalStatusListener(heatListener)
+                phoneHeat = power.currentThermalStatus
+            } // a phone that can't tell counts as cool
+            return
+        }
+        runCatching { power.removeThermalStatusListener(heatListener) }
+        phoneHeat = PowerManager.THERMAL_STATUS_NONE
+        videoRest.reset()
+        setResting(VideoRest.State.NONE)
     }
 
     fun cyclePathTheme(): PathColorTheme {
@@ -972,8 +1056,10 @@ class CommaConnectionOrchestrator(
             onMain { linkManager.start() }
             followLinks()
             if (count == 1 && !stillRunning) {
+                clientSinceMs = SystemClock.elapsedRealtime()
                 refreshTopologySummary()
                 registerNetworkCallback()
+                followPhoneHeat(true)
                 startConnectionLoop()
             }
         }
@@ -1038,13 +1124,15 @@ class CommaConnectionOrchestrator(
             overspeedTolerance = settings.overspeedTolerance,
             hudSize = settings.hudSize,
             driverSide = settings.driverSide,
-            statsOnly = settings.statsOnly,
+            statsOnly = isVideoOff(settings),
+            phoneHot = resting == VideoRest.State.HOT && !settings.statsOnly && !settings.demoMode,
             overBluetooth = settings.overBluetooth && !settings.demoMode,
         )
     }
 
     private fun applyTelemetry(message: String, overBluetooth: Boolean = false) {
         telemetryMsgCount.incrementAndGet()
+        lastDataMs = SystemClock.elapsedRealtime()
         if (watchdog.onData()) {
             uiState.setTelemetryStale(false)
             logStatus("Telemetry stream resumed")
@@ -1054,6 +1142,8 @@ class CommaConnectionOrchestrator(
         // Only the driving model's message counts as an update, and Bluetooth does not carry it
         if (updated || overBluetooth) {
             val snap = uiState.snapshot()
+            if (alertsLost.onData()) announceAlerts(lost = false)
+            commaNearlyTooHot = snap.maxTempC >= COMMA_NEARLY_TOO_HOT_C
             evaluateAutoCameraSwitch(snap)
             trackDriveInsightsAndParkedLocation(snap)
         }
@@ -1186,8 +1276,12 @@ class CommaConnectionOrchestrator(
         nowMs: Long = System.currentTimeMillis(),
     ) {
         val copilotMode = activeSettings.audioCopilotMode
-        val audioEnabled = copilotMode != AudioCopilotMode.OFF || activeSettings.audioSafetyChimes
-        val cues = safetyAudio.evaluate(snap, audioEnabled, nowMs)
+        val inCall by lazy { alertAudio.inCall }
+        val audible by lazy {
+            val soundMode = if (copilotMode == AudioCopilotMode.OFF && activeSettings.audioSafetyChimes) AudioCopilotMode.CHIMES else copilotMode
+            audibleCues(soundMode, inCall, activeSettings.spokenNavGuidance)
+        }
+        val cues = safetyAudio.evaluate(snap, { audible }, nowMs)
         uiState.setLeadDeparting(safetyAudio.isLeadDeparting(nowMs))
         if (SafetyCue.LEAD_DEPARTED in cues) {
             uiState.showHudToast("LEAD MOVING \u25B2", accentColor = 0xFF0DF87A.toInt(), durationMs = 2_500L, nowMs = nowMs)
@@ -1198,12 +1292,9 @@ class CommaConnectionOrchestrator(
             logStatus("Green light detected ahead")
         }
 
-        if (copilotMode == AudioCopilotMode.VOICE_COPILOT && cues.isNotEmpty()) {
-            selectPrimaryCue(cues)?.let { SafetyCueDetector.spokenPhraseFor(it, snap) }?.let { phrase ->
-                navSpeechEngine.speakAlert(phrase, enabled = true, nowMs = nowMs)
-            }
-        } else if (SafetyCue.CRITICAL_ALERT in cues && activeSettings.spokenNavGuidance) {
-            navSpeechEngine.speakAlert(snap.effectiveAlertText1, enabled = true, nowMs = nowMs)
+        if (cues.isNotEmpty()) {
+            spokenPhrase(cues, audible, copilotMode, inCall, activeSettings.spokenNavGuidance, snap)
+                ?.let { navSpeechEngine.speakAlert(it, enabled = true, nowMs = nowMs) }
         }
         if (isDemo) return
 
@@ -1260,6 +1351,7 @@ class CommaConnectionOrchestrator(
             driveEndJob?.cancel()
             driveEndJob = null
             endDrive()
+            forgetLostAlerts()
             uiState.resetTelemetry()
             otherTelemetryShown = true
             simulator.start(scope, settings.demoScenario)
@@ -1313,7 +1405,7 @@ class CommaConnectionOrchestrator(
                 val target = resolveTargetHost(cfg, sweep)
                 if (target == null) {
                     emptySearches++
-                    connectProblem = ConnectProblem.NOT_FOUND
+                    connectProblem = whyNotFound(cfg)
                     uiState.setConnectionState(ConnectionPhase.DISCOVERING, connected = false, port = cfg.port)
                     logStatus("comma device not found on LAN; retrying in 4s...")
                     delay(4_000L)
@@ -1335,7 +1427,7 @@ class CommaConnectionOrchestrator(
                     latestPermissions?.let { applyPermissions(it) }
                 }
                 val streamType = uiState.snapshot().streamType
-                val includeVideo = !activeSettings.statsOnly
+                val includeVideo = !isVideoOff()
                 val connectSucceeded = try {
                     webRtcClient.connect(
                         host = targetHost,
@@ -1358,6 +1450,8 @@ class CommaConnectionOrchestrator(
                     if (!isActive || epoch != sessionEpoch.get()) return@launch
                     connectProblem = if ((e as? WebrtcdException)?.isKeyProblem == true) {
                         ConnectProblem.ACCESS_KEY
+                    } else if (commaNearlyTooHot && apiClient.isRefused(targetHost, targetPort)) {
+                        ConnectProblem.HOT
                     } else {
                         ConnectProblem.NO_ANSWER
                     }
@@ -1389,6 +1483,7 @@ class CommaConnectionOrchestrator(
                             webRtcClient.close()
                             break
                         }
+                        if (restOrShowVideo(epoch)) return@launch
                     } else if (System.currentTimeMillis() - handshakeStartedMs >= CONNECT_HANDSHAKE_TIMEOUT_MS) {
                         logStatus("WebRTC ICE handshake timed out — reconnecting...")
                         scheduleDriveEnd()
@@ -1397,6 +1492,19 @@ class CommaConnectionOrchestrator(
                     }
                 }
             }
+        }
+    }
+
+    /** A closed port at the address of the comma means that it is there, but not streaming. */
+    private suspend fun whyNotFound(settings: CommaSettings): ConnectProblem {
+        // While a direct link is chosen, a hotspot is not what is missing
+        val onSharedNetwork = directLink == null && !settings.connectivityMode.isDirectLink
+        if (onSharedNetwork && discoveryManager.selectBestLanIpv4() == null) return ConnectProblem.NO_NETWORK
+        val known = if (directLink != null) linkHost else settings.lastKnownHost.takeIf { isOnSharedNetwork(it) }
+        return when {
+            known.isNullOrBlank() || !apiClient.isRefused(known, settings.port) -> ConnectProblem.NOT_FOUND
+            commaNearlyTooHot -> ConnectProblem.HOT
+            else -> ConnectProblem.NO_ANSWER
         }
     }
 
@@ -1519,7 +1627,7 @@ class CommaConnectionOrchestrator(
     private fun evaluateAutoCameraSwitch(snap: OpenpilotUiSnapshot) {
         if (snap.cameraMode != CameraMode.AUTO) return
         // Claiming a camera the video is not using would draw the lane lines for the wrong lens.
-        if (!activeSettings.demoMode && (activeSettings.statsOnly || !apiClient.canSwitchCamera)) return
+        if (!activeSettings.demoMode && (isVideoOff() || !apiClient.canSwitchCamera)) return
 
         val desired = when {
             snap.vEgo < WIDE_CAM_MAX_SPEED_MS -> CameraStreamType.WIDE_ROAD
@@ -1575,6 +1683,7 @@ class CommaConnectionOrchestrator(
      * and an automatic recording only end once the comma has stayed away for a while.
      */
     private fun scheduleDriveEnd() {
+        watchForLostAlerts() // every drop passes here
         if (driveEndJob?.isActive == true) return
         driveEndJob = scope.launch {
             delay(DRIVE_END_GRACE_MS)
@@ -1583,10 +1692,38 @@ class CommaConnectionOrchestrator(
         }
     }
 
+    /** While Maps covers the app, silence would otherwise sound like all is well. */
+    private fun watchForLostAlerts() {
+        if (!alertsLost.onLost(moving = uiState.snapshot().vEgo > WALKING_MS, nowMs = SystemClock.elapsedRealtime())) return
+        alertsLostJob = scope.launch {
+            delay(AlertsLostTimer.AFTER_MS + 100L) // a little longer, because the two clocks may differ
+            val wanted = clientRefCount.get() > 0 && activeSettings.run { !demoMode && audioCopilotMode != AudioCopilotMode.OFF }
+            if (alertsLost.isDue(SystemClock.elapsedRealtime(), wanted)) announceAlerts(lost = true)
+        }
+    }
+
+    private fun announceAlerts(lost: Boolean) {
+        val mode = activeSettings.audioCopilotMode
+        if (mode == AudioCopilotMode.VOICE_COPILOT && !alertAudio.inCall) {
+            navSpeechEngine.speakAlert(appContext.getString(if (lost) R.string.say_alerts_paused else R.string.say_alerts_back), enabled = true)
+        } else if (mode != AudioCopilotMode.OFF) {
+            safetyAudio.playAlertsLost(lost)
+        }
+    }
+
+    /** For the car view: the sound was heard a moment ago, and there is no data yet. */
+    val alertsJustLost: Boolean get() = alertsLost.wasJustAnnounced(SystemClock.elapsedRealtime())
+
+    private fun forgetLostAlerts() {
+        alertsLostJob?.cancel()
+        alertsLost.clear()
+    }
+
     private fun endDrive() {
         saveDrive(ended = true)
         uiState.updateLiveTrip(LiveTripMetrics())
         comfortScorer.reset()
+        safetyAudio.endDrive()
         if (autoStartedRecording && videoRecorder.isRecording()) {
             finishRecordingAsync()
         }
@@ -1617,6 +1754,10 @@ class CommaConnectionOrchestrator(
         saveDrive()
         onMain { linkManager.stop() }
         safetyAudio.release()
+        forgetLostAlerts()
+        followPhoneHeat(false)
+        commaNearlyTooHot = false
+        lastDataMs = 0L
         if (videoRecorder.isRecording()) {
             finishRecordingAsync()
         }
@@ -1843,6 +1984,7 @@ class CommaConnectionOrchestrator(
         private const val WIDE_CAM_MAX_SPEED_MS = 10.0
         private const val ROAD_CAM_MIN_SPEED_MS = 15.0
         private const val WALKING_MS = 1.0
+        private const val COMMA_NEARLY_TOO_HOT_C = 88.0 // the script stops at 90 °C
         private const val LINK_TICK_MS = 1_000L
         private const val LINK_PASSWORD_LENGTH = 12
         private const val TAKEOVER_PAUSE_MS = 15_000L

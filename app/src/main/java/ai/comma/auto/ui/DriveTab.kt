@@ -105,7 +105,7 @@ internal class DriveTab(private val shell: PhoneShell) {
         captureControls.isVisible = !welcome || snap.isRecording
 
         val status = currentStatus()
-        val statsOnly = settings.statsOnly && snap.canCapture
+        val statsOnly = snap.statsOnly && !snap.phoneHot && snap.canCapture
         txtStatus.setTextIfChanged(
             if (statsOnly) activity.getString(R.string.drive_stats_only_fmt, status.line(activity)) else status.line(activity),
         )
@@ -150,7 +150,9 @@ internal class DriveTab(private val shell: PhoneShell) {
             DriveAction.ENTER_ADDRESS -> shell.openDevice(R.id.editHost)
             DriveAction.ENTER_KEY -> shell.openDevice(R.id.editAccessKey)
             DriveAction.CHECK_COMMA -> shell.openDevice()
+            DriveAction.OPEN_HOTSPOT -> activity.openHotspotSettings()
             DriveAction.TRY_AGAIN -> orchestrator.reconnectNow()
+            DriveAction.SHOW_VIDEO -> orchestrator.showVideoAnyway()
             DriveAction.EXIT_DEMO -> orchestrator.setDemoUnlocked(false)
             null -> return
         }
@@ -211,7 +213,7 @@ internal class DriveTab(private val shell: PhoneShell) {
             activity.getString(R.string.link_rtt_pending)
         }
         val host = snap.activeHost ?: activity.getString(snap.statusRes())
-        if (orchestrator.currentSettings().telemetryOnly) return activity.getString(R.string.drive_link_stats_only_fmt, host, snap.telemetryFps, delay)
+        if (snap.statsOnly) return activity.getString(R.string.drive_link_stats_only_fmt, host, snap.telemetryFps, delay)
         return activity.getString(R.string.drive_link_stats_fmt, host, snap.videoFps, delay)
     }
 

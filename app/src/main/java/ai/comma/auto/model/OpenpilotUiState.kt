@@ -211,11 +211,13 @@ enum class HudPreset(val displayName: String, val shortName: String) {
 
 enum class AudioCopilotMode(val displayName: String) {
     OFF("Off"),
+    WARNINGS("Warnings only"),
     CHIMES("Chimes"),
     VOICE_COPILOT("Voice Co-Pilot");
 
     fun next(): AudioCopilotMode = when (this) {
-        OFF -> CHIMES
+        OFF -> WARNINGS
+        WARNINGS -> CHIMES
         CHIMES -> VOICE_COPILOT
         VOICE_COPILOT -> OFF
     }
@@ -486,6 +488,8 @@ data class OpenpilotUiSnapshot(
     val driverSide: DriverSide = DriverSide.LEFT,
     /** Only driving data is sent, so the HUD draws its own road instead of waiting for video. */
     val statsOnly: Boolean = false,
+    /** The video rests because this phone is hot. */
+    val phoneHot: Boolean = false,
     val overBluetooth: Boolean = false,
     val speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO,
     val leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON,
@@ -1119,6 +1123,7 @@ class OpenpilotUiState {
     private var hudSize: HudSize = HudSize.NORMAL
     private var driverSide: DriverSide = DriverSide.LEFT
     private var statsOnly: Boolean = false
+    private var phoneHot: Boolean = false
     private var overBluetooth: Boolean = false
     private var speedLimitStyle: SpeedLimitStyle = SpeedLimitStyle.AUTO
     private var leadIndicatorStyle: LeadIndicatorStyle = LeadIndicatorStyle.CHEVRON
@@ -1396,6 +1401,7 @@ class OpenpilotUiState {
         hudSize = hudSize,
         driverSide = driverSide,
         statsOnly = statsOnly,
+        phoneHot = phoneHot,
         overBluetooth = overBluetooth,
         speedLimitStyle = speedLimitStyle,
         leadIndicatorStyle = leadIndicatorStyle,
@@ -1573,6 +1579,7 @@ class OpenpilotUiState {
         hudSize: HudSize? = null,
         driverSide: DriverSide? = null,
         statsOnly: Boolean? = null,
+        phoneHot: Boolean? = null,
         overBluetooth: Boolean? = null,
     ) {
         synchronized(lock) {
@@ -1584,6 +1591,7 @@ class OpenpilotUiState {
             if (hudSize != null) this.hudSize = hudSize
             if (driverSide != null) this.driverSide = driverSide
             if (statsOnly != null) this.statsOnly = statsOnly
+            if (phoneHot != null) this.phoneHot = phoneHot
             if (overBluetooth != null) this.overBluetooth = overBluetooth
             if (speedLimitStyle != null) this.speedLimitStyle = speedLimitStyle
             if (leadIndicatorStyle != null) this.leadIndicatorStyle = leadIndicatorStyle

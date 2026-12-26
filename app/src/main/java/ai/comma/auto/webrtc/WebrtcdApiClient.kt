@@ -1,6 +1,10 @@
 package ai.comma.auto.webrtc
 
+import android.system.ErrnoException
+import android.system.OsConstants
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,6 +16,7 @@ import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
@@ -255,6 +260,18 @@ class WebrtcdApiClient(
         return reply.isSuccessful || (reply.keyRequired && RequestSigner.normalizeKey(accessKey()).isEmpty())
     }
 
+    /** True only if a device is at [host] and says that nothing listens on [port]. Silence proves nothing. */
+    suspend fun isRefused(host: String, port: Int): Boolean = withContext(Dispatchers.IO) {
+        try {
+            httpClient.socketFactory.createSocket().use { it.connect(InetSocketAddress(host, port), REFUSED_TIMEOUT_MS) }
+            false
+        } catch (e: Exception) {
+            generateSequence<Throwable>(e) { it.cause }.any {
+                (it as? ErrnoException)?.errno == OsConstants.ECONNREFUSED || it.message?.contains("refused", ignoreCase = true) == true
+            }
+        }
+    }
+
     private suspend fun probeOnce(probeClient: OkHttpClient, req: Request): Reply? =
         suspendCancellableCoroutine { cont ->
             val signedCall = signed(req)
@@ -318,6 +335,7 @@ class WebrtcdApiClient(
 
     companion object {
         const val DEFAULT_PORT = 5001
+        private const val REFUSED_TIMEOUT_MS = 800
 
         fun httpClient(sockets: SocketFactory = SocketFactory.getDefault()): OkHttpClient = OkHttpClient.Builder()
             .socketFactory(sockets)
